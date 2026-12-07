@@ -1,0 +1,856 @@
+'use strict';
+/* Adaptable business rules. Every screen goes through these functions; nothing writes to the
+ * database any other way. Each function that changes data runs in one transaction, so it
+ * either fully happens or does not happen at all, and each one writes an audit row.
+ *
+ * `actor` is the signed-in user, loaded from the database by the main process from its own
+ * session (the screen cannot claim to be someone else).
+ */
+const crypto = require('crypto');
+const M = require('./money');
+
+const ROLES = ['owner', 'admin', 'accountant', 'cashier'];
+const APPROVERS = ['owner', 'admin'];
+const MANAGERS = ['owner', 'admin', 'accountant'];
+const EPS = 0.0005;
+
+const BUSINESS_TYPES = {
+  hardware: { label: 'Hardware and building materials', ready: true,
+    features: ['batches', 'units', 'purchase_orders', 'transfers', 'credit_customers', 'receipt_printer'] },
+  shop: { label: 'General shop or supermarket', ready: true,
+    features: ['barcodes', 'batches', 'purchase_orders', 'mpesa', 'receipt_printer'] },
+  restaurant: { label: 'Restaurant', ready: false, features: ['tables', 'kitchen_tickets', 'menu_options', 'tips'] },
+  bar: { label: 'Bar or club', ready: false, features: ['tabs', 'bottles_and_tots', 'happy_hour'] },
+  pharmacy: { label: 'Pharmacy', ready: false, features: ['expiry_dates', 'expiry_warnings'] },
+  salon: { label: 'Salon', ready: false, features: ['services', 'appointments'] },
+  other: { label: 'Something else', ready: true, features: ['batches', 'purchase_orders', 'receipt_printer'] }
+};
+
+const DEFAULT_SETTINGS = {
+  company: { name: '', tagline: '', logo: '', kraPin: '', phone: '', email: '', address: '' },
+  look: { primary: '#0f766e', accent: '#f59e0b', theme: 'light', animation: 'full' },
+  businessType: 'hardware',
+  features: BUSINESS_TYPES.hardware.features.slice(),
+  tax: { vatRegistered: false, vatRate: 16, pricesIncludeVat: true },
+  receipt: { width: 80, header: '', footer: 'Thank you for your business', showCashier: true, showVatSummary: true, printer: '' },
+  sales: { allowNegativeStock: false },
+  currency: 'KSh'
+};
+
+class UserError extends Error { constructor(msg) { super(msg); this.userError = true; } }
+const fail = msg => { throw new UserError(msg); };
+
+function round3(n) { return Math.round(n * 1000) / 1000; }
+function uuid() { return crypto.randomUUID(); }
+function hashPin(pin, salt) { return crypto.scryptSync(String(pin), salt, 32).toString('hex'); }
+function checkPin(pin) { if (!/^\d{4,8}$/.test(String(pin || ''))) fail('A PIN must be 4 to 8 digits.'); }
+function clean(s, max) { return String(s == null ? '' : s).trim().slice(0, max || 200); }
+function deepMerge(base, patch) {
+  const out = Array.isArray(base) ? base.slice() : Object.assign({}, base);
+  Object.keys(patch || {}).forEach(k => {
+    const v = patch[k];
+    out[k] = (v && typeof v === 'object' && !Array.isArray(v) && base && typeof base[k] === 'object' && !Array.isArray(base[k]))
+      ? deepMerge(base[k], v) : v;
+  });
+  return out;
+}
+
+function createService(db, opts) {
+  const now = (opts && opts.now) || (() => new Date().toISOString());
+
+  /* ---------- small helpers ---------- */
+  function audit(actor, action, ref, detail) {
+    db.run('INSERT INTO audit(at, user_id, action, ref, detail) VALUES (?,?,?,?,?)',
+      [now(), actor ? actor.id : null, action, ref || null, detail ? JSON.stringify(detail) : null]);
+  }
+  function need(actor, roles, what) {
+    if (!actor || !actor.active) fail('Please sign in again.');
+    if (roles.indexOf(actor.role) < 0) fail('Only ' + roles.join(' or ') + ' users can ' + what + '.');
+  }
+  function nextNumber(name, prefix) {
+    const row = db.get('SELECT value FROM counters WHERE name=?', [name]);
+    const v = (row ? row.value : 0) + 1;
+    if (row) db.run('UPDATE counters SET value=? WHERE name=?', [v, name]);
+    else db.run('INSERT INTO counters(name, value) VALUES (?,?)', [name, v]);
+    return prefix + String(v).padStart(6, '0');
+  }
+  function branchRow(id) {
+    const b = db.get('SELECT * FROM branches WHERE id=?', [id]);
+    if (!b || !b.active) fail('That branch does not exist.');
+    return b;
+  }
+  function productRow(code) {
+    const p = db.get('SELECT * FROM products WHERE code=?', [code]);
+    if (!p) fail('Unknown product code ' + code + '.');
+    return p;
+  }
+  function positiveQty(v, label) {
+    const q = M.qty(v);
+    if (!(q > 0)) fail((label || 'Quantity') + ' must be more than zero.');
+    return q;
+  }
+  function addMovement(m) {
+    db.run('INSERT INTO movements(id, at, branch_id, product_code, batch_id, qty, kind, ref_type, ref_id, user_id) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      [uuid(), m.at || now(), m.branch_id, m.product_code, m.batch_id, round3(m.qty), m.kind, m.ref_type || null, m.ref_id || null, m.user_id || null]);
+  }
+  function newBatch(b) {
+    const id = uuid();
+    db.run('INSERT INTO batches(id, product_code, branch_id, received_at, unit_cost_cents, source, source_id, supplier, origin_batch_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      [id, b.product_code, b.branch_id, b.received_at, b.unit_cost_cents, b.source, b.source_id || null, b.supplier || null, b.origin_batch_id || null, now()]);
+    return id;
+  }
+
+  /* ---------- settings ---------- */
+  function getSettings() {
+    const rows = db.all('SELECT key, value FROM settings');
+    let s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+    rows.forEach(r => { s = deepMerge(s, { [r.key]: JSON.parse(r.value) }); });
+    return s;
+  }
+  function saveSettingsObj(s) {
+    Object.keys(s).forEach(k => db.run('INSERT INTO settings(key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', [k, JSON.stringify(s[k])]));
+  }
+  function isSetUp() { return !!db.get("SELECT 1 AS x FROM users WHERE role='owner' AND active=1"); }
+
+  function publicSettings() {
+    const s = getSettings();
+    return { company: s.company, look: s.look, businessType: s.businessType, features: s.features, tax: s.tax,
+      receipt: s.receipt, sales: s.sales, currency: s.currency, setUp: isSetUp(), businessTypes: BUSINESS_TYPES };
+  }
+
+  function updateSettings(actor, patch) {
+    need(actor, APPROVERS, 'change settings');
+    return db.tx(() => {
+      const allowed = ['company', 'look', 'businessType', 'features', 'tax', 'receipt', 'sales'];
+      const p = {};
+      allowed.forEach(k => { if (patch && patch[k] !== undefined) p[k] = patch[k]; });
+      if (p.businessType && !BUSINESS_TYPES[p.businessType]) fail('Unknown business type.');
+      if (p.tax && p.tax.vatRate !== undefined) {
+        const r = Number(p.tax.vatRate);
+        if (!(r >= 0 && r <= 50)) fail('VAT rate must be between 0 and 50.');
+        p.tax.vatRate = r;
+      }
+      if (p.receipt && p.receipt.width !== undefined && [58, 80].indexOf(Number(p.receipt.width)) < 0) fail('Receipt width must be 58 or 80 mm.');
+      const merged = deepMerge(getSettings(), p);
+      if (!clean(merged.company.name)) fail('The company name cannot be empty.');
+      saveSettingsObj(merged);
+      audit(actor, 'settings.update', null, Object.keys(p));
+      return publicSettings();
+    });
+  }
+
+  /* ---------- first-run setup ---------- */
+  function setup(input) {
+    if (isSetUp()) fail('This computer is already set up.');
+    const c = input.company || {};
+    if (!clean(c.name)) fail('Please enter the company name.');
+    const owner = input.owner || {};
+    if (!clean(owner.name)) fail('Please enter the owner name.');
+    checkPin(owner.pin);
+    const branches = (input.branches || []).map(b => clean(b, 60)).filter(Boolean);
+    if (!branches.length) fail('Please name at least one branch.');
+    const type = BUSINESS_TYPES[input.businessType] ? input.businessType : 'other';
+    return db.tx(() => {
+      const s = deepMerge(JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), {
+        company: { name: clean(c.name, 80), tagline: clean(c.tagline, 120), logo: c.logo || '', kraPin: clean(c.kraPin, 20).toUpperCase(),
+          phone: clean(c.phone, 40), email: clean(c.email, 120), address: clean(c.address, 200) },
+        look: Object.assign({}, DEFAULT_SETTINGS.look, input.look || {}),
+        businessType: type,
+        features: Array.isArray(input.features) ? input.features.slice(0, 50) : BUSINESS_TYPES[type].features.slice(),
+        tax: { vatRegistered: !!(input.tax && input.tax.vatRegistered), vatRate: 16, pricesIncludeVat: true }
+      });
+      if (input.receipt) s.receipt = Object.assign({}, s.receipt, input.receipt);
+      saveSettingsObj(s);
+      branches.forEach(name => insertBranch(name));
+      const ownerId = insertUser({ name: owner.name, role: 'owner', pin: owner.pin, email: owner.email });
+      audit({ id: ownerId }, 'setup', null, { company: s.company.name, businessType: type, branches });
+      return { ownerId };
+    });
+  }
+
+  /* ---------- branches ---------- */
+  function insertBranch(name) {
+    if (db.get('SELECT 1 AS x FROM branches WHERE name=?', [name])) fail('A branch called ' + name + ' already exists.');
+    const base = (name.replace(/[^A-Za-z]/g, '').slice(0, 3) || 'BR').toUpperCase();
+    let code = base, n = 1;
+    while (db.get('SELECT 1 AS x FROM branches WHERE code=?', [code])) code = base + (++n);
+    const id = uuid();
+    db.run('INSERT INTO branches(id, name, code, active, created_at) VALUES (?,?,?,1,?)', [id, name, code, now()]);
+    return id;
+  }
+  function listBranches() { return db.all('SELECT id, name, code FROM branches WHERE active=1 ORDER BY created_at, name'); }
+  function addBranch(actor, input) {
+    need(actor, APPROVERS, 'add branches');
+    const name = clean(input && input.name, 60);
+    if (!name) fail('Please enter the branch name.');
+    return db.tx(() => { const id = insertBranch(name); audit(actor, 'branch.add', id, { name }); return id; });
+  }
+
+  /* ---------- users and sign-in ---------- */
+  function insertUser(u) {
+    const name = clean(u.name, 60);
+    if (!name) fail('Please enter a name.');
+    if (ROLES.indexOf(u.role) < 0) fail('Unknown role.');
+    checkPin(u.pin);
+    if (db.get('SELECT 1 AS x FROM users WHERE name=?', [name])) fail('There is already a user called ' + name + '.');
+    const salt = crypto.randomBytes(16).toString('hex');
+    const id = uuid();
+    db.run('INSERT INTO users(id, name, role, email, pin_salt, pin_hash, active, created_at) VALUES (?,?,?,?,?,?,1,?)',
+      [id, name, u.role, clean(u.email, 120) || null, salt, hashPin(u.pin, salt), now()]);
+    return id;
+  }
+  function publicUser(u) { return u && { id: u.id, name: u.name, role: u.role, email: u.email, active: !!u.active, tourDone: !!u.tour_done }; }
+  function userById(id) { return db.get('SELECT * FROM users WHERE id=?', [id]); }
+  function listUsersForLogin() { return db.all('SELECT id, name, role FROM users WHERE active=1 ORDER BY name'); }
+  function listUsers(actor) { need(actor, APPROVERS, 'manage users'); return db.all('SELECT * FROM users ORDER BY active DESC, name').map(publicUser); }
+
+  function addUser(actor, input) {
+    need(actor, APPROVERS, 'add users');
+    if (input.role === 'owner' && actor.role !== 'owner') fail('Only the owner can add another owner.');
+    return db.tx(() => { const id = insertUser(input); audit(actor, 'user.add', id, { name: input.name, role: input.role }); return id; });
+  }
+  function updateUser(actor, input) {
+    need(actor, APPROVERS, 'change users');
+    const u = userById(input.id); if (!u) fail('Unknown user.');
+    if (u.role === 'owner' && actor.role !== 'owner') fail('Only the owner can change an owner.');
+    return db.tx(() => {
+      if (input.role !== undefined) {
+        if (ROLES.indexOf(input.role) < 0) fail('Unknown role.');
+        if (input.role === 'owner' && actor.role !== 'owner') fail('Only the owner can make someone an owner.');
+        if (u.role === 'owner' && input.role !== 'owner' && ownersLeft(u.id) === 0) fail('There must always be at least one owner.');
+        db.run('UPDATE users SET role=? WHERE id=?', [input.role, u.id]);
+      }
+      if (input.active !== undefined) {
+        if (!input.active && u.id === actor.id) fail('You cannot switch off your own account.');
+        if (!input.active && u.role === 'owner' && ownersLeft(u.id) === 0) fail('There must always be at least one owner.');
+        db.run('UPDATE users SET active=? WHERE id=?', [input.active ? 1 : 0, u.id]);
+      }
+      if (input.pin !== undefined) {
+        checkPin(input.pin);
+        const salt = crypto.randomBytes(16).toString('hex');
+        db.run('UPDATE users SET pin_salt=?, pin_hash=?, failed_attempts=0, locked_until=NULL WHERE id=?', [salt, hashPin(input.pin, salt), u.id]);
+      }
+      if (input.email !== undefined) db.run('UPDATE users SET email=? WHERE id=?', [clean(input.email, 120) || null, u.id]);
+      audit(actor, 'user.update', u.id, { role: input.role, active: input.active, pinChanged: input.pin !== undefined });
+      return publicUser(userById(u.id));
+    });
+  }
+  function ownersLeft(exceptId) { return db.get("SELECT COUNT(*) AS n FROM users WHERE role='owner' AND active=1 AND id<>?", [exceptId]).n; }
+
+  /* Returns the user on success. Five wrong PINs lock that user for 5 minutes. */
+  function login(userId, pin) {
+    const u = userById(userId);
+    if (!u || !u.active) fail('Unknown user.');
+    if (u.locked_until && u.locked_until > now()) fail('Too many wrong PINs. Try again in a few minutes.');
+    return db.tx(() => {
+      if (hashPin(pin, u.pin_salt) !== u.pin_hash) {
+        const f = u.failed_attempts + 1;
+        const lock = f >= 5 ? new Date(Date.parse(now()) + 5 * 60000).toISOString() : null;
+        db.run('UPDATE users SET failed_attempts=?, locked_until=? WHERE id=?', [lock ? 0 : f, lock, u.id]);
+        audit(u, 'login.failed', u.id, null);
+        return { ok: false, message: lock ? 'Too many wrong PINs. Locked for 5 minutes.' : 'Wrong PIN.' };
+      }
+      db.run('UPDATE users SET failed_attempts=0, locked_until=NULL WHERE id=?', [u.id]);
+      audit(u, 'login', u.id, null);
+      return { ok: true, user: publicUser(u) };
+    });
+  }
+  /* An admin standing at the till types their PIN to approve something right there. */
+  function approverByPin(pin) {
+    const admins = db.all("SELECT * FROM users WHERE active=1 AND role IN ('owner','admin')");
+    return admins.find(a => hashPin(pin, a.pin_salt) === a.pin_hash) || null;
+  }
+  function markTourDone(actor) { db.tx(() => db.run('UPDATE users SET tour_done=1 WHERE id=?', [actor.id])); return true; }
+  function resetTour(actor) { db.tx(() => db.run('UPDATE users SET tour_done=0 WHERE id=?', [actor.id])); return true; }
+
+  /* ---------- products and suppliers ---------- */
+  function upsertProduct(actor, p) {
+    need(actor, MANAGERS, 'change products');
+    const code = clean(p.code, 40);
+    if (!code) fail('Every product needs a code.');
+    const name = clean(p.name, 120);
+    if (!name) fail('Every product needs a name.');
+    const price = M.toCents(p.price);
+    if (price < 0) fail('Price cannot be negative.');
+    const vat = p.vatClass || 'standard';
+    if (['standard', 'zero', 'exempt'].indexOf(vat) < 0) fail('Unknown VAT class.');
+    return db.tx(() => {
+      const old = db.get('SELECT * FROM products WHERE code=?', [code]);
+      if (old && old.price_cents !== price && APPROVERS.indexOf(actor.role) < 0) fail('Only an admin can change a selling price.');
+      const vals = [name, clean(p.variant, 60), clean(p.category, 60), clean(p.unit, 20) || 'pcs', clean(p.barcode, 60) || null, price, vat,
+        Math.max(0, M.qty(p.reorderLevel || 0)), Math.max(0, M.qty(p.reorderQty || 0)), clean(p.supplier, 80) || null, p.img || null,
+        p.active === false ? 0 : 1, now()];
+      if (old) {
+        db.run('UPDATE products SET name=?, variant=?, category=?, unit=?, barcode=?, price_cents=?, vat_class=?, reorder_level=?, reorder_qty=?, supplier=?, img=?, active=?, updated_at=? WHERE code=?', vals.concat([code]));
+        audit(actor, 'product.update', code, old.price_cents !== price ? { priceFrom: old.price_cents, priceTo: price } : null);
+      } else {
+        if (APPROVERS.indexOf(actor.role) < 0 && price > 0) { /* accountants may add products; price is still recorded */ }
+        db.run('INSERT INTO products(name, variant, category, unit, barcode, price_cents, vat_class, reorder_level, reorder_qty, supplier, img, active, updated_at, code, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', vals.concat([code, now()]));
+        audit(actor, 'product.add', code, { price });
+      }
+      return code;
+    });
+  }
+
+  function addSupplier(actor, s) {
+    need(actor, MANAGERS, 'add suppliers');
+    const name = clean(s && s.name, 80);
+    if (!name) fail('Please enter the supplier name.');
+    return db.tx(() => {
+      if (db.get('SELECT 1 AS x FROM suppliers WHERE name=?', [name])) fail('That supplier already exists.');
+      const id = uuid();
+      db.run('INSERT INTO suppliers(id, name, phone, note) VALUES (?,?,?,?)', [id, name, clean(s.phone, 40), clean(s.note, 200)]);
+      audit(actor, 'supplier.add', id, { name });
+      return id;
+    });
+  }
+  function listSuppliers() { return db.all('SELECT * FROM suppliers ORDER BY name'); }
+
+  /* ---------- stock ---------- */
+  /* Batches of one product at one branch that still have stock, oldest first. */
+  function openBatches(code, branchId) {
+    return db.all(
+      `SELECT b.id, b.received_at, b.unit_cost_cents, b.supplier, b.source, ROUND(SUM(m.qty), 3) AS remaining
+       FROM batches b JOIN movements m ON m.batch_id = b.id
+       WHERE b.product_code=? AND b.branch_id=?
+       GROUP BY b.id HAVING SUM(m.qty) > ${EPS}
+       ORDER BY b.received_at, b.created_at, b.id`, [code, branchId]);
+  }
+  function onHand(code, branchId) {
+    const r = db.get('SELECT ROUND(COALESCE(SUM(qty),0),3) AS q FROM movements WHERE product_code=? AND branch_id=?', [code, branchId]);
+    return r.q;
+  }
+  /* Take qty out of batches, oldest first (or one chosen batch). Returns [{batch_id, qty, unit_cost_cents}]. */
+  function allocate(code, branchId, qty, batchId) {
+    let left = qty; const parts = [];
+    let batches = openBatches(code, branchId);
+    if (batchId) {
+      batches = batches.filter(b => b.id === batchId);
+      if (!batches.length) fail('The chosen batch has no stock left at this branch.');
+    }
+    for (const b of batches) {
+      if (left <= EPS) break;
+      const take = round3(Math.min(left, b.remaining));
+      parts.push({ batch_id: b.id, qty: take, unit_cost_cents: b.unit_cost_cents, received_at: b.received_at });
+      left = round3(left - take);
+    }
+    if (left > EPS) {
+      const p = productRow(code);
+      const have = round3(qty - left);
+      fail('Not enough ' + p.name + ' in stock' + (batchId ? ' in that batch' : '') + ': ' + have + ' ' + p.unit + ' available, ' + qty + ' needed.');
+    }
+    return parts;
+  }
+
+  function listProducts(filter) {
+    const f = filter || {};
+    const products = db.all('SELECT * FROM products' + (f.includeInactive ? '' : ' WHERE active=1') + ' ORDER BY category, name');
+    const stock = {};
+    db.all('SELECT product_code, branch_id, ROUND(SUM(qty),3) AS q FROM movements GROUP BY product_code, branch_id').forEach(r => {
+      (stock[r.product_code] = stock[r.product_code] || {})[r.branch_id] = r.q;
+    });
+    const batchCount = {};
+    db.all(`SELECT product_code, branch_id, COUNT(*) AS n FROM (SELECT b.product_code, b.branch_id FROM batches b JOIN movements m ON m.batch_id=b.id GROUP BY b.id HAVING SUM(m.qty) > ${EPS}) GROUP BY product_code, branch_id`).forEach(r => {
+      (batchCount[r.product_code] = batchCount[r.product_code] || {})[r.branch_id] = r.n;
+    });
+    return products.map(p => ({
+      code: p.code, name: p.name, variant: p.variant, category: p.category, unit: p.unit, barcode: p.barcode,
+      price: p.price_cents / 100, priceCents: p.price_cents, vatClass: p.vat_class, reorderLevel: p.reorder_level, reorderQty: p.reorder_qty,
+      supplier: p.supplier, img: p.img, active: !!p.active, stock: stock[p.code] || {}, batches: batchCount[p.code] || {}
+    }));
+  }
+
+  function productDetail(code) {
+    const p = productRow(code);
+    const batches = db.all(
+      `SELECT b.id, b.branch_id, br.name AS branch, b.received_at, b.unit_cost_cents, b.supplier, b.source,
+              ROUND(SUM(m.qty),3) AS remaining
+       FROM batches b JOIN movements m ON m.batch_id=b.id JOIN branches br ON br.id=b.branch_id
+       WHERE b.product_code=? GROUP BY b.id HAVING SUM(m.qty) > ${EPS} ORDER BY br.name, b.received_at, b.created_at`, [code]);
+    const history = db.all(
+      `SELECT m.at, m.kind, m.qty, m.ref_type, m.ref_id, br.name AS branch, b.unit_cost_cents, b.received_at, u.name AS user
+       FROM movements m JOIN branches br ON br.id=m.branch_id JOIN batches b ON b.id=m.batch_id LEFT JOIN users u ON u.id=m.user_id
+       WHERE m.product_code=? ORDER BY m.seq DESC LIMIT 200`, [code]);
+    return { product: listProducts({ includeInactive: true }).find(x => x.code === code), batches, history, priceCents: p.price_cents };
+  }
+
+  /* Opening stock is how a new shop records what is already on its shelves. Owner or admin only. */
+  function addOpeningStock(actor, input) {
+    need(actor, APPROVERS, 'enter opening stock');
+    const branch = branchRow(input.branchId);
+    const lines = (input.lines || []);
+    if (!lines.length) fail('Add at least one product.');
+    return db.tx(() => {
+      lines.forEach(l => {
+        productRow(l.code);
+        const q = positiveQty(l.qty);
+        const at = l.date ? new Date(l.date).toISOString() : now();
+        const batch = newBatch({ product_code: l.code, branch_id: branch.id, received_at: at, unit_cost_cents: M.toCents(l.unitCost), source: 'opening' });
+        addMovement({ branch_id: branch.id, product_code: l.code, batch_id: batch, qty: q, kind: 'opening', ref_type: 'opening', user_id: actor.id });
+      });
+      audit(actor, 'stock.opening', branch.id, { lines: lines.length });
+      return true;
+    });
+  }
+
+  /* ---------- purchase orders and goods received ---------- */
+  function createPO(actor, input) {
+    need(actor, MANAGERS, 'create purchase orders');
+    const branch = branchRow(input.branchId);
+    const lines = (input.lines || []).filter(l => l && l.code);
+    if (!lines.length) fail('Add at least one product to the order.');
+    return db.tx(() => {
+      const id = uuid();
+      const number = nextNumber('po', 'PO-');
+      db.run('INSERT INTO purchase_orders(id, number, at, supplier, branch_id, status, note, user_id) VALUES (?,?,?,?,?,?,?,?)',
+        [id, number, now(), clean(input.supplier, 80) || null, branch.id, 'open', clean(input.note, 300) || null, actor.id]);
+      lines.forEach((l, i) => {
+        productRow(l.code);
+        db.run('INSERT INTO po_lines(po_id, line_no, product_code, qty, unit_cost_cents, received_qty) VALUES (?,?,?,?,?,0)',
+          [id, i + 1, l.code, positiveQty(l.qty), Math.max(0, M.toCents(l.unitCost))]);
+      });
+      audit(actor, 'po.create', id, { number, lines: lines.length });
+      return { id, number };
+    });
+  }
+  function listPOs() {
+    const pos = db.all('SELECT po.*, br.name AS branch FROM purchase_orders po JOIN branches br ON br.id=po.branch_id ORDER BY po.at DESC LIMIT 300');
+    pos.forEach(po => { po.lines = db.all('SELECT l.*, p.name, p.unit FROM po_lines l JOIN products p ON p.code=l.product_code WHERE po_id=? ORDER BY line_no', [po.id]); });
+    return pos;
+  }
+  function cancelPO(actor, poId) {
+    need(actor, MANAGERS, 'cancel purchase orders');
+    return db.tx(() => {
+      const po = db.get('SELECT * FROM purchase_orders WHERE id=?', [poId]);
+      if (!po) fail('Unknown order.');
+      if (po.status !== 'open') fail('Only an order with nothing received can be cancelled.');
+      db.run("UPDATE purchase_orders SET status='cancelled' WHERE id=?", [poId]);
+      audit(actor, 'po.cancel', poId, null);
+      return true;
+    });
+  }
+
+  /* Each line becomes its own batch at its own buying price. */
+  function receiveGoods(actor, input) {
+    need(actor, MANAGERS, 'receive goods');
+    const lines = (input.lines || []).filter(l => l && M.qty(l.qty || 0) > 0);
+    if (!lines.length) fail('Enter the quantity received for at least one product.');
+    return db.tx(() => {
+      let po = null, branchId = input.branchId, supplier = clean(input.supplier, 80) || null;
+      if (input.poId) {
+        po = db.get('SELECT * FROM purchase_orders WHERE id=?', [input.poId]);
+        if (!po) fail('Unknown order.');
+        if (po.status === 'received' || po.status === 'cancelled') fail('This order is already ' + po.status + '.');
+        branchId = po.branch_id; supplier = po.supplier;
+      }
+      const branch = branchRow(branchId);
+      const at = input.date ? new Date(input.date).toISOString() : now();
+      const id = uuid();
+      const number = nextNumber('grn', 'GRN-');
+      db.run('INSERT INTO receipts(id, number, at, po_id, supplier, branch_id, user_id, note) VALUES (?,?,?,?,?,?,?,?)',
+        [id, number, at, po ? po.id : null, supplier, branch.id, actor.id, clean(input.note, 300) || null]);
+      lines.forEach(l => {
+        const q = positiveQty(l.qty);
+        if (!po && (l.unitCost === undefined || l.unitCost === null || String(l.unitCost).trim() === '')) fail('Please enter the buying price for every product received.');
+        let code = l.code, cost = M.toCents(l.unitCost);
+        if (cost < 0) fail('Buying price cannot be negative.');
+        if (po) {
+          const pl = db.get('SELECT * FROM po_lines WHERE po_id=? AND line_no=?', [po.id, l.lineNo]);
+          if (!pl) fail('That line is not on the order.');
+          code = pl.product_code;
+          if (l.unitCost === undefined || l.unitCost === '') cost = pl.unit_cost_cents;
+          const after = round3(pl.received_qty + q);
+          if (after > pl.qty + EPS) fail('Receiving ' + q + ' would be more than was ordered for ' + productRow(code).name + ' (' + round3(pl.qty - pl.received_qty) + ' still due).');
+          db.run('UPDATE po_lines SET received_qty=? WHERE po_id=? AND line_no=?', [after, po.id, pl.line_no]);
+        }
+        productRow(code);
+        const batch = newBatch({ product_code: code, branch_id: branch.id, received_at: at, unit_cost_cents: cost, source: 'receipt', source_id: id, supplier });
+        addMovement({ at, branch_id: branch.id, product_code: code, batch_id: batch, qty: q, kind: 'receive', ref_type: 'receipt', ref_id: id, user_id: actor.id });
+      });
+      if (po) {
+        const left = db.get('SELECT COUNT(*) AS n FROM po_lines WHERE po_id=? AND received_qty < qty - ?', [po.id, EPS]).n;
+        db.run('UPDATE purchase_orders SET status=? WHERE id=?', [left ? 'partial' : 'received', po.id]);
+      }
+      audit(actor, 'goods.receive', id, { number, po: po && po.number, lines: lines.length });
+      return { id, number };
+    });
+  }
+
+  /* ---------- sales ---------- */
+  function vatRateFor(product, settings) {
+    if (!settings.tax.vatRegistered) return 0;
+    return product.vat_class === 'standard' ? Number(settings.tax.vatRate) : 0;
+  }
+
+  /* Works out the totals of a cart exactly as completeSale will. Used by the till to show totals. */
+  function quote(lines) {
+    const settings = getSettings();
+    let subtotal = 0, discount = 0, vat = 0;
+    const out = (lines || []).map(l => {
+      const p = productRow(l.code);
+      const q = positiveQty(l.qty);
+      const gross = M.lineCents(p.price_cents, q);
+      const disc = Math.max(0, M.toCents(l.discount || 0));
+      if (disc > gross) fail('The discount on ' + p.name + ' is more than the line total.');
+      const total = gross - disc;
+      const rate = vatRateFor(p, settings);
+      const v = M.vatInclusive(total, rate);
+      subtotal += gross; discount += disc; vat += v;
+      return { code: p.code, name: p.name, unit: p.unit, qty: q, priceCents: p.price_cents, discountCents: disc, vatRate: rate, vatCents: v, totalCents: total, batchId: l.batchId || null };
+    });
+    return { lines: out, subtotalCents: subtotal, discountCents: discount, vatCents: vat, totalCents: subtotal - discount };
+  }
+
+  function completeSale(actor, input) {
+    need(actor, ROLES, 'sell');
+    const branch = branchRow(input.branchId);
+    if (!input.lines || !input.lines.length) fail('The sale is empty.');
+    const payment = input.payment || 'cash';
+    if (['cash', 'mpesa', 'card', 'bank', 'credit'].indexOf(payment) < 0) fail('Unknown payment type.');
+    if (payment === 'credit' && !clean(input.customer)) fail('A credit sale needs the customer name.');
+    return db.tx(() => {
+      const q = quote(input.lines);
+      q.lines.forEach(l => {
+        const p = productRow(l.code);
+        if (!p.active) fail(p.name + ' is switched off.');
+        if (p.price_cents <= 0) fail(p.name + ' has no selling price yet. Ask an admin to set one.');
+        if (l.batchId && APPROVERS.indexOf(actor.role) < 0) fail('Only an admin can sell from a batch other than the oldest.');
+      });
+      let tendered = null, change = null;
+      if (payment === 'cash' && input.tendered !== undefined && input.tendered !== null && input.tendered !== '') {
+        tendered = M.toCents(input.tendered);
+        if (tendered < q.totalCents) fail('Cash given is less than the total.');
+        change = tendered - q.totalCents;
+      }
+      const id = uuid();
+      const at = now();
+      const number = nextNumber('sale:' + branch.id, branch.code + '-');
+      db.run('INSERT INTO sales(id, number, at, branch_id, user_id, payment, payment_ref, customer, subtotal_cents, discount_cents, vat_cents, total_cents, tendered_cents, change_cents) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [id, number, at, branch.id, actor.id, payment, clean(input.paymentRef, 60) || null, clean(input.customer, 80) || null,
+          q.subtotalCents, q.discountCents, q.vatCents, q.totalCents, tendered, change]);
+      q.lines.forEach((l, i) => {
+        const parts = allocate(l.code, branch.id, l.qty, l.batchId);
+        let cost = 0;
+        parts.forEach(pt => {
+          cost += M.lineCents(pt.unit_cost_cents, pt.qty);
+          addMovement({ at, branch_id: branch.id, product_code: l.code, batch_id: pt.batch_id, qty: -pt.qty, kind: 'sale', ref_type: 'sale', ref_id: id, user_id: actor.id });
+        });
+        db.run('INSERT INTO sale_lines(sale_id, line_no, product_code, name, qty, price_cents, discount_cents, vat_rate, vat_cents, total_cents, cost_cents, batch_chosen_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+          [id, i + 1, l.code, l.name, l.qty, l.priceCents, l.discountCents, l.vatRate, l.vatCents, l.totalCents, cost, l.batchId ? actor.id : null]);
+      });
+      audit(actor, 'sale', id, { number, total: q.totalCents, payment });
+      return getSale(id);
+    });
+  }
+
+  function getSale(id) {
+    const s = db.get('SELECT s.*, br.name AS branch, u.name AS cashier FROM sales s JOIN branches br ON br.id=s.branch_id LEFT JOIN users u ON u.id=s.user_id WHERE s.id=? OR s.number=?', [id, id]);
+    if (!s) fail('Unknown sale.');
+    s.lines = db.all('SELECT * FROM sale_lines WHERE sale_id=? ORDER BY line_no', [s.id]);
+    s.batches = db.all(`SELECT m.product_code, -m.qty AS qty, b.received_at, b.unit_cost_cents FROM movements m JOIN batches b ON b.id=m.batch_id
+                        WHERE m.ref_type='sale' AND m.ref_id=? AND m.kind='sale' ORDER BY m.seq`, [s.id]);
+    return s;
+  }
+  function listSales(filter) {
+    const f = filter || {};
+    const where = [], args = [];
+    if (f.branchId) { where.push('s.branch_id=?'); args.push(f.branchId); }
+    if (f.from) { where.push('s.at>=?'); args.push(f.from); }
+    if (f.to) { where.push('s.at<?'); args.push(f.to); }
+    return db.all('SELECT s.id, s.number, s.at, s.payment, s.customer, s.total_cents, s.status, br.name AS branch, u.name AS cashier FROM sales s JOIN branches br ON br.id=s.branch_id LEFT JOIN users u ON u.id=s.user_id' +
+      (where.length ? ' WHERE ' + where.join(' AND ') : '') + ' ORDER BY s.at DESC LIMIT ' + (Math.min(+f.limit || 200, 2000)), args);
+  }
+
+  /* ---------- requests that need an admin's yes ---------- */
+  function createRequest(actor, kind, branchId, toBranchId, reason, lines) {
+    const id = uuid();
+    const number = nextNumber('req', 'REQ-');
+    db.run('INSERT INTO requests(id, number, at, kind, branch_id, to_branch_id, reason, lines, requested_by, status) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      [id, number, now(), kind, branchId, toBranchId || null, reason, JSON.stringify(lines), actor.id, 'pending']);
+    audit(actor, 'request.' + kind, id, { number });
+    return { id, number };
+  }
+
+  /* A stock count. lines: [{code, counted}]. The difference found at the time of counting is
+   * what gets applied on approval, so sales made while waiting are not lost. */
+  function requestAdjustment(actor, input) {
+    need(actor, ROLES, 'request stock changes');
+    const branch = branchRow(input.branchId);
+    const reason = clean(input.reason, 300);
+    if (!reason) fail('Please say why the stock is changing.');
+    const lines = (input.lines || []).map(l => {
+      const p = productRow(l.code);
+      const counted = M.qty(l.counted);
+      if (counted < 0) fail('A count cannot be negative.');
+      const was = onHand(p.code, branch.id);
+      return { code: p.code, name: p.name, unit: p.unit, from: was, to: counted, change: round3(counted - was) };
+    }).filter(l => Math.abs(l.change) > EPS);
+    if (!lines.length) fail('The counts match the system. Nothing to change.');
+    return db.tx(() => {
+      const r = createRequest(actor, 'adjust', branch.id, null, reason, lines);
+      if (APPROVERS.indexOf(actor.role) >= 0) decide(actor, { requestId: r.id, approve: true, note: 'Made by an admin' });
+      return getRequest(r.id);
+    });
+  }
+
+  function requestTransfer(actor, input) {
+    need(actor, ROLES, 'request transfers');
+    const from = branchRow(input.fromBranchId), to = branchRow(input.toBranchId);
+    if (from.id === to.id) fail('Choose two different branches.');
+    const reason = clean(input.reason, 300) || 'Stock transfer';
+    const lines = (input.lines || []).map(l => {
+      const p = productRow(l.code);
+      const q = positiveQty(l.qty);
+      const have = onHand(p.code, from.id);
+      if (have + EPS < q) fail('Only ' + have + ' ' + p.unit + ' of ' + p.name + ' at ' + from.name + '.');
+      return { code: p.code, name: p.name, unit: p.unit, qty: q, available: have };
+    });
+    if (!lines.length) fail('Add at least one product to send.');
+    return db.tx(() => {
+      const r = createRequest(actor, 'transfer', from.id, to.id, reason, lines);
+      if (APPROVERS.indexOf(actor.role) >= 0) decide(actor, { requestId: r.id, approve: true, note: 'Made by an admin' });
+      return getRequest(r.id);
+    });
+  }
+
+  function requestVoid(actor, input) {
+    need(actor, ROLES, 'ask to void a sale');
+    const sale = db.get('SELECT * FROM sales WHERE id=?', [input.saleId]);
+    if (!sale) fail('Unknown sale.');
+    if (sale.status === 'voided') fail('This sale is already voided.');
+    if (db.get("SELECT 1 AS x FROM requests WHERE kind='void' AND status='pending' AND lines LIKE ?", ['%"' + sale.id + '"%'])) fail('A void for this sale is already waiting for approval.');
+    const reason = clean(input.reason, 300);
+    if (!reason) fail('Please say why the sale is being voided.');
+    return db.tx(() => {
+      const r = createRequest(actor, 'void', sale.branch_id, null, reason, [{ saleId: sale.id, number: sale.number, totalCents: sale.total_cents }]);
+      if (APPROVERS.indexOf(actor.role) >= 0) decide(actor, { requestId: r.id, approve: true, note: 'Made by an admin' });
+      return getRequest(r.id);
+    });
+  }
+
+  function getRequest(id) {
+    const r = db.get(`SELECT r.*, b.name AS branch, tb.name AS to_branch, u.name AS requested_by_name, d.name AS decided_by_name
+      FROM requests r JOIN branches b ON b.id=r.branch_id LEFT JOIN branches tb ON tb.id=r.to_branch_id
+      LEFT JOIN users u ON u.id=r.requested_by LEFT JOIN users d ON d.id=r.decided_by WHERE r.id=?`, [id]);
+    if (!r) fail('Unknown request.');
+    r.lines = JSON.parse(r.lines);
+    return r;
+  }
+  function listRequests(filter) {
+    const f = filter || {};
+    return db.all('SELECT id FROM requests' + (f.status ? ' WHERE status=?' : '') + ' ORDER BY at DESC LIMIT 300', f.status ? [f.status] : []).map(r => getRequest(r.id));
+  }
+
+  function decide(actor, input) {
+    need(actor, APPROVERS, 'approve or reject requests');
+    return db.tx(() => {
+      const r = getRequest(input.requestId);
+      if (r.status !== 'pending') fail('This request was already ' + r.status + '.');
+      const at = now();
+      if (!input.approve) {
+        db.run("UPDATE requests SET status='rejected', decided_by=?, decided_at=?, decision_note=? WHERE id=?", [actor.id, at, clean(input.note, 300) || null, r.id]);
+        audit(actor, 'request.reject', r.id, { number: r.number });
+        return getRequest(r.id);
+      }
+      let result = null;
+      if (r.kind === 'adjust') result = applyAdjustment(actor, r, at);
+      else if (r.kind === 'transfer') result = sendTransfer(actor, r, at);
+      else if (r.kind === 'void') result = applyVoid(actor, r, at);
+      db.run("UPDATE requests SET status='approved', decided_by=?, decided_at=?, decision_note=?, result_ref=? WHERE id=?", [actor.id, at, clean(input.note, 300) || null, result, r.id]);
+      audit(actor, 'request.approve', r.id, { number: r.number, kind: r.kind });
+      return getRequest(r.id);
+    });
+  }
+  function cancelRequest(actor, requestId) {
+    return db.tx(() => {
+      const r = getRequest(requestId);
+      if (r.status !== 'pending') fail('This request was already ' + r.status + '.');
+      if (r.requested_by !== actor.id && APPROVERS.indexOf(actor.role) < 0) fail('Only the person who asked, or an admin, can cancel it.');
+      db.run("UPDATE requests SET status='cancelled', decided_by=?, decided_at=? WHERE id=?", [actor.id, now(), r.id]);
+      audit(actor, 'request.cancel', r.id, null);
+      return getRequest(r.id);
+    });
+  }
+
+  function applyAdjustment(actor, r, at) {
+    r.lines.forEach(l => {
+      if (l.change < 0) {
+        allocate(l.code, r.branch_id, -l.change).forEach(pt =>
+          addMovement({ at, branch_id: r.branch_id, product_code: l.code, batch_id: pt.batch_id, qty: -pt.qty, kind: 'adjust', ref_type: 'request', ref_id: r.id, user_id: actor.id }));
+      } else {
+        // Found stock is valued at the most recent buying price for this product at this branch.
+        const last = db.get('SELECT unit_cost_cents FROM batches WHERE product_code=? AND branch_id=? ORDER BY received_at DESC, created_at DESC LIMIT 1', [l.code, r.branch_id])
+          || db.get('SELECT unit_cost_cents FROM batches WHERE product_code=? ORDER BY received_at DESC, created_at DESC LIMIT 1', [l.code]);
+        const batch = newBatch({ product_code: l.code, branch_id: r.branch_id, received_at: at, unit_cost_cents: last ? last.unit_cost_cents : 0, source: 'adjustment', source_id: r.id });
+        addMovement({ at, branch_id: r.branch_id, product_code: l.code, batch_id: batch, qty: l.change, kind: 'adjust', ref_type: 'request', ref_id: r.id, user_id: actor.id });
+      }
+    });
+    return r.id;
+  }
+
+  function applyVoid(actor, r, at) {
+    const saleId = r.lines[0].saleId;
+    const sale = db.get('SELECT * FROM sales WHERE id=?', [saleId]);
+    if (!sale || sale.status === 'voided') fail('This sale is already voided.');
+    db.all("SELECT * FROM movements WHERE ref_type='sale' AND ref_id=? AND kind='sale'", [saleId]).forEach(m =>
+      addMovement({ at, branch_id: m.branch_id, product_code: m.product_code, batch_id: m.batch_id, qty: -m.qty, kind: 'void', ref_type: 'sale', ref_id: saleId, user_id: actor.id }));
+    db.run("UPDATE sales SET status='voided', voided_at=?, voided_by=?, void_request_id=? WHERE id=?", [at, actor.id, r.id, saleId]);
+    return saleId;
+  }
+
+  /* ---------- transfers between branches ---------- */
+  function sendTransfer(actor, r, at) {
+    const id = uuid();
+    const number = nextNumber('trf', 'TRF-');
+    db.run('INSERT INTO transfers(id, number, request_id, from_branch, to_branch, status, sent_at, sent_by, note) VALUES (?,?,?,?,?,?,?,?,?)',
+      [id, number, r.id, r.branch_id, r.to_branch_id, 'in_transit', at, actor.id, r.reason]);
+    let n = 0;
+    r.lines.forEach(l => {
+      allocate(l.code, r.branch_id, l.qty).forEach(pt => {
+        n++;
+        addMovement({ at, branch_id: r.branch_id, product_code: l.code, batch_id: pt.batch_id, qty: -pt.qty, kind: 'transfer_out', ref_type: 'transfer', ref_id: id, user_id: actor.id });
+        db.run('INSERT INTO transfer_lines(transfer_id, line_no, product_code, source_batch_id, qty_sent) VALUES (?,?,?,?,?)', [id, n, l.code, pt.batch_id, pt.qty]);
+      });
+    });
+    return id;
+  }
+
+  function getTransfer(id) {
+    const t = db.get(`SELECT t.*, fb.name AS from_name, tb.name AS to_name, su.name AS sent_by_name, ru.name AS received_by_name
+      FROM transfers t JOIN branches fb ON fb.id=t.from_branch JOIN branches tb ON tb.id=t.to_branch
+      LEFT JOIN users su ON su.id=t.sent_by LEFT JOIN users ru ON ru.id=t.received_by WHERE t.id=?`, [id]);
+    if (!t) fail('Unknown transfer.');
+    t.lines = db.all(`SELECT tl.*, p.name, p.unit, b.received_at, b.unit_cost_cents FROM transfer_lines tl JOIN products p ON p.code=tl.product_code
+      JOIN batches b ON b.id=tl.source_batch_id WHERE transfer_id=? ORDER BY line_no`, [id]);
+    return t;
+  }
+  function listTransfers(filter) {
+    const f = filter || {};
+    const where = [], args = [];
+    if (f.branchId) { where.push('(from_branch=? OR to_branch=?)'); args.push(f.branchId, f.branchId); }
+    if (f.status) { where.push('status=?'); args.push(f.status); }
+    return db.all('SELECT id FROM transfers' + (where.length ? ' WHERE ' + where.join(' AND ') : '') + ' ORDER BY sent_at DESC LIMIT 300', args).map(t => getTransfer(t.id));
+  }
+
+  /* The receiving branch counts what arrived. lines: [{lineNo, qtyReceived}]. Missing lines count as fully received. */
+  function receiveTransfer(actor, input) {
+    need(actor, ROLES, 'receive transfers');
+    return db.tx(() => {
+      const t = getTransfer(input.transferId);
+      if (t.status !== 'in_transit') fail('This transfer was already received.');
+      const given = {};
+      (input.lines || []).forEach(l => { given[l.lineNo] = M.qty(l.qtyReceived); });
+      const at = now();
+      let short = false;
+      t.lines.forEach(l => {
+        const got = given[l.line_no] === undefined ? l.qty_sent : given[l.line_no];
+        if (got < 0) fail('A received count cannot be negative.');
+        if (got > l.qty_sent + EPS) fail('More ' + l.name + ' arrived than was sent. Receive what was sent, then record the extra as a stock count.');
+        if (got > EPS) {
+          const src = db.get('SELECT * FROM batches WHERE id=?', [l.source_batch_id]);
+          const batch = newBatch({ product_code: l.product_code, branch_id: t.to_branch, received_at: src.received_at, unit_cost_cents: src.unit_cost_cents,
+            source: 'transfer', source_id: t.id, supplier: src.supplier, origin_batch_id: src.origin_batch_id || src.id });
+          addMovement({ at, branch_id: t.to_branch, product_code: l.product_code, batch_id: batch, qty: got, kind: 'transfer_in', ref_type: 'transfer', ref_id: t.id, user_id: actor.id });
+        }
+        const isShort = got < l.qty_sent - EPS;
+        if (isShort) short = true;
+        db.run('UPDATE transfer_lines SET qty_received=?, shortfall_status=? WHERE transfer_id=? AND line_no=?', [got, isShort ? 'open' : 'none', t.id, l.line_no]);
+      });
+      db.run('UPDATE transfers SET status=?, received_at=?, received_by=? WHERE id=?', [short ? 'received_short' : 'received', at, actor.id, t.id]);
+      audit(actor, 'transfer.receive', t.id, { number: t.number, short });
+      return getTransfer(t.id);
+    });
+  }
+
+  /* An admin decides what happens to goods that were sent but did not arrive:
+   * 'return' puts them back at the sending branch, 'write_off' records them as lost. */
+  function resolveShortfall(actor, input) {
+    need(actor, APPROVERS, 'resolve missing transfer stock');
+    if (['return', 'write_off'].indexOf(input.action) < 0) fail('Choose return or write off.');
+    return db.tx(() => {
+      const t = getTransfer(input.transferId);
+      const l = t.lines.find(x => x.line_no === input.lineNo);
+      if (!l || l.shortfall_status !== 'open') fail('Nothing open to resolve on that line.');
+      const missing = round3(l.qty_sent - l.qty_received);
+      if (input.action === 'return') {
+        addMovement({ branch_id: t.from_branch, product_code: l.product_code, batch_id: l.source_batch_id, qty: missing, kind: 'transfer_return', ref_type: 'transfer', ref_id: t.id, user_id: actor.id });
+      }
+      db.run('UPDATE transfer_lines SET shortfall_status=?, shortfall_decided_by=?, shortfall_decided_at=? WHERE transfer_id=? AND line_no=?',
+        [input.action === 'return' ? 'returned' : 'written_off', actor.id, now(), t.id, l.line_no]);
+      audit(actor, 'transfer.shortfall.' + input.action, t.id, { line: l.line_no, qty: missing });
+      return getTransfer(t.id);
+    });
+  }
+
+  /* ---------- expenses ---------- */
+  function addExpense(actor, input) {
+    need(actor, MANAGERS, 'record expenses');
+    const amount = M.toCents(input.amount);
+    if (amount <= 0) fail('The amount must be more than zero.');
+    const category = clean(input.category, 60);
+    if (!category) fail('Please choose a category.');
+    return db.tx(() => {
+      const id = uuid();
+      db.run('INSERT INTO expenses(id, at, branch_id, category, amount_cents, note, user_id) VALUES (?,?,?,?,?,?,?)',
+        [id, input.date ? new Date(input.date).toISOString() : now(), input.branchId || null, category, amount, clean(input.note, 200) || null, actor.id]);
+      audit(actor, 'expense.add', id, { amount, category });
+      return id;
+    });
+  }
+  function listExpenses() { return db.all('SELECT e.*, b.name AS branch FROM expenses e LEFT JOIN branches b ON b.id=e.branch_id ORDER BY at DESC LIMIT 500'); }
+
+  /* ---------- reports ---------- */
+  /* Stock value at buying price, batch by batch. */
+  function stockValuation() {
+    return db.all(`SELECT b.product_code AS code, p.name, b.branch_id, br.name AS branch, ROUND(SUM(m.qty),3) AS qty,
+        SUM(m.qty * b.unit_cost_cents) AS value_cents
+      FROM movements m JOIN batches b ON b.id=m.batch_id JOIN products p ON p.code=b.product_code JOIN branches br ON br.id=b.branch_id
+      GROUP BY b.product_code, b.branch_id HAVING SUM(m.qty) > ${EPS} ORDER BY p.name, br.name`).map(r => Object.assign(r, { value_cents: Math.round(r.value_cents) }));
+  }
+  function inTransit() {
+    return db.all(`SELECT t.number, t.sent_at, fb.name AS from_name, tb.name AS to_name, tl.product_code, p.name, tl.qty_sent, b.unit_cost_cents
+      FROM transfer_lines tl JOIN transfers t ON t.id=tl.transfer_id JOIN products p ON p.code=tl.product_code JOIN batches b ON b.id=tl.source_batch_id
+      JOIN branches fb ON fb.id=t.from_branch JOIN branches tb ON tb.id=t.to_branch WHERE t.status='in_transit' ORDER BY t.sent_at`);
+  }
+  /* Profit for a period. Cost of goods comes from the real batch prices of what was sold. */
+  function profitAndLoss(filter) {
+    const f = filter || {};
+    const where = ["s.status='complete'"], args = [];
+    if (f.branchId) { where.push('s.branch_id=?'); args.push(f.branchId); }
+    if (f.from) { where.push('s.at>=?'); args.push(f.from); }
+    if (f.to) { where.push('s.at<?'); args.push(f.to); }
+    const t = db.get(`SELECT COUNT(DISTINCT s.id) AS sales, COALESCE(SUM(l.total_cents),0) AS revenue, COALESCE(SUM(l.vat_cents),0) AS vat,
+        COALESCE(SUM(l.cost_cents),0) AS cost, COALESCE(SUM(l.discount_cents),0) AS discounts
+      FROM sales s JOIN sale_lines l ON l.sale_id=s.id WHERE ` + where.join(' AND '), args);
+    const ew = [], ea = [];
+    if (f.branchId) { ew.push('branch_id=?'); ea.push(f.branchId); }
+    if (f.from) { ew.push('at>=?'); ea.push(f.from); }
+    if (f.to) { ew.push('at<?'); ea.push(f.to); }
+    const expenses = db.get('SELECT COALESCE(SUM(amount_cents),0) AS e FROM expenses' + (ew.length ? ' WHERE ' + ew.join(' AND ') : ''), ea).e;
+    const netSales = t.revenue - t.vat;
+    const gross = netSales - t.cost;
+    return { sales: t.sales, revenueCents: t.revenue, vatCents: t.vat, netSalesCents: netSales, costCents: t.cost, grossProfitCents: gross,
+      discountCents: t.discounts, expensesCents: expenses, netProfitCents: gross - expenses };
+  }
+
+  function auditLog(actor, limit) {
+    need(actor, APPROVERS, 'see the activity log');
+    return db.all('SELECT a.*, u.name AS user FROM audit a LEFT JOIN users u ON u.id=a.user_id ORDER BY seq DESC LIMIT ?', [Math.min(+limit || 300, 5000)]);
+  }
+
+  return {
+    BUSINESS_TYPES, UserError,
+    isSetUp, setup, publicSettings, updateSettings,
+    listBranches, addBranch,
+    listUsersForLogin, listUsers, addUser, updateUser, login, approverByPin, userById, markTourDone, resetTour,
+    upsertProduct, listProducts, productDetail, addSupplier, listSuppliers,
+    openBatches, onHand, addOpeningStock,
+    createPO, listPOs, cancelPO, receiveGoods,
+    quote, completeSale, getSale, listSales,
+    requestAdjustment, requestTransfer, requestVoid, listRequests, getRequest, decide, cancelRequest,
+    listTransfers, getTransfer, receiveTransfer, resolveShortfall,
+    addExpense, listExpenses, stockValuation, inTransit, profitAndLoss, auditLog
+  };
+}
+
+module.exports = { createService, BUSINESS_TYPES, UserError };

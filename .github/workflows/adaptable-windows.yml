@@ -1,0 +1,25 @@
+# Builds the Adaptable Windows installer and its tests. Run it from the Actions tab
+# ("Run workflow"); the installer appears as a downloadable artifact on the run.
+name: Adaptable Windows installer
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: adaptable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+      - run: npx electron-builder --win nsis zip --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Adaptable-Windows
+          path: |
+            adaptable/dist/*.exe
+            adaptable/dist/*.zip

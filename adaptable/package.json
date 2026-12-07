@@ -1,0 +1,47 @@
+{
+  "name": "adaptable",
+  "productName": "Adaptable",
+  "version": "0.1.0",
+  "description": "Adaptable point of sale by Csaether Vision",
+  "author": "Csaether Vision",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "node dev-server.js",
+    "test": "node --test test/*.test.js",
+    "dist": "electron-builder --win nsis"
+  },
+  "dependencies": {
+    "sql.js": "^1.13.0"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.0.12"
+  },
+  "build": {
+    "appId": "com.csaethervision.adaptable",
+    "productName": "Adaptable",
+    "files": [
+      "main.js",
+      "preload.js",
+      "core/**",
+      "ui/**",
+      "node_modules/sql.js/dist/sql-wasm.*"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "ui/liquid.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Adaptable"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/csaethercompany-cell/premiumgateandframe.git"
+  }
+}

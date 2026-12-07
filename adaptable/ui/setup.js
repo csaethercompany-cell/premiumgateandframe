@@ -1,0 +1,226 @@
+/* First-run setup: one question per screen, like starting a game. Every answer can be changed later in Settings. */
+(function () {
+  const A = window.A;
+
+  A.FEATURES = {
+    batches: { t: 'Stock batches', d: 'Each delivery keeps its own buying price and date. Sales use the oldest stock first.' },
+    units: { t: 'Units of measure', d: 'Sell by pieces, metres, kilos or litres, including part units like 2.5 m.' },
+    purchase_orders: { t: 'Purchase orders', d: 'Order from suppliers and receive deliveries in full or in parts.' },
+    transfers: { t: 'Branch transfers', d: 'Send stock between branches. The receiving branch confirms what arrived.' },
+    credit_customers: { t: 'Credit customers', d: 'Record sales on credit with the customer name.' },
+    barcodes: { t: 'Barcode scanning', d: 'Scan a product barcode to add it to the sale.' },
+    receipt_printer: { t: 'Receipt printer', d: 'Print receipts in your own design on 58 mm or 80 mm paper.' },
+    mpesa: { t: 'M-Pesa payment prompt', d: 'Send the payment request to the customer’s phone.', later: true },
+    tables: { t: 'Tables and open orders', d: 'Keep orders open per table.', later: true },
+    kitchen_tickets: { t: 'Kitchen tickets', d: 'Print orders for the kitchen.', later: true },
+    menu_options: { t: 'Menu options', d: 'Sizes, extras and choices on menu items.', later: true },
+    tips: { t: 'Tips', d: 'Record tips for staff.', later: true },
+    tabs: { t: 'Open tabs', d: 'Keep a running bill per customer.', later: true },
+    bottles_and_tots: { t: 'Bottles and tots', d: 'Sell a bottle whole or by the tot from one stock item.', later: true },
+    happy_hour: { t: 'Happy-hour prices', d: 'Lower prices at set times.', later: true },
+    expiry_dates: { t: 'Expiry dates', d: 'Keep an expiry date on each batch.', later: true },
+    expiry_warnings: { t: 'Expiry warnings', d: 'Warn before stock expires.', later: true },
+    services: { t: 'Services', d: 'Sell services with the staff member who did them.', later: true },
+    appointments: { t: 'Appointments', d: 'Book customers in.', later: true }
+  };
+  const TYPE_ICON = { hardware: '🔩', shop: '🛒', restaurant: '🍽️', bar: '🍸', pharmacy: '💊', salon: '💇', other: '✨' };
+  const PALETTES = [['#0f766e', '#f59e0b'], ['#1d4ed8', '#f97316'], ['#7c3aed', '#22c55e'], ['#b91c1c', '#facc15'], ['#0f172a', '#38bdf8'], ['#166534', '#eab308'], ['#9d174d', '#fb7185'], ['#334155', '#f59e0b']];
+
+  A.startSetup = function (settings, onDone) {
+    const types = settings.businessTypes;
+    const st = {
+      step: 0, name: '', tagline: '', logo: '', suggested: [],
+      look: { primary: '#0f766e', accent: '#f59e0b', theme: 'light', animation: 'liquid' },
+      type: 'hardware', features: types.hardware.features.slice(),
+      owner: { name: '', pin: '', pin2: '', email: '' }, branches: [''], kraPin: '', vat: false,
+      printer: '', width: 80, created: false
+    };
+    const STEPS = ['welcome', 'name', 'look', 'type', 'features', 'owner', 'printer', 'products'];
+    const root = document.getElementById('root');
+
+    function preview() {
+      return '<div class="preview"><div class="blob"></div>' +
+        '<div style="color:#fff;opacity:.8;font-weight:600;position:relative">Live preview</div>' +
+        '<div class="mini"><div class="bar">' + (st.logo ? '<img src="' + A.esc(st.logo) + '" alt="">' : A.liquid(26)) +
+        '<span>' + A.esc(st.name || 'Your business') + '</span></div>' +
+        '<div class="body">' + '<div></div>'.repeat(6) + '</div><div class="pay">Pay KSh 2,450</div></div>' +
+        '<div style="color:#fff;position:relative;font-size:14px;opacity:.85">' + A.esc(st.tagline || 'Everything here changes as you choose.') + '</div></div>';
+    }
+
+    function render() {
+      A.applyLook(st.look);
+      const key = STEPS[st.step];
+      const pct = Math.round(st.step / (STEPS.length - 1) * 100);
+      root.innerHTML = '<div class="wizard"><div class="pane">' +
+        '<div class="row">' + A.liquid(28) + '<b>Adaptable</b><span class="grow"></span><span class="muted small">Step ' + (st.step + 1) + ' of ' + STEPS.length + '</span></div>' +
+        '<div class="progress"><i style="width:' + Math.max(4, pct) + '%"></i></div>' +
+        '<div class="step enter">' + body(key) + '</div>' +
+        '<div class="nav">' + nav(key) + '</div></div>' + preview() + '</div>';
+      bind(key);
+    }
+
+    function nav(key) {
+      const back = st.step > 0 && !st.created ? '<button class="btn" data-back>Back</button>' : '';
+      if (key === 'welcome') return '<button class="btn primary big" data-next>Let’s begin</button>';
+      if (key === 'owner') return back + '<span class="grow"></span><button class="btn primary big" data-create>Create my business</button>';
+      if (key === 'printer') return '<span class="grow"></span><button class="btn ghost" data-next>Skip for now</button><button class="btn primary big" data-next>Next</button>';
+      if (key === 'products') return '<span class="grow"></span><button class="btn primary big" data-finish>Start selling</button>';
+      return back + '<span class="grow"></span><button class="btn primary big" data-next>Next</button>';
+    }
+
+    function body(key) {
+      if (key === 'welcome') return '<div style="margin-top:40px">' + A.liquid(84) + '<h1 style="margin-top:20px">Welcome to Adaptable</h1>' +
+        '<p class="lead">Let’s set up your business. It takes about five minutes, and you can change every answer later in Settings.</p></div>';
+      if (key === 'name') return '<h1>What’s your business called?</h1><p class="lead">This name goes on your screens and receipts.</p>' +
+        '<input id="nm" class="huge" type="text" maxlength="80" placeholder="e.g. Premium Gate & Frame" value="' + A.esc(st.name) + '" autofocus>' +
+        '<label class="field" style="margin-top:18px"><span>Short line under the name (optional)</span><input id="tg" type="text" maxlength="120" placeholder="e.g. Gates, frames and hardware" value="' + A.esc(st.tagline) + '"></label>';
+      if (key === 'look') return '<h1>Make it look like you</h1><p class="lead">Add your logo and Adaptable picks colours from it. Or choose your own.</p>' +
+        '<div class="dropzone" data-logo>' + (st.logo ? '<img src="' + A.esc(st.logo) + '" alt="Logo">' : A.icon('upload', 28) + '<div><b>Add your logo</b></div><div class="muted small">PNG, JPG or SVG</div>') + '</div>' +
+        '<input type="file" id="logofile" accept="image/*" class="hidden">' +
+        (st.suggested.length ? '<p class="small muted" style="margin:14px 0 6px">Colours from your logo</p><div class="swatches">' + st.suggested.map(c => '<div class="swatch" data-sug="' + c + '" style="background:' + c + '" title="' + c + '"></div>').join('') + '</div>' : '') +
+        '<p class="small muted" style="margin:14px 0 6px">Ready-made colour pairs</p><div class="swatches">' + PALETTES.map((p, i) => '<div class="swatch' + (p[0] === st.look.primary && p[1] === st.look.accent ? ' on' : '') + '" data-pal="' + i + '" style="background:linear-gradient(135deg,' + p[0] + ' 55%,' + p[1] + ' 55%)"></div>').join('') + '</div>' +
+        '<div class="row" style="margin-top:16px"><label class="row small"><input type="color" id="c1" value="' + st.look.primary + '"> Main colour</label><label class="row small"><input type="color" id="c2" value="' + st.look.accent + '"> Highlight colour</label></div>' +
+        '<div class="row" style="margin-top:16px"><div><div class="small muted">Theme</div><div class="seg" data-seg="theme">' + seg([['light', 'Light'], ['dark', 'Dark']], st.look.theme) + '</div></div>' +
+        '<div><div class="small muted">Animations</div><div class="seg" data-seg="animation">' + seg([['liquid', 'Liquid'], ['snappy', 'Snappy'], ['calm', 'Calm'], ['off', 'Off']], st.look.animation) + '</div></div></div>';
+      if (key === 'type') return '<h1>What kind of business is it?</h1><p class="lead">Adaptable sets itself up with what this kind of business needs.</p><div class="types">' +
+        Object.keys(types).map(k => '<button class="type' + (k === st.type ? ' on' : '') + (types[k].ready ? '' : ' locked') + '" data-type="' + k + '">' +
+          (types[k].ready ? '' : '<span class="soon">Coming soon</span>') + '<div class="em">' + TYPE_ICON[k] + '</div><div class="nm">' + A.esc(types[k].label) + '</div></button>').join('') + '</div>';
+      if (key === 'features') {
+        const shown = Object.keys(A.FEATURES).filter(f => !A.FEATURES[f].later || types[st.type].features.indexOf(f) >= 0 || f === 'mpesa');
+        return '<h1>What do you want to start with?</h1><p class="lead">We ticked what a ' + A.esc(types[st.type].label.toLowerCase()) + ' usually needs. Untick anything you don’t.</p>' +
+          shown.map(f => '<label class="feat"><input type="checkbox" data-feat="' + f + '"' + (st.features.indexOf(f) >= 0 ? ' checked' : '') + (A.FEATURES[f].later ? ' disabled' : '') + '><div><b>' + A.FEATURES[f].t + '</b>' +
+            (A.FEATURES[f].later ? ' <span class="pill low" style="font-size:11px">Later update</span>' : '') + '<div class="d">' + A.FEATURES[f].d + '</div></div></label>').join('');
+      }
+      if (key === 'owner') return '<h1>You, and where you sell</h1><p class="lead">You are the owner. You’ll sign in with a PIN, like a phone.</p>' +
+        '<div class="cols-2"><label class="field"><span>Your name</span><input id="on" type="text" maxlength="60" value="' + A.esc(st.owner.name) + '" autofocus></label>' +
+        '<label class="field"><span>Email for approvals (optional)</span><input id="oe" type="email" value="' + A.esc(st.owner.email) + '"></label>' +
+        '<label class="field"><span>Choose a PIN (4 to 8 digits)</span><input id="op" type="password" inputmode="numeric" maxlength="8" value="' + A.esc(st.owner.pin) + '"></label>' +
+        '<label class="field"><span>Type the PIN again</span><input id="op2" type="password" inputmode="numeric" maxlength="8" value="' + A.esc(st.owner.pin2) + '"></label></div>' +
+        '<div class="field"><span class="small muted" style="font-weight:600">Your shops or branches</span>' +
+        st.branches.map((b, i) => '<div class="row" style="margin-top:6px"><input type="text" class="grow" data-br="' + i + '" maxlength="60" placeholder="e.g. Kamakis" value="' + A.esc(b) + '">' + (st.branches.length > 1 ? '<button class="icon-btn" data-rmbr="' + i + '">' + A.icon('close') + '</button>' : '') + '</div>').join('') +
+        '<button class="btn ghost small" data-addbr style="margin-top:6px">' + A.icon('plus', 16) + ' Add another branch</button></div>' +
+        '<div class="cols-2" style="margin-top:8px"><label class="field"><span>KRA PIN (optional)</span><input id="kp" type="text" maxlength="20" value="' + A.esc(st.kraPin) + '"></label>' +
+        '<div class="field"><span class="small muted" style="font-weight:600">VAT</span><label class="switch" style="margin-top:8px"><input type="checkbox" id="vat"' + (st.vat ? ' checked' : '') + '><i></i> Registered for VAT</label></div></div>';
+      if (key === 'printer') return '<h1>Your receipt printer</h1><p class="lead">Connect the printer and print a test receipt in your new design.</p>' +
+        '<div class="field"><span class="small muted" style="font-weight:600">Paper width</span><div class="seg" data-seg="width" style="margin-top:6px">' + seg([['58', '58 mm'], ['80', '80 mm']], String(st.width)) + '</div></div>' +
+        '<label class="field"><span>Printer</span><select id="pr"><option value="">Ask each time</option></select></label>' +
+        '<button class="btn" data-test>' + A.icon('print') + ' Print a test receipt</button>';
+      if (key === 'products') return '<h1>Your products</h1><p class="lead">Bring in your product list so nobody has to type it.</p>' +
+        '<div class="stack"><button class="feat" data-imp="csv" style="width:100%;text-align:left">' + A.icon('upload', 22) + '<div><b>From a spreadsheet</b><div class="d">A CSV file with columns code, name, category, unit, price.</div></div></button>' +
+        '<button class="feat" data-imp="json" style="width:100%;text-align:left">' + A.icon('box', 22) + '<div><b>From the earlier PGF POS</b><div class="d">The backup file downloaded from the first version. Brings products, prices and stock.</div></div></button>' +
+        '<div class="muted small">Or skip this and add products later from the Products screen.</div><div id="impres"></div></div>';
+      return '';
+    }
+    function seg(opts, cur) { return opts.map(o => '<button data-v="' + o[0] + '" class="' + (o[0] === cur ? 'on' : '') + '">' + o[1] + '</button>').join(''); }
+
+    function save(key) {
+      const v = id => (A.$('#' + id) || {}).value;
+      if (key === 'name') { st.name = v('nm').trim(); st.tagline = v('tg').trim(); if (!st.name) { A.toast('Please type your business name.', 'err'); return false; } }
+      if (key === 'owner') {
+        st.owner = { name: v('on').trim(), email: v('oe').trim(), pin: v('op'), pin2: v('op2') };
+        st.kraPin = v('kp').trim(); st.vat = A.$('#vat').checked;
+        st.branches = A.$$('[data-br]').map(i => i.value.trim());
+      }
+      return true;
+    }
+
+    async function setLogo(dataUrl) {
+      st.logo = dataUrl;
+      st.suggested = await A.coloursFromImage(dataUrl);
+      if (st.suggested[0]) { st.look.primary = st.suggested[0]; if (st.suggested[1]) st.look.accent = st.suggested[1]; }
+      render();
+    }
+
+    function bind(key) {
+      const r = root;
+      A.$$('[data-next]', r).forEach(b => b.onclick = () => { if (save(key)) { st.step++; render(); } });
+      A.$$('[data-back]', r).forEach(b => b.onclick = () => { save(key); st.step--; render(); });
+      if (key === 'name') {
+        const nm = A.$('#nm'); nm.oninput = () => { st.name = nm.value; A.$('.mini .bar span').textContent = nm.value || 'Your business'; };
+        nm.onkeydown = e => { if (e.key === 'Enter' && save(key)) { st.step++; render(); } };
+      }
+      if (key === 'look') {
+        const pick = async () => {
+          if (window.adaptable) { const f = await window.adaptable.openFile('image'); if (f && f.dataUrl) setLogo(f.dataUrl); else if (f && f.error) A.toast(f.error, 'err'); }
+          else A.$('#logofile').click();
+        };
+        A.$('[data-logo]').onclick = pick;
+        A.$('#logofile').onchange = e => { const f = e.target.files[0]; if (!f) return; if (f.size > 3e6) { A.toast('Please use a logo under 3 MB.', 'err'); return; } const rd = new FileReader(); rd.onload = () => setLogo(rd.result); rd.readAsDataURL(f); };
+        A.$$('[data-sug]').forEach((s, i) => s.onclick = () => { if (i === 0 || !st.suggested[0]) st.look.primary = s.dataset.sug; else st.look.accent = s.dataset.sug; render(); });
+        A.$$('[data-pal]').forEach(s => s.onclick = () => { const p = PALETTES[+s.dataset.pal]; st.look.primary = p[0]; st.look.accent = p[1]; render(); });
+        A.$('#c1').oninput = e => { st.look.primary = e.target.value; A.applyLook(st.look); };
+        A.$('#c2').oninput = e => { st.look.accent = e.target.value; A.applyLook(st.look); };
+        A.$$('[data-seg] button').forEach(b => b.onclick = () => { st.look[b.parentNode.dataset.seg] = b.dataset.v; render(); });
+      }
+      if (key === 'type') A.$$('[data-type]').forEach(b => b.onclick = () => {
+        if (!types[b.dataset.type].ready) { A.toast(types[b.dataset.type].label + ' is coming in a later update.'); return; }
+        st.type = b.dataset.type; st.features = types[st.type].features.slice(); render();
+      });
+      if (key === 'features') A.$$('[data-feat]').forEach(c => c.onchange = () => {
+        const f = c.dataset.feat; st.features = st.features.filter(x => x !== f); if (c.checked) st.features.push(f);
+      });
+      if (key === 'owner') {
+        A.$('[data-addbr]').onclick = () => { save(key); st.branches.push(''); render(); };
+        A.$$('[data-rmbr]').forEach(b => b.onclick = () => { save(key); st.branches.splice(+b.dataset.rmbr, 1); render(); });
+        A.$('[data-create]').onclick = create;
+      }
+      if (key === 'printer') {
+        A.$$('[data-seg] button').forEach(b => b.onclick = () => { st.width = +b.dataset.v; render(); });
+        if (window.adaptable) window.adaptable.printers().then(list => {
+          const sel = A.$('#pr'); if (!sel) return;
+          list.forEach(p => { const o = document.createElement('option'); o.value = p.name; o.textContent = p.name + (p.isDefault ? ' (default)' : ''); if (p.name === st.printer) o.selected = true; sel.appendChild(o); });
+        });
+        A.$('#pr').onchange = e => { st.printer = e.target.value; };
+        A.$('[data-test]').onclick = async () => {
+          await A.try('updateSettings', { receipt: { width: st.width, printer: st.printer } });
+          const s = await A.call('publicSettings');
+          const sale = { number: 'TEST-000000', at: new Date().toISOString(), branch: st.branches[0], cashier: st.owner.name, payment: 'cash', status: 'complete',
+            lines: [{ name: 'Test item', qty: 1, price_cents: 10000, discount_cents: 0, vat_rate: s.tax.vatRegistered ? 16 : 0, vat_cents: s.tax.vatRegistered ? 1379 : 0, total_cents: 10000 }],
+            subtotal_cents: 10000, discount_cents: 0, vat_cents: s.tax.vatRegistered ? 1379 : 0, total_cents: 10000, tendered_cents: 10000, change_cents: 0 };
+          A.printReceipt(sale, s);
+        };
+        A.$('[data-next]:last-child').addEventListener('click', () => A.try('updateSettings', { receipt: { width: st.width, printer: st.printer } }), { capture: true });
+      }
+      if (key === 'products') {
+        A.$$('[data-imp]').forEach(b => b.onclick = () => A.importFlow(b.dataset.imp, res => {
+          A.$('#impres').innerHTML = '<div class="card pop"><b class="good">' + A.icon('check') + ' Done.</b> ' + res.added + ' products added, ' + res.updated + ' updated' + (res.stockLines ? ', stock brought in for ' + res.stockLines + ' product lines' : '') + '.</div>';
+        }));
+        A.$('[data-finish]').onclick = () => { celebrate(); setTimeout(onDone, 900); };
+      }
+    }
+
+    async function create() {
+      if (!save('owner')) return;
+      if (!st.owner.name) return A.toast('Please type your name.', 'err');
+      if (!/^\d{4,8}$/.test(st.owner.pin)) return A.toast('The PIN must be 4 to 8 digits.', 'err');
+      if (st.owner.pin !== st.owner.pin2) return A.toast('The two PINs are different.', 'err');
+      const branches = st.branches.filter(Boolean);
+      if (!branches.length) return A.toast('Please name at least one branch.', 'err');
+      const res = await A.try('setup', {
+        company: { name: st.name, tagline: st.tagline, logo: st.logo, kraPin: st.kraPin, email: st.owner.email },
+        look: st.look, businessType: st.type, features: st.features,
+        owner: { name: st.owner.name, pin: st.owner.pin, email: st.owner.email }, branches, tax: { vatRegistered: st.vat }
+      });
+      if (!res) return;
+      st.created = true; st.owner.pin = st.owner.pin2 = '';
+      localStorage.setItem('adaptable.branch', (await A.call('listBranches'))[0].id);
+      A.toast('Your business is ready.', 'ok');
+      st.step++; render();
+    }
+
+    function celebrate() {
+      if (document.documentElement.dataset.anim === 'off') return;
+      const colors = [st.look.primary, st.look.accent, '#38bdf8', '#ffffff'];
+      for (let i = 0; i < 70; i++) {
+        const d = document.createElement('i');
+        d.style.cssText = 'position:fixed;z-index:99;top:-12px;left:' + (Math.random() * 100) + 'vw;width:10px;height:14px;border-radius:3px;background:' + colors[i % 4] +
+          ';transition:transform 1.4s cubic-bezier(.2,.7,.3,1),opacity 1.4s;';
+        document.body.appendChild(d);
+        requestAnimationFrame(() => { d.style.transform = 'translate(' + (Math.random() * 200 - 100) + 'px,' + (60 + Math.random() * 50) + 'vh) rotate(' + (Math.random() * 720) + 'deg)'; d.style.opacity = '0'; });
+        setTimeout(() => d.remove(), 1500);
+      }
+    }
+
+    render();
+  };
+})();

@@ -1,0 +1,299 @@
+/* Stock, products, deliveries, transfers and approvals. */
+(function () {
+  const A = window.A;
+  const KIND = { opening: 'Opening stock', receive: 'Delivery', sale: 'Sale', void: 'Sale voided', adjust: 'Stock count', transfer_out: 'Sent to branch', transfer_in: 'Received from branch', transfer_return: 'Returned (missing in transfer)', import: 'Imported' };
+
+  function pill(q, p) {
+    if (q <= 0) return '<span class="pill out">' + A.qty(q) + '</span>';
+    if (p.reorderLevel > 0 && q <= p.reorderLevel) return '<span class="pill low">' + A.qty(q) + '</span>';
+    return '<span class="pill ok">' + A.qty(q) + '</span>';
+  }
+
+  /* A product picker used by counts, transfers, orders and deliveries: returns a small table the person fills in. */
+  function lineEditor(products, cols, initial) {
+    const id = 'le' + Math.random().toString(36).slice(2, 7);
+    const lines = (initial || []).slice();
+    const html = '<div id="' + id + '"><div class="row"><input type="search" class="grow" data-find placeholder="Type a product name or code to add it"></div>' +
+      '<div data-hits class="small" style="margin:6px 0"></div><table class="t" data-table></table></div>';
+    function mount(root) {
+      const el = root.querySelector('#' + id);
+      const find = el.querySelector('[data-find]'), hits = el.querySelector('[data-hits]'), tb = el.querySelector('[data-table]');
+      find.oninput = () => {
+        const q = find.value.trim().toLowerCase();
+        const list = q ? products.filter(p => (p.name + ' ' + p.code).toLowerCase().indexOf(q) >= 0).slice(0, 8) : [];
+        hits.innerHTML = list.map(p => '<button class="btn small" style="margin:0 6px 6px 0;padding:5px 10px" data-pick="' + A.esc(p.code) + '">' + A.icon('plus', 14) + A.esc(p.name) + '</button>').join('');
+        A.$$('[data-pick]', hits).forEach(b => b.onclick = () => { if (!lines.some(l => l.code === b.dataset.pick)) lines.push({ code: b.dataset.pick }); find.value = ''; hits.innerHTML = ''; draw(); find.focus(); });
+      };
+      function draw() {
+        tb.innerHTML = lines.length ? '<tr><th>Product</th>' + cols.map(c => '<th class="num">' + c.label + '</th>').join('') + '<th></th></tr>' + lines.map((l, i) => {
+          const p = products.find(x => x.code === l.code) || { name: l.code, unit: '' };
+          return '<tr><td>' + A.esc(p.name) + '<div class="small muted">' + A.esc(p.code) + '</div></td>' + cols.map(c => '<td class="num">' + (c.show ? c.show(p, l) : '<input data-i="' + i + '" data-k="' + c.key + '" value="' + A.esc(l[c.key] == null ? '' : l[c.key]) + '" inputmode="decimal" style="width:110px;text-align:right">') + '</td>').join('') +
+            '<td><button class="icon-btn" data-del="' + i + '">' + A.icon('trash', 18) + '</button></td></tr>';
+        }).join('') : '<tr><td class="muted small">No products added yet.</td></tr>';
+        A.$$('input[data-i]', tb).forEach(inp => inp.oninput = () => { lines[+inp.dataset.i][inp.dataset.k] = inp.value; });
+        A.$$('[data-del]', tb).forEach(b => b.onclick = () => { lines.splice(+b.dataset.del, 1); draw(); });
+      }
+      draw();
+    }
+    return { html, mount, lines };
+  }
+  A.lineEditor = lineEditor;
+
+  /* ================= STOCK ================= */
+  let stockQ = '';
+  A.views.stock = async function (el) {
+    const [products, branches] = [await A.call('listProducts', {}), A.state.branches];
+    const manager = A.isManager(A.state.user);
+    el.innerHTML = '<div class="row" style="margin-bottom:14px"><div class="search grow">' + A.icon('search') + '<input id="stq" type="search" placeholder="Search products" value="' + A.esc(stockQ) + '"></div>' +
+      '<button class="btn primary" id="count">' + A.icon('check') + ' Count stock</button></div><div class="card" style="padding:6px 8px"><table class="t" id="stt"></table></div>';
+    function draw() {
+      const q = stockQ.trim().toLowerCase();
+      const list = products.filter(p => !q || (p.name + ' ' + p.code + ' ' + (p.category || '')).toLowerCase().indexOf(q) >= 0);
+      A.$('#stt').innerHTML = '<tr><th>Product</th><th>Category</th>' + branches.map(b => '<th class="num">' + A.esc(b.name) + '</th>').join('') + (branches.length > 1 ? '<th class="num">All</th>' : '') + '<th class="num">Batches here</th></tr>' +
+        list.map(p => {
+          const tot = branches.reduce((t, b) => t + (p.stock[b.id] || 0), 0);
+          return '<tr class="click" data-p="' + A.esc(p.code) + '"><td><b>' + A.esc(p.name) + '</b><div class="small muted">' + A.esc(p.code) + '</div></td><td class="small">' + A.esc(p.category || '') + '</td>' +
+            branches.map(b => '<td class="num">' + pill(p.stock[b.id] || 0, p) + '</td>').join('') + (branches.length > 1 ? '<td class="num"><b>' + A.qty(tot) + '</b></td>' : '') +
+            '<td class="num">' + ((p.batches[A.branchId()] || 0) > 1 ? '<span class="pill info">' + p.batches[A.branchId()] + ' prices</span>' : (p.batches[A.branchId()] || 0)) + '</td></tr>';
+        }).join('');
+      A.$$('[data-p]').forEach(r => r.onclick = () => productDrawer(r.dataset.p, manager));
+    }
+    A.$('#stq').oninput = e => { stockQ = e.target.value; draw(); };
+    A.$('#count').onclick = () => countStock(products);
+    draw();
+  };
+
+  async function productDrawer(code, manager) {
+    const d = await A.try('productDetail', { code }); if (!d) return;
+    const p = d.product;
+    A.drawer('<div class="row"><h2 class="grow" style="margin:0">' + A.esc(p.name) + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
+      '<p class="muted">' + A.esc(p.code) + ' · ' + A.esc(p.category || '') + ' · sells at ' + A.money(p.priceCents) + ' / ' + A.esc(p.unit) + '</p>' +
+      '<h3>Stock by delivery</h3><p class="small muted">Sales take the oldest delivery first.</p>' +
+      (d.batches.length ? '<table class="t"><tr><th>Branch</th><th>Arrived</th><th class="num">Left</th>' + (manager ? '<th class="num">Buying price</th>' : '') + '<th>From</th></tr>' +
+        d.batches.map(b => '<tr><td>' + A.esc(b.branch) + '</td><td>' + A.date(b.received_at) + '</td><td class="num">' + A.qty(b.remaining) + '</td>' + (manager ? '<td class="num">' + A.money(b.unit_cost_cents) + '</td>' : '') +
+          '<td class="small">' + A.esc(b.supplier || ({ opening: 'Opening stock', adjustment: 'Stock count', transfer: 'Transfer', receipt: 'Delivery', import: 'Import' })[b.source] || '') + '</td></tr>').join('') + '</table>' : '<p class="muted">No stock.</p>') +
+      '<h3 style="margin-top:20px">History</h3><table class="t small"><tr><th>When</th><th>What</th><th>Branch</th><th class="num">Qty</th><th>By</th></tr>' +
+      d.history.map(h => '<tr><td>' + A.time(h.at) + '</td><td>' + (KIND[h.kind] || h.kind) + '</td><td>' + A.esc(h.branch) + '</td><td class="num ' + (h.qty < 0 ? 'change-neg' : 'change-pos') + '">' + (h.qty > 0 ? '+' : '') + A.qty(h.qty) + '</td><td>' + A.esc(h.user || '') + '</td></tr>').join('') + '</table>');
+  }
+
+  function countStock(products) {
+    const ed = lineEditor(products, [{ label: 'System says', show: p => A.qty(p.stock[A.branchId()] || 0) }, { label: 'Counted', key: 'counted' }]);
+    const admin = A.isApprover(A.state.user);
+    const m = A.modal('<div class="mh"><h2>Count stock at ' + A.esc(A.branchName()) + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
+      '<p class="muted">Add the products you counted and type what is on the shelf. ' + (admin ? 'As an admin, your count applies at once.' : 'An admin will see exactly what changes and approve it before stock moves.') + '</p>' +
+      ed.html + '<label class="field" style="margin-top:12px"><span>Reason</span><input id="why" type="text" placeholder="e.g. Monthly count, damaged, found in store"></label>' +
+      '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>' + (admin ? 'Apply count' : 'Send for approval') + '</button></div>', { wide: true });
+    ed.mount(m);
+    m.querySelector('[data-go]').onclick = async () => {
+      const lines = ed.lines.filter(l => l.counted !== undefined && l.counted !== '').map(l => ({ code: l.code, counted: A.num(l.counted) }));
+      if (!lines.length) return A.toast('Type a counted quantity for at least one product.', 'err');
+      const r = await A.try('requestAdjustment', { branchId: A.branchId(), reason: A.$('#why').value, lines });
+      if (!r) return;
+      A.closeModal(); A.toast(r.status === 'approved' ? 'Stock updated.' : 'Sent to an admin. Request ' + r.number + '.', 'ok'); A.go('stock');
+    };
+  }
+
+  /* ================= PRODUCTS ================= */
+  let prodQ = '';
+  A.views.products = async function (el) {
+    const products = await A.call('listProducts', { includeInactive: true });
+    const admin = A.isApprover(A.state.user);
+    el.innerHTML = '<div class="row" style="margin-bottom:14px"><div class="search grow">' + A.icon('search') + '<input id="pq" type="search" placeholder="Search products" value="' + A.esc(prodQ) + '"></div>' +
+      '<button class="btn" id="impcsv">' + A.icon('upload') + ' Import spreadsheet</button><button class="btn" id="impold">Import old POS backup</button>' +
+      (admin ? '<button class="btn" id="opening">Opening stock</button>' : '') + '<button class="btn primary" id="addp">' + A.icon('plus') + ' New product</button></div>' +
+      '<div class="card" style="padding:6px 8px"><table class="t" id="pt"></table></div>';
+    function draw() {
+      const q = prodQ.trim().toLowerCase();
+      const list = products.filter(p => !q || (p.name + ' ' + p.code + ' ' + (p.category || '')).toLowerCase().indexOf(q) >= 0);
+      A.$('#pt').innerHTML = '<tr><th>Code</th><th>Name</th><th>Category</th><th>Unit</th><th class="num">Price</th><th>VAT</th><th class="num">Reorder at</th><th></th></tr>' +
+        (list.map(p => '<tr class="click" data-e="' + A.esc(p.code) + '"><td class="small">' + A.esc(p.code) + '</td><td><b>' + A.esc(p.name) + '</b></td><td class="small">' + A.esc(p.category || '') + '</td><td>' + A.esc(p.unit) + '</td>' +
+          '<td class="num">' + (p.priceCents ? A.money(p.priceCents) : '<span class="warn">Not set</span>') + '</td><td class="small">' + p.vatClass + '</td><td class="num">' + A.qty(p.reorderLevel) + '</td><td>' + (p.active ? '' : '<span class="pill">Off</span>') + '</td></tr>').join('') ||
+          '<tr><td colspan="8" class="empty">No products yet. Add one or import a spreadsheet.</td></tr>');
+      A.$$('[data-e]').forEach(r => r.onclick = () => editProduct(products.find(p => p.code === r.dataset.e)));
+    }
+    A.$('#pq').oninput = e => { prodQ = e.target.value; draw(); };
+    A.$('#addp').onclick = () => editProduct(null);
+    A.$('#impcsv').onclick = () => A.importFlow('csv', () => A.go('products'));
+    A.$('#impold').onclick = () => A.importFlow('json', () => A.go('products'));
+    if (admin) A.$('#opening').onclick = () => openingStock(products);
+    draw();
+  };
+
+  function editProduct(p) {
+    const admin = A.isApprover(A.state.user);
+    const v = p || { code: '', name: '', variant: '', category: '', unit: 'pcs', price: '', vatClass: 'standard', reorderLevel: 0, reorderQty: 0, barcode: '', supplier: '', active: true };
+    const m = A.modal('<div class="mh"><h2>' + (p ? 'Edit product' : 'New product') + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
+      '<div class="cols-2"><label class="field"><span>Code</span><input id="f-code" type="text" value="' + A.esc(v.code) + '"' + (p ? ' disabled' : ' autofocus') + '></label>' +
+      '<label class="field"><span>Barcode (optional)</span><input id="f-barcode" type="text" value="' + A.esc(v.barcode || '') + '"></label></div>' +
+      '<label class="field"><span>Name</span><input id="f-name" type="text" value="' + A.esc(v.name) + '"' + (p ? ' autofocus' : '') + '></label>' +
+      '<div class="cols-3"><label class="field"><span>Category</span><input id="f-category" type="text" value="' + A.esc(v.category || '') + '"></label>' +
+      '<label class="field"><span>Unit</span><input id="f-unit" type="text" value="' + A.esc(v.unit) + '" placeholder="pcs, m, kg"></label>' +
+      '<label class="field"><span>Selling price KSh</span><input id="f-price" type="text" inputmode="decimal" value="' + A.esc(p ? v.price : '') + '"' + (p && !admin ? ' disabled title="Only an admin can change a price"' : '') + '></label></div>' +
+      '<div class="cols-3"><label class="field"><span>VAT</span><select id="f-vat">' + [['standard', 'Standard (16%)'], ['zero', 'Zero-rated'], ['exempt', 'Exempt']].map(o => '<option value="' + o[0] + '"' + (o[0] === v.vatClass ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label>' +
+      '<label class="field"><span>Reorder when at</span><input id="f-rl" type="text" inputmode="decimal" value="' + A.esc(v.reorderLevel) + '"></label>' +
+      '<label class="field"><span>Usual supplier</span><input id="f-sup" type="text" value="' + A.esc(v.supplier || '') + '"></label></div>' +
+      '<label class="switch"><input type="checkbox" id="f-active"' + (v.active ? ' checked' : '') + '><i></i> Available for sale</label>' +
+      '<div class="row end" style="margin-top:16px"><button class="btn" data-close>Cancel</button><button class="btn primary" data-save>Save</button></div>');
+    m.querySelector('[data-save]').onclick = async () => {
+      const g = id => A.$('#f-' + id).value;
+      const r = await A.try('upsertProduct', { code: p ? p.code : g('code').trim(), name: g('name'), barcode: g('barcode'), category: g('category'), unit: g('unit'),
+        price: A.$('#f-price').disabled ? v.price : g('price'), vatClass: A.$('#f-vat').value, reorderLevel: A.num(g('rl')), reorderQty: v.reorderQty, supplier: g('sup'), img: v.img, variant: v.variant, active: A.$('#f-active').checked });
+      if (r) { A.closeModal(); A.toast('Saved.', 'ok'); A.go('products'); }
+    };
+  }
+
+  function openingStock(products) {
+    const ed = lineEditor(products, [{ label: 'Quantity', key: 'qty' }, { label: 'Buying price KSh', key: 'unitCost' }, { label: 'Date arrived', key: 'date' }]);
+    const m = A.modal('<div class="mh"><h2>Opening stock at ' + A.esc(A.branchName()) + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
+      '<p class="muted">Record what is already on the shelves when you start. If the same product came in at different prices, add it once per price. Date is optional (YYYY-MM-DD).</p>' + ed.html +
+      '<div class="row end" style="margin-top:14px"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>Save opening stock</button></div>', { wide: true });
+    ed.mount(m);
+    m.querySelector('[data-go]').onclick = async () => {
+      const lines = ed.lines.filter(l => A.num(l.qty) > 0).map(l => ({ code: l.code, qty: A.num(l.qty), unitCost: A.num(l.unitCost), date: l.date || undefined }));
+      if (!lines.length) return A.toast('Type a quantity for at least one product.', 'err');
+      if (await A.try('addOpeningStock', { branchId: A.branchId(), lines }) !== null) { A.closeModal(); A.toast('Opening stock saved.', 'ok'); }
+    };
+  }
+
+  /* ================= DELIVERIES (purchase orders and goods received) ================= */
+  A.views.purchases = async function (el) {
+    const [pos, products, suppliers] = [await A.call('listPOs'), await A.call('listProducts', {}), await A.call('listSuppliers')];
+    const ST = { open: ['info', 'Waiting'], partial: ['low', 'Part delivered'], received: ['ok', 'Delivered'], cancelled: ['', 'Cancelled'] };
+    el.innerHTML = '<div class="row" style="margin-bottom:14px"><p class="muted grow" style="margin:0">Every delivery becomes its own batch with its date and buying price, so profit is always worked out from what you really paid.</p>' +
+      '<button class="btn" id="newpo">' + A.icon('plus') + ' New order</button><button class="btn primary" id="direct">' + A.icon('box') + ' Receive a delivery</button></div>' +
+      '<div class="card" style="padding:6px 8px"><table class="t"><tr><th>Order</th><th>Date</th><th>Supplier</th><th>Branch</th><th>Status</th><th class="num">Lines</th><th></th></tr>' +
+      (pos.map(po => '<tr><td><b>' + A.esc(po.number) + '</b></td><td>' + A.date(po.at) + '</td><td>' + A.esc(po.supplier || '') + '</td><td>' + A.esc(po.branch) + '</td>' +
+        '<td><span class="pill ' + ST[po.status][0] + '">' + ST[po.status][1] + '</span></td><td class="num">' + po.lines.length + '</td>' +
+        '<td class="right">' + (po.status === 'open' || po.status === 'partial' ? '<button class="btn small" data-recv="' + po.id + '">Receive</button>' : '') + (po.status === 'open' ? ' <button class="btn ghost small" data-cancel="' + po.id + '">Cancel</button>' : '') + '</td></tr>').join('') ||
+        '<tr><td colspan="7" class="empty">No orders yet.</td></tr>') + '</table></div>';
+    const supOpts = '<datalist id="sups">' + suppliers.map(s => '<option value="' + A.esc(s.name) + '">').join('') + '</datalist>';
+    A.$('#newpo').onclick = () => {
+      const ed = lineEditor(products, [{ label: 'Quantity', key: 'qty' }, { label: 'Buying price KSh', key: 'unitCost' }]);
+      const m = A.modal('<div class="mh"><h2>New purchase order</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' + supOpts +
+        '<div class="cols-2"><label class="field"><span>Supplier</span><input id="sup" list="sups" type="text"></label><label class="field"><span>Deliver to</span><select id="br">' +
+        A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === A.branchId() ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('') + '</select></label></div>' + ed.html +
+        '<div class="row end" style="margin-top:14px"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>Save order</button></div>', { wide: true });
+      ed.mount(m);
+      m.querySelector('[data-go]').onclick = async () => {
+        const r = await A.try('createPO', { supplier: A.$('#sup').value, branchId: A.$('#br').value, lines: ed.lines.map(l => ({ code: l.code, qty: A.num(l.qty), unitCost: A.num(l.unitCost) })) });
+        if (r) { A.closeModal(); A.toast('Order ' + r.number + ' saved.', 'ok'); A.go('purchases'); }
+      };
+    };
+    A.$('#direct').onclick = () => {
+      const ed = lineEditor(products, [{ label: 'Quantity', key: 'qty' }, { label: 'Buying price KSh', key: 'unitCost' }]);
+      const m = A.modal('<div class="mh"><h2>Receive a delivery at ' + A.esc(A.branchName()) + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' + supOpts +
+        '<div class="cols-2"><label class="field"><span>Supplier</span><input id="sup" list="sups" type="text"></label><label class="field"><span>Date it arrived</span><input id="dt" type="date" value="' + new Date().toISOString().slice(0, 10) + '"></label></div>' + ed.html +
+        '<div class="row end" style="margin-top:14px"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>Add to stock</button></div>', { wide: true });
+      ed.mount(m);
+      m.querySelector('[data-go]').onclick = async () => {
+        const r = await A.try('receiveGoods', { branchId: A.branchId(), supplier: A.$('#sup').value, date: A.$('#dt').value, lines: ed.lines.map(l => ({ code: l.code, qty: A.num(l.qty), unitCost: l.unitCost })) });
+        if (r) { A.closeModal(); A.toast('Delivery ' + r.number + ' added to stock.', 'ok'); A.go('purchases'); }
+      };
+    };
+    A.$$('[data-recv]').forEach(b => b.onclick = () => {
+      const po = pos.find(x => x.id === b.dataset.recv);
+      const m = A.modal('<div class="mh"><h2>Receive ' + A.esc(po.number) + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div><p class="muted">' + A.esc(po.supplier || '') + ' to ' + A.esc(po.branch) + '. Type what actually arrived. If the price changed, type the new buying price.</p>' +
+        '<table class="t"><tr><th>Product</th><th class="num">Ordered</th><th class="num">Still due</th><th class="num">Arrived now</th><th class="num">Buying price KSh</th></tr>' +
+        po.lines.map(l => { const due = Math.round((l.qty - l.received_qty) * 1000) / 1000; return '<tr><td>' + A.esc(l.name) + '</td><td class="num">' + A.qty(l.qty) + '</td><td class="num">' + A.qty(due) + '</td>' +
+          '<td class="num"><input data-l="' + l.line_no + '" value="' + (due > 0 ? due : 0) + '" style="width:90px;text-align:right" inputmode="decimal"></td><td class="num"><input data-c="' + l.line_no + '" value="' + (l.unit_cost_cents / 100) + '" style="width:110px;text-align:right" inputmode="decimal"></td></tr>'; }).join('') + '</table>' +
+        '<label class="field" style="margin-top:12px"><span>Date it arrived</span><input id="dt" type="date" value="' + new Date().toISOString().slice(0, 10) + '"></label>' +
+        '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>Add to stock</button></div>', { wide: true });
+      m.querySelector('[data-go]').onclick = async () => {
+        const lines = A.$$('[data-l]', m).map(i => ({ lineNo: +i.dataset.l, qty: A.num(i.value), unitCost: A.$('[data-c="' + i.dataset.l + '"]', m).value })).filter(l => l.qty > 0);
+        const r = await A.try('receiveGoods', { poId: po.id, date: A.$('#dt').value, lines });
+        if (r) { A.closeModal(); A.toast('Delivery ' + r.number + ' added to stock.', 'ok'); A.go('purchases'); }
+      };
+    });
+    A.$$('[data-cancel]').forEach(b => b.onclick = async () => { if (await A.confirm('Cancel this order?', 'Nothing has been received on it.', 'Cancel order') && await A.try('cancelPO', { id: b.dataset.cancel }) !== null) A.go('purchases'); });
+  };
+
+  /* ================= TRANSFERS ================= */
+  A.views.transfers = async function (el) {
+    const [transfers, products] = [await A.call('listTransfers', {}), await A.call('listProducts', {})];
+    const here = A.branchId(), admin = A.isApprover(A.state.user);
+    const incoming = transfers.filter(t => t.status === 'in_transit' && t.to_branch === here);
+    const shortOpen = transfers.filter(t => t.lines.some(l => l.shortfall_status === 'open'));
+    const STATUS = { in_transit: ['info', 'On the way'], received: ['ok', 'Received'], received_short: ['low', 'Received short'] };
+    el.innerHTML = '<div class="row" style="margin-bottom:14px"><p class="muted grow" style="margin:0">Stock leaves a branch only after an admin approves, and arrives only when the receiving branch confirms what it counted.</p>' +
+      (A.state.branches.length > 1 ? '<button class="btn primary" id="newt">' + A.icon('transfers') + ' Send stock to a branch</button>' : '') + '</div>' +
+      (incoming.length ? '<h3>Arriving at ' + A.esc(A.branchName()) + '</h3>' + incoming.map(t => '<div class="req"><div class="top"><span class="pill info">On the way</span><b>' + A.esc(t.number) + '</b><span class="muted">from ' + A.esc(t.from_name) + ', sent ' + A.time(t.sent_at) + ' by ' + A.esc(t.sent_by_name || '') + '</span><span class="grow"></span><button class="btn primary" data-recv="' + t.id + '">Confirm what arrived</button></div>' +
+        '<div class="small">' + t.lines.map(l => A.qty(l.qty_sent) + ' ' + A.esc(l.unit) + ' ' + A.esc(l.name)).join(' · ') + '</div></div>').join('') : '') +
+      (shortOpen.length ? '<h3 style="margin-top:18px">Missing stock to sort out</h3>' + shortOpen.map(t => t.lines.filter(l => l.shortfall_status === 'open').map(l =>
+        '<div class="req"><div class="top"><span class="pill low">Short</span><b>' + A.esc(t.number) + '</b><span>' + A.qty(l.qty_sent - l.qty_received) + ' ' + A.esc(l.unit) + ' ' + A.esc(l.name) + ' sent from ' + A.esc(t.from_name) + ' did not arrive at ' + A.esc(t.to_name) + '</span><span class="grow"></span>' +
+        (admin ? '<button class="btn" data-ret="' + t.id + ':' + l.line_no + '">Put back at ' + A.esc(t.from_name) + '</button><button class="btn danger" data-wo="' + t.id + ':' + l.line_no + '">Write off as lost</button>' : '<span class="muted small">Waiting for an admin</span>') + '</div></div>').join('')).join('') : '') +
+      '<h3 style="margin-top:18px">All transfers</h3><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Transfer</th><th>From</th><th>To</th><th>Sent</th><th>Status</th><th>Items</th></tr>' +
+      (transfers.map(t => '<tr><td><b>' + A.esc(t.number) + '</b></td><td>' + A.esc(t.from_name) + '</td><td>' + A.esc(t.to_name) + '</td><td class="small">' + A.time(t.sent_at) + '</td><td><span class="pill ' + STATUS[t.status][0] + '">' + STATUS[t.status][1] + '</span></td>' +
+        '<td class="small">' + t.lines.map(l => A.qty(l.qty_sent) + ' ' + A.esc(l.name) + (l.qty_received != null && l.qty_received !== l.qty_sent ? ' (got ' + A.qty(l.qty_received) + ')' : '')).join(', ') + '</td></tr>').join('') ||
+        '<tr><td colspan="6" class="empty">No transfers yet.</td></tr>') + '</table></div>';
+    const nb = A.$('#newt');
+    if (nb) nb.onclick = () => {
+      const ed = lineEditor(products, [{ label: 'Here now', show: p => A.qty(p.stock[here] || 0) }, { label: 'Send', key: 'qty' }]);
+      const m = A.modal('<div class="mh"><h2>Send stock from ' + A.esc(A.branchName()) + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
+        '<label class="field"><span>To</span><select id="to">' + A.state.branches.filter(b => b.id !== here).map(b => '<option value="' + b.id + '">' + A.esc(b.name) + '</option>').join('') + '</select></label>' + ed.html +
+        '<label class="field" style="margin-top:12px"><span>Note</span><input id="why" type="text" placeholder="e.g. Rollers for Kariobangi customer order"></label>' +
+        '<p class="small muted">' + (admin ? 'As an admin, the stock leaves now and shows as on the way.' : 'An admin approves first. Then the stock shows as on the way.') + '</p>' +
+        '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>' + (admin ? 'Send now' : 'Send for approval') + '</button></div>', { wide: true });
+      ed.mount(m);
+      m.querySelector('[data-go]').onclick = async () => {
+        const r = await A.try('requestTransfer', { fromBranchId: here, toBranchId: A.$('#to').value, reason: A.$('#why').value, lines: ed.lines.filter(l => A.num(l.qty) > 0).map(l => ({ code: l.code, qty: A.num(l.qty) })) });
+        if (r) { A.closeModal(); A.toast(r.status === 'approved' ? 'Sent. It shows as on the way.' : 'Sent to an admin. Request ' + r.number + '.', 'ok'); A.go('transfers'); }
+      };
+    };
+    A.$$('[data-recv]').forEach(b => b.onclick = () => {
+      const t = transfers.find(x => x.id === b.dataset.recv);
+      const m = A.modal('<div class="mh"><h2>Confirm ' + A.esc(t.number) + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
+        '<p class="muted">Count what arrived from ' + A.esc(t.from_name) + '. If something is missing, type the number you counted. An admin decides what happens to the rest.</p>' +
+        '<table class="t"><tr><th>Product</th><th>Delivery date</th><th class="num">Sent</th><th class="num">Counted</th></tr>' +
+        t.lines.map(l => '<tr><td>' + A.esc(l.name) + '</td><td class="small">' + A.date(l.received_at) + '</td><td class="num">' + A.qty(l.qty_sent) + '</td><td class="num"><input data-l="' + l.line_no + '" value="' + l.qty_sent + '" style="width:90px;text-align:right" inputmode="decimal"></td></tr>').join('') + '</table>' +
+        '<div class="row end" style="margin-top:14px"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>Confirm received</button></div>', { wide: true });
+      m.querySelector('[data-go]').onclick = async () => {
+        const r = await A.try('receiveTransfer', { transferId: t.id, lines: A.$$('[data-l]', m).map(i => ({ lineNo: +i.dataset.l, qtyReceived: A.num(i.value) })) });
+        if (r) { A.closeModal(); A.toast(r.status === 'received' ? 'Received in full.' : 'Received. The missing items are flagged for an admin.', 'ok'); A.go('transfers'); }
+      };
+    });
+    const resolve = (attr, action) => A.$$('[' + attr + ']').forEach(b => b.onclick = async () => {
+      const [id, line] = b.getAttribute(attr).split(':');
+      if (await A.try('resolveShortfall', { transferId: id, lineNo: +line, action }) !== null) { A.toast('Done.', 'ok'); A.go('transfers'); }
+    });
+    resolve('data-ret', 'return'); resolve('data-wo', 'write_off');
+  };
+
+  /* ================= APPROVALS ================= */
+  A.describeRequest = function (r) {
+    if (r.kind === 'adjust') return '<table class="t"><tr><th>Product</th><th class="num">System said</th><th class="num">Counted</th><th class="num">Change</th></tr>' +
+      r.lines.map(l => '<tr><td>' + A.esc(l.name) + '</td><td class="num">' + A.qty(l.from) + ' ' + A.esc(l.unit) + '</td><td class="num">' + A.qty(l.to) + '</td><td class="num ' + (l.change < 0 ? 'change-neg' : 'change-pos') + '">' + (l.change > 0 ? '+' : '') + A.qty(l.change) + '</td></tr>').join('') + '</table>';
+    if (r.kind === 'transfer') return '<p style="margin:4px 0 8px">From <b>' + A.esc(r.branch) + '</b> to <b>' + A.esc(r.to_branch) + '</b></p><table class="t"><tr><th>Product</th><th class="num">Send</th><th class="num">At ' + A.esc(r.branch) + ' when asked</th></tr>' +
+      r.lines.map(l => '<tr><td>' + A.esc(l.name) + '</td><td class="num"><b>' + A.qty(l.qty) + '</b> ' + A.esc(l.unit) + '</td><td class="num">' + A.qty(l.available) + '</td></tr>').join('') + '</table>';
+    if (r.kind === 'void') return '<p>Void sale <b>' + A.esc(r.lines[0].number) + '</b> of ' + A.money(r.lines[0].totalCents) + '. The stock goes back to its batches.</p>';
+    return '';
+  };
+  const KINDS = { adjust: 'Stock count', transfer: 'Transfer', void: 'Void a sale' };
+  const RS = { pending: ['low', 'Waiting'], approved: ['ok', 'Approved'], rejected: ['out', 'Rejected'], cancelled: ['', 'Cancelled'] };
+
+  A.views.approvals = async function (el) {
+    const all = await A.call('listRequests', {});
+    const me = A.state.user, admin = A.isApprover(me);
+    const pending = all.filter(r => r.status === 'pending' && (admin || r.requested_by === me.id));
+    const done = all.filter(r => r.status !== 'pending' && (admin || r.requested_by === me.id)).slice(0, 40);
+    el.innerHTML = '<p class="muted">' + (admin ? 'Nothing below changes stock until you approve it.' : 'Your requests wait here until an admin approves them. An admin standing next to you can approve with their PIN.') + '</p>' +
+      (pending.length ? pending.map(r => '<div class="req"><div class="top"><span class="pill low">Waiting</span><b>' + KINDS[r.kind] + ' · ' + A.esc(r.number) + '</b><span class="muted">' + A.esc(r.branch) + ' · asked by ' + A.esc(r.requested_by_name) + ' · ' + A.time(r.at) + '</span></div>' +
+        '<p style="margin:0 0 8px"><b>Reason:</b> ' + A.esc(r.reason) + '</p>' + A.describeRequest(r) +
+        '<div class="row end" style="margin-top:12px">' + (admin
+          ? '<button class="btn danger" data-no="' + r.id + '">Reject</button><button class="btn primary" data-yes="' + r.id + '">' + A.icon('check') + ' Approve</button>'
+          : '<button class="btn ghost" data-cancel="' + r.id + '">Withdraw</button><button class="btn" data-pin="' + r.id + '">Admin approves here</button>') + '</div></div>').join('')
+        : '<div class="card empty">' + A.icon('approvals', 40) + '<p>Nothing waiting.</p></div>') +
+      (done.length ? '<h3 style="margin-top:20px">Decided</h3><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Request</th><th>What</th><th>Branch</th><th>Asked by</th><th>Status</th><th>Decided by</th></tr>' +
+        done.map(r => '<tr><td>' + A.esc(r.number) + '</td><td>' + KINDS[r.kind] + '</td><td>' + A.esc(r.branch) + '</td><td>' + A.esc(r.requested_by_name) + '</td><td><span class="pill ' + RS[r.status][0] + '">' + RS[r.status][1] + '</span></td><td class="small">' + A.esc(r.decided_by_name || '') + (r.decision_note ? ' · ' + A.esc(r.decision_note) : '') + '</td></tr>').join('') + '</table></div>' : '');
+    A.$$('[data-yes]').forEach(b => b.onclick = async () => { if (await A.try('decide', { requestId: b.dataset.yes, approve: true }) !== null) { A.toast('Approved.', 'ok'); A.go('approvals'); } });
+    A.$$('[data-no]').forEach(b => b.onclick = () => {
+      const m = A.modal('<div class="mh"><h2>Reject this request?</h2></div><label class="field"><span>Note for the person who asked (optional)</span><input id="note" type="text" autofocus></label><div class="row end"><button class="btn" data-close>Back</button><button class="btn danger" data-go>Reject</button></div>');
+      m.querySelector('[data-go]').onclick = async () => { if (await A.try('decide', { requestId: b.dataset.no, approve: false, note: A.$('#note').value }) !== null) { A.closeModal(); A.go('approvals'); } };
+    });
+    A.$$('[data-cancel]').forEach(b => b.onclick = async () => { if (await A.try('cancelRequest', { id: b.dataset.cancel }) !== null) A.go('approvals'); });
+    A.$$('[data-pin]').forEach(b => b.onclick = async () => {
+      const pin = await A.pinPad('Admin approval', 'An owner or admin types their PIN to approve');
+      if (pin === null) return;
+      if (await A.try('approveWithPin', { requestId: b.dataset.pin, pin }) !== null) { A.toast('Approved.', 'ok'); A.go('approvals'); }
+    });
+  };
+})();
