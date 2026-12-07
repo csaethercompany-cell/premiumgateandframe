@@ -12,6 +12,7 @@ button, input, select, textarea { font: inherit; }
 .brand span { color: #A8A9AD; font-weight: 500; }
 #tabs { display: flex; gap: 4px; flex: 1; flex-wrap: wrap; }
 #tabs button { background: transparent; color: #C9CACD; border: 0; padding: 8px 14px; border-radius: 8px; cursor: pointer; }
+#tabs .navlink { color: #C9CACD; padding: 8px 14px; text-decoration: none; }
 #tabs button.on { background: #2A2B2E; color: #fff; }
 .branch select { margin-left: 6px; padding: 6px; border-radius: 6px; }
 main { padding: 16px; max-width: 1400px; margin: 0 auto; }

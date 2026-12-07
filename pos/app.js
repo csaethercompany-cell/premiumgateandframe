@@ -17,7 +17,11 @@
   function day(iso) { return (iso || "").slice(0, 10); }
   function branch() { return data.settings.currentBranch; }
   function product(code) { return data.products.find(function (p) { return p.code === code; }); }
-  function persist() { S.save(data); }
+  function persist() {
+    // The reports page writes data.expenses into the same key, maybe from another tab: keep its latest copy.
+    try { var cur = JSON.parse(localStorage.getItem(S.KEY) || "null"); if (cur && Array.isArray(cur.expenses)) data.expenses = cur.expenses; } catch (e) {}
+    S.save(data);
+  }
   function toast(msg) { var t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(function () { t.hidden = true; }, 2600); }
   function match(p, q) { q = q.trim().toLowerCase(); if (!q) return true; return (p.name + " " + p.code + " " + p.category + " " + (p.supplier || "")).toLowerCase().indexOf(q) >= 0; }
   function openModal(html) { $("#sheet").innerHTML = html; $("#modal").hidden = false; }
