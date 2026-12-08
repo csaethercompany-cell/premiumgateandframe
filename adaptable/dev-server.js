@@ -13,13 +13,13 @@ const file = process.argv[3] || path.join(__dirname, 'dev-data', 'adaptable.sqli
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json' };
 
 openDb(file).then(db => {
-  const api = createApi(db);
+  const api = createApi(db, { autoSync: true, onEvents: ev => ev.forEach(e => console.log('[sync] ' + e.title + ': ' + e.body)) });
   http.createServer((req, res) => {
     if (req.method === 'POST' && req.url.startsWith('/api/')) {
       let body = '';
       req.on('data', c => { body += c; if (body.length > 25e6) req.destroy(); });
-      req.on('end', () => {
-        const out = api.call(decodeURIComponent(req.url.slice(5)), body ? JSON.parse(body) : {});
+      req.on('end', async () => {
+        const out = await api.call(decodeURIComponent(req.url.slice(5)), body ? JSON.parse(body) : {});
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(out));
       });

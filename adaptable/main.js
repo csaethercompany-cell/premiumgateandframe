@@ -1,13 +1,28 @@
 'use strict';
 /* Adaptable desktop app (Electron main process).
- * Holds the database, the signed-in user, printing and backups. */
-const { app, BrowserWindow, ipcMain, dialog, Menu } = require('electron');
+ * Holds the database, the signed-in user, printing, backups and cloud sync.
+ *
+ * Options, for trying several branches and the cloud on one computer:
+ *   --profile=NAME   keep this copy's data apart (one profile acts as one shop computer)
+ *   --cloud          run Adaptable Cloud on this computer (http://127.0.0.1:8787) instead of a shop */
+const { app, BrowserWindow, ipcMain, dialog, Menu, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { openDb } = require('./core/db');
 const { createApi } = require('./core/api');
 
 let win = null, api = null, db = null;
+
+const argValue = name => {
+  const a = process.argv.find(x => x === '--' + name || x.startsWith('--' + name + '='));
+  return a === undefined ? null : a.slice(name.length + 3);
+};
+const profile = (argValue('profile') || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 30);
+const cloudMode = argValue('cloud') !== null;
+// Must happen before anything reads userData; the single-instance lock is per folder too.
+if (cloudMode) app.setPath('userData', path.join(app.getPath('appData'), 'Adaptable-Cloud'));
+else if (profile) app.setPath('userData', path.join(app.getPath('appData'), 'Adaptable-' + profile));
+app.setAppUserModelId('com.csaethervision.adaptable');
 
 function dataDir() { return path.join(app.getPath('userData'), 'data'); }
 function backupDir() { return path.join(app.getPath('userData'), 'backups'); }
@@ -26,10 +41,12 @@ function dailyBackup() {
 function createWindow() {
   win = new BrowserWindow({
     width: 1366, height: 820, minWidth: 1024, minHeight: 640, show: false, backgroundColor: '#f6f7f9',
-    title: 'Adaptable', icon: path.join(__dirname, 'ui', 'liquid.png'),
+    title: 'Adaptable' + (profile ? ' - ' + profile : ''), icon: path.join(__dirname, 'ui', 'liquid.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false }
   });
   win.removeMenu();
+  // Keep the profile name in the title bar so test windows are easy to tell apart.
+  if (profile) win.on('page-title-updated', e => e.preventDefault());
   win.once('ready-to-show', () => { win.maximize(); win.show(); });
   // Screens may not open other sites or windows.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -80,13 +97,39 @@ ipcMain.handle('open-file', async (e, kind) => {
   return { name: path.basename(file), text: fs.readFileSync(file, 'utf8') };
 });
 
+function notify(events) {
+  if (!Notification.isSupported()) return;
+  events.slice(0, 3).forEach(e => new Notification({ title: e.title, body: e.body, icon: path.join(__dirname, 'ui', 'liquid.png') }).show());
+}
+
+async function startCloud() {
+  const { createCloud } = require('./cloud/server');
+  const cloud = await createCloud({ port: 8787, host: '127.0.0.1', dataDir: path.join(app.getPath('userData'), 'cloud-data') });
+  let base;
+  try { base = await cloud.start(); } catch (e) {
+    dialog.showErrorBox('Adaptable Cloud', 'Could not start on port 8787. Is Adaptable Cloud already running?\n\n' + e.message);
+    app.quit(); return;
+  }
+  win = new BrowserWindow({ width: 1100, height: 800, title: 'Adaptable Cloud', icon: path.join(__dirname, 'ui', 'liquid.png'),
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  win.removeMenu();
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(base + '/')) e.preventDefault(); });
+  win.loadURL(base + '/operator');
+  app.on('before-quit', () => cloud.stop());
+}
+
 if (!app.requestSingleInstanceLock()) app.quit();
-else {
+else if (cloudMode) {
+  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  app.whenReady().then(() => { Menu.setApplicationMenu(null); return startCloud(); });
+  app.on('window-all-closed', () => app.quit());
+} else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
     db = await openDb(path.join(dataDir(), 'adaptable.sqlite'));
-    api = createApi(db);
+    api = createApi(db, { autoSync: true, onEvents: notify });
     dailyBackup();
     setInterval(dailyBackup, 60 * 60 * 1000);
     createWindow();

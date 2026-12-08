@@ -11,7 +11,7 @@
  *    the cloud sync arrives in Phase 2. Human numbers (receipt numbers) are separate.
  *  - Money is whole cents. Quantities are REAL rounded to 3 decimals.
  */
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const SCHEMA = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -145,6 +145,30 @@ CREATE TABLE audit (
 );
 `;
 
-const MIGRATIONS = {};
+/* Version 2 (Phase 2, cloud sync):
+ *  - sign-in lockouts move to login_state, which stays on this computer and is never synced
+ *  - requests remember when the computer of the branch that owns the stock carried them out
+ *  - a password for the owner website
+ *  - sync bookkeeping (core/sync.js): sync_state, changes waiting to go up (sync_outbox),
+ *    the version of each row this copy holds (row_versions), and on the cloud the list of
+ *    changes every computer reads from (sync_feed). */
+const V2 = `
+ALTER TABLE users ADD COLUMN web_salt TEXT;
+ALTER TABLE users ADD COLUMN web_hash TEXT;
+ALTER TABLE requests ADD COLUMN applied_at TEXT;
+ALTER TABLE requests ADD COLUMN apply_error TEXT;
+UPDATE requests SET applied_at = decided_at WHERE status = 'approved';
+CREATE TABLE login_state (user_id TEXT PRIMARY KEY, failed_attempts INTEGER NOT NULL DEFAULT 0, locked_until TEXT);
+CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT);
+INSERT INTO sync_state(key, value) VALUES ('capture', '0'), ('applying', '0'), ('clock', '0'), ('origin', '');
+CREATE TABLE sync_outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, pk TEXT NOT NULL, data TEXT NOT NULL, ver INTEGER NOT NULL, origin TEXT NOT NULL);
+CREATE TABLE row_versions (tbl TEXT NOT NULL, pk TEXT NOT NULL, ver INTEGER NOT NULL, origin TEXT NOT NULL, PRIMARY KEY (tbl, pk));
+CREATE TABLE sync_feed (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, pk TEXT NOT NULL, data TEXT NOT NULL, ver INTEGER NOT NULL, origin TEXT NOT NULL);
+`;
+/* A brand-new database gets version 1 and then every migration, so both paths end the same. */
+const MIGRATIONS = { 2: V2 };
 
-module.exports = { SCHEMA, SCHEMA_VERSION, MIGRATIONS };
+/* Runs after every open: (re)creates the triggers that record changes for the cloud. */
+function prepare(db) { require('./sync').installTriggers(db); }
+
+module.exports = { SCHEMA, SCHEMA_VERSION, MIGRATIONS, prepare };

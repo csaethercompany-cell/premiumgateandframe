@@ -215,30 +215,40 @@
     const shortOpen = transfers.filter(t => t.lines.some(l => l.shortfall_status === 'open'));
     const STATUS = { in_transit: ['info', 'On the way'], received: ['ok', 'Received'], received_short: ['low', 'Received short'] };
     el.innerHTML = '<div class="row" style="margin-bottom:14px"><p class="muted grow" style="margin:0">Stock leaves a branch only after an admin approves, and arrives only when the receiving branch confirms what it counted.</p>' +
-      (A.state.branches.length > 1 ? '<button class="btn primary" id="newt">' + A.icon('transfers') + ' Send stock to a branch</button>' : '') + '</div>' +
+      (A.state.branches.length > 1 ? '<button class="btn primary" id="newt">' + A.icon('transfers') + ' Move stock between branches</button>' : '') + '</div>' +
       (incoming.length ? '<h3>Arriving at ' + A.esc(A.branchName()) + '</h3>' + incoming.map(t => '<div class="req"><div class="top"><span class="pill info">On the way</span><b>' + A.esc(t.number) + '</b><span class="muted">from ' + A.esc(t.from_name) + ', sent ' + A.time(t.sent_at) + ' by ' + A.esc(t.sent_by_name || '') + '</span><span class="grow"></span><button class="btn primary" data-recv="' + t.id + '">Confirm what arrived</button></div>' +
         '<div class="small">' + t.lines.map(l => A.qty(l.qty_sent) + ' ' + A.esc(l.unit) + ' ' + A.esc(l.name)).join(' · ') + '</div></div>').join('') : '') +
       (shortOpen.length ? '<h3 style="margin-top:18px">Missing stock to sort out</h3>' + shortOpen.map(t => t.lines.filter(l => l.shortfall_status === 'open').map(l =>
         '<div class="req"><div class="top"><span class="pill low">Short</span><b>' + A.esc(t.number) + '</b><span>' + A.qty(l.qty_sent - l.qty_received) + ' ' + A.esc(l.unit) + ' ' + A.esc(l.name) + ' sent from ' + A.esc(t.from_name) + ' did not arrive at ' + A.esc(t.to_name) + '</span><span class="grow"></span>' +
-        (admin ? '<button class="btn" data-ret="' + t.id + ':' + l.line_no + '">Put back at ' + A.esc(t.from_name) + '</button><button class="btn danger" data-wo="' + t.id + ':' + l.line_no + '">Write off as lost</button>' : '<span class="muted small">Waiting for an admin</span>') + '</div></div>').join('')).join('') : '') +
+        (admin && A.state.device.linked && t.from_branch !== here ? '<span class="muted small">Sort this out on the ' + A.esc(t.from_name) + ' computer</span>' : admin ? '<button class="btn" data-ret="' + t.id + ':' + l.line_no + '">Put back at ' + A.esc(t.from_name) + '</button><button class="btn danger" data-wo="' + t.id + ':' + l.line_no + '">Write off as lost</button>' : '<span class="muted small">Waiting for an admin</span>') + '</div></div>').join('')).join('') : '') +
       '<h3 style="margin-top:18px">All transfers</h3><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Transfer</th><th>From</th><th>To</th><th>Sent</th><th>Status</th><th>Items</th></tr>' +
       (transfers.map(t => '<tr><td><b>' + A.esc(t.number) + '</b></td><td>' + A.esc(t.from_name) + '</td><td>' + A.esc(t.to_name) + '</td><td class="small">' + A.time(t.sent_at) + '</td><td><span class="pill ' + STATUS[t.status][0] + '">' + STATUS[t.status][1] + '</span></td>' +
         '<td class="small">' + t.lines.map(l => A.qty(l.qty_sent) + ' ' + A.esc(l.name) + (l.qty_received != null && l.qty_received !== l.qty_sent ? ' (got ' + A.qty(l.qty_received) + ')' : '')).join(', ') + '</td></tr>').join('') ||
         '<tr><td colspan="6" class="empty">No transfers yet.</td></tr>') + '</table></div>';
     const nb = A.$('#newt');
-    if (nb) nb.onclick = () => {
-      const ed = lineEditor(products, [{ label: 'Here now', show: p => A.qty(p.stock[here] || 0) }, { label: 'Send', key: 'qty' }]);
-      const m = A.modal('<div class="mh"><h2>Send stock from ' + A.esc(A.branchName()) + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
-        '<label class="field"><span>To</span><select id="to">' + A.state.branches.filter(b => b.id !== here).map(b => '<option value="' + b.id + '">' + A.esc(b.name) + '</option>').join('') + '</select></label>' + ed.html +
+    const opt = (list, sel) => list.map(b => '<option value="' + b.id + '"' + (b.id === sel ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('');
+    /* from: the branch the stock leaves. A branch can also ask another one to send stock to it. */
+    const openNew = (from) => {
+      const to = from === here ? (A.state.branches.find(b => b.id !== here) || {}).id : here;
+      const ed = lineEditor(products, [{ label: 'At ' + A.branchName(from), show: p => A.qty(p.stock[from] || 0) }, { label: 'Send', key: 'qty' }]);
+      const m = A.modal('<div class="mh"><h2>Move stock between branches</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
+        '<div class="row"><label class="field grow"><span>From</span><select id="from">' + opt(A.state.branches, from) + '</select></label>' +
+        '<label class="field grow"><span>To</span><select id="to">' + opt(A.state.branches.filter(b => b.id !== from), to) + '</select></label></div>' + ed.html +
         '<label class="field" style="margin-top:12px"><span>Note</span><input id="why" type="text" placeholder="e.g. Rollers for Kariobangi customer order"></label>' +
         '<p class="small muted">' + (admin ? 'As an admin, the stock leaves now and shows as on the way.' : 'An admin approves first. Then the stock shows as on the way.') + '</p>' +
         '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>' + (admin ? 'Send now' : 'Send for approval') + '</button></div>', { wide: true });
       ed.mount(m);
+      m.querySelector('#from').onchange = e => { A.closeModal(); openNew(e.target.value); };
       m.querySelector('[data-go]').onclick = async () => {
-        const r = await A.try('requestTransfer', { fromBranchId: here, toBranchId: A.$('#to').value, reason: A.$('#why').value, lines: ed.lines.filter(l => A.num(l.qty) > 0).map(l => ({ code: l.code, qty: A.num(l.qty) })) });
-        if (r) { A.closeModal(); A.toast(r.status === 'approved' ? 'Sent. It shows as on the way.' : 'Sent to an admin. Request ' + r.number + '.', 'ok'); A.go('transfers'); }
+        const r = await A.try('requestTransfer', { fromBranchId: m.querySelector('#from').value, toBranchId: m.querySelector('#to').value, reason: A.$('#why').value, lines: ed.lines.filter(l => A.num(l.qty) > 0).map(l => ({ code: l.code, qty: A.num(l.qty) })) });
+        if (r) {
+          A.closeModal();
+          A.toast(r.status === 'pending' ? 'Sent to an admin. Request ' + r.number + '.' : r.applied_at ? 'Sent. It shows as on the way.' : 'Approved. The computer at ' + r.branch + ' sends it when it next syncs.', 'ok');
+          A.go('transfers');
+        }
       };
     };
+    if (nb) nb.onclick = () => openNew(here);
     A.$$('[data-recv]').forEach(b => b.onclick = () => {
       const t = transfers.find(x => x.id === b.dataset.recv);
       const m = A.modal('<div class="mh"><h2>Confirm ' + A.esc(t.number) + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
@@ -283,8 +293,9 @@
           : '<button class="btn ghost" data-cancel="' + r.id + '">Withdraw</button><button class="btn" data-pin="' + r.id + '">Admin approves here</button>') + '</div></div>').join('')
         : '<div class="card empty">' + A.icon('approvals', 40) + '<p>Nothing waiting.</p></div>') +
       (done.length ? '<h3 style="margin-top:20px">Decided</h3><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Request</th><th>What</th><th>Branch</th><th>Asked by</th><th>Status</th><th>Decided by</th></tr>' +
-        done.map(r => '<tr><td>' + A.esc(r.number) + '</td><td>' + KINDS[r.kind] + '</td><td>' + A.esc(r.branch) + '</td><td>' + A.esc(r.requested_by_name) + '</td><td><span class="pill ' + RS[r.status][0] + '">' + RS[r.status][1] + '</span></td><td class="small">' + A.esc(r.decided_by_name || '') + (r.decision_note ? ' · ' + A.esc(r.decision_note) : '') + '</td></tr>').join('') + '</table></div>' : '');
-    A.$$('[data-yes]').forEach(b => b.onclick = async () => { if (await A.try('decide', { requestId: b.dataset.yes, approve: true }) !== null) { A.toast('Approved.', 'ok'); A.go('approvals'); } });
+        done.map(r => '<tr><td>' + A.esc(r.number) + '</td><td>' + KINDS[r.kind] + '</td><td>' + A.esc(r.branch) + '</td><td>' + A.esc(r.requested_by_name) + '</td><td>' + (r.status === 'approved' && !r.applied_at ? '<span class="pill info">Approved, waiting for the ' + A.esc(r.branch) + ' computer</span>' : '<span class="pill ' + RS[r.status][0] + '">' + RS[r.status][1] + '</span>') + '</td><td class="small">' + A.esc(r.decided_by_name || '') + (r.decision_note ? ' · ' + A.esc(r.decision_note) : '') + '</td></tr>').join('') + '</table></div>' : '');
+    const approvedMsg = r => r.applied_at ? 'Approved.' : 'Approved. The computer at ' + r.branch + ' carries it out when it next syncs.';
+    A.$$('[data-yes]').forEach(b => b.onclick = async () => { const r = await A.try('decide', { requestId: b.dataset.yes, approve: true }); if (r) { A.toast(approvedMsg(r), 'ok'); A.go('approvals'); } });
     A.$$('[data-no]').forEach(b => b.onclick = () => {
       const m = A.modal('<div class="mh"><h2>Reject this request?</h2></div><label class="field"><span>Note for the person who asked (optional)</span><input id="note" type="text" autofocus></label><div class="row end"><button class="btn" data-close>Back</button><button class="btn danger" data-go>Reject</button></div>');
       m.querySelector('[data-go]').onclick = async () => { if (await A.try('decide', { requestId: b.dataset.no, approve: false, note: A.$('#note').value }) !== null) { A.closeModal(); A.go('approvals'); } };
@@ -293,7 +304,8 @@
     A.$$('[data-pin]').forEach(b => b.onclick = async () => {
       const pin = await A.pinPad('Admin approval', 'An owner or admin types their PIN to approve');
       if (pin === null) return;
-      if (await A.try('approveWithPin', { requestId: b.dataset.pin, pin }) !== null) { A.toast('Approved.', 'ok'); A.go('approvals'); }
+      const r = await A.try('approveWithPin', { requestId: b.dataset.pin, pin });
+      if (r) { A.toast(approvedMsg(r), 'ok'); A.go('approvals'); }
     });
   };
 })();

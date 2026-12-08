@@ -7,7 +7,7 @@
  * automatically if the main file is missing. */
 const fs = require('fs');
 const path = require('path');
-const { SCHEMA, SCHEMA_VERSION, MIGRATIONS } = require('./schema');
+const DEVICE_SCHEMA = require('./schema');
 
 let SQLPromise = null;
 function loadSql() {
@@ -20,8 +20,9 @@ function loadSql() {
 }
 
 class Db {
-  constructor(SQL, file) {
+  constructor(SQL, file, schema) {
     this.file = file || null;
+    this.schema = schema || DEVICE_SCHEMA;
     let bytes = null;
     // If the computer lost power between the two renames in persist(), the last good copy is .prev.
     if (this.file && !fs.existsSync(this.file) && fs.existsSync(this.file + '.prev')) fs.copyFileSync(this.file + '.prev', this.file);
@@ -33,20 +34,25 @@ class Db {
   }
 
   migrate() {
+    const { SCHEMA, SCHEMA_VERSION, MIGRATIONS } = this.schema;
     const has = this.get("SELECT name FROM sqlite_master WHERE type='table' AND name='meta'");
     if (!has) {
+      // SCHEMA is always version 1; later versions come only from MIGRATIONS, so new and upgraded files match.
       this.sql.exec(SCHEMA);
-      this.sql.run("INSERT INTO meta(key, value) VALUES ('schema_version', ?)", [String(SCHEMA_VERSION)]);
+      this.sql.run("INSERT INTO meta(key, value) VALUES ('schema_version', '1')");
       this.persist();
-      return;
     }
     let v = parseInt(this.get("SELECT value FROM meta WHERE key='schema_version'").value, 10);
     while (v < SCHEMA_VERSION) {
       const step = MIGRATIONS[v + 1];
       if (!step) throw new Error('No migration to schema version ' + (v + 1));
-      this.tx(() => { this.sql.exec(step); this.run("UPDATE meta SET value=? WHERE key='schema_version'", [String(v + 1)]); });
+      this.tx(() => {
+        if (typeof step === 'function') step(this); else this.sql.exec(step);
+        this.run("UPDATE meta SET value=? WHERE key='schema_version'", [String(v + 1)]);
+      });
       v++;
     }
+    if (this.schema.prepare) this.schema.prepare(this);
   }
 
   all(sql, params) {
@@ -99,9 +105,10 @@ class Db {
   close() { this.sql.close(); }
 }
 
-async function openDb(file) {
+/* schema: { SCHEMA, SCHEMA_VERSION, MIGRATIONS }; defaults to the shop computer's schema. */
+async function openDb(file, schema) {
   const SQL = await loadSql();
-  return new Db(SQL, file);
+  return new Db(SQL, file, schema);
 }
 
 module.exports = { openDb };

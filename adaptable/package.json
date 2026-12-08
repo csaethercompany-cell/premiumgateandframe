@@ -1,7 +1,7 @@
 {
   "name": "adaptable",
   "productName": "Adaptable",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Adaptable point of sale by Csaether Vision",
   "author": "Csaether Vision",
   "license": "UNLICENSED",
@@ -28,6 +28,7 @@
       "preload.js",
       "core/**",
       "ui/**",
+      "cloud/**",
       "node_modules/sql.js/dist/sql-wasm.*"
     ],
     "win": {
@@ -38,7 +39,16 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "shortcutName": "Adaptable"
-    }
+    },
+    "extraFiles": [
+      {
+        "from": "win-scripts",
+        "to": ".",
+        "filter": [
+          "*.cmd"
+        ]
+      }
+    ]
   },
   "repository": {
     "type": "git",

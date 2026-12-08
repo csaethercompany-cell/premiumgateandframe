@@ -8,6 +8,7 @@
  */
 const crypto = require('crypto');
 const M = require('./money');
+const { getState } = require('./sync');
 
 const ROLES = ['owner', 'admin', 'accountant', 'cashier'];
 const APPROVERS = ['owner', 'admin'];
@@ -67,16 +68,35 @@ function createService(db, opts) {
     if (!actor || !actor.active) fail('Please sign in again.');
     if (roles.indexOf(actor.role) < 0) fail('Only ' + roles.join(' or ') + ' users can ' + what + '.');
   }
-  function nextNumber(name, prefix) {
-    const row = db.get('SELECT value FROM counters WHERE name=?', [name]);
-    const v = (row ? row.value : 0) + 1;
-    if (row) db.run('UPDATE counters SET value=? WHERE name=?', [v, name]);
-    else db.run('INSERT INTO counters(name, value) VALUES (?,?)', [name, v]);
-    return prefix + String(v).padStart(6, '0');
+  /* The next free number, read from the records themselves, so a computer that was set up again
+   * never repeats a number. A computer linked to the cloud puts its branch code in front
+   * (KAM-PO-000001), and only one computer serves each branch, so numbers never clash. */
+  function nextNumber(table, prefix) {
+    const r = db.get('SELECT MAX(CAST(substr(number, ?) AS INTEGER)) AS n FROM ' + table + ' WHERE substr(number, 1, ?)=?', [prefix.length + 1, prefix.length, prefix]);
+    return prefix + String(((r && r.n) || 0) + 1).padStart(6, '0');
+  }
+  function devicePrefix() {
+    const b = getState(db, 'branch_id');
+    const row = b && db.get('SELECT code FROM branches WHERE id=?', [b]);
+    return row ? row.code + '-' : '';
+  }
+
+  /* Stock of a branch is only ever moved by that branch's own computer, so two computers can never
+   * sell or send the same items. A computer not linked to the cloud serves every branch;
+   * the cloud copy serves none (it only records decisions). */
+  function ownsBranch(branchId) {
+    if (getState(db, 'role') === 'cloud') return false;
+    const mine = getState(db, 'branch_id');
+    return !mine || mine === branchId;
+  }
+  function mustOwn(branchId) {
+    if (ownsBranch(branchId)) return;
+    const b = db.get('SELECT name FROM branches WHERE id=?', [branchId]);
+    fail('Stock at ' + (b ? b.name : 'that branch') + ' can only be changed on the computer at ' + (b ? b.name : 'that branch') + '.');
   }
   function branchRow(id) {
-    const b = db.get('SELECT * FROM branches WHERE id=?', [id]);
-    if (!b || !b.active) fail('That branch does not exist.');
+    const b = db.get('SELECT * FROM branches WHERE id=?', [id == null ? '' : String(id)]);
+    if (!b || !b.active) fail('Choose a branch.');
     return b;
   }
   function productRow(code) {
@@ -90,10 +110,12 @@ function createService(db, opts) {
     return q;
   }
   function addMovement(m) {
+    mustOwn(m.branch_id);
     db.run('INSERT INTO movements(id, at, branch_id, product_code, batch_id, qty, kind, ref_type, ref_id, user_id) VALUES (?,?,?,?,?,?,?,?,?,?)',
       [uuid(), m.at || now(), m.branch_id, m.product_code, m.batch_id, round3(m.qty), m.kind, m.ref_type || null, m.ref_id || null, m.user_id || null]);
   }
   function newBatch(b) {
+    mustOwn(b.branch_id);
     const id = uuid();
     db.run('INSERT INTO batches(id, product_code, branch_id, received_at, unit_cost_cents, source, source_id, supplier, origin_batch_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
       [id, b.product_code, b.branch_id, b.received_at, b.unit_cost_cents, b.source, b.source_id || null, b.supplier || null, b.origin_batch_id || null, now()]);
@@ -199,7 +221,7 @@ function createService(db, opts) {
       [id, name, u.role, clean(u.email, 120) || null, salt, hashPin(u.pin, salt), now()]);
     return id;
   }
-  function publicUser(u) { return u && { id: u.id, name: u.name, role: u.role, email: u.email, active: !!u.active, tourDone: !!u.tour_done }; }
+  function publicUser(u) { return u && { id: u.id, name: u.name, role: u.role, email: u.email, active: !!u.active, tourDone: !!u.tour_done, webPassword: !!u.web_hash }; }
   function userById(id) { return db.get('SELECT * FROM users WHERE id=?', [id]); }
   function listUsersForLogin() { return db.all('SELECT id, name, role FROM users WHERE active=1 ORDER BY name'); }
   function listUsers(actor) { need(actor, APPROVERS, 'manage users'); return db.all('SELECT * FROM users ORDER BY active DESC, name').map(publicUser); }
@@ -228,7 +250,8 @@ function createService(db, opts) {
       if (input.pin !== undefined) {
         checkPin(input.pin);
         const salt = crypto.randomBytes(16).toString('hex');
-        db.run('UPDATE users SET pin_salt=?, pin_hash=?, failed_attempts=0, locked_until=NULL WHERE id=?', [salt, hashPin(input.pin, salt), u.id]);
+        db.run('UPDATE users SET pin_salt=?, pin_hash=? WHERE id=?', [salt, hashPin(input.pin, salt), u.id]);
+        db.run('DELETE FROM login_state WHERE user_id=?', [u.id]);
       }
       if (input.email !== undefined) db.run('UPDATE users SET email=? WHERE id=?', [clean(input.email, 120) || null, u.id]);
       audit(actor, 'user.update', u.id, { role: input.role, active: input.active, pinChanged: input.pin !== undefined });
@@ -241,20 +264,45 @@ function createService(db, opts) {
   function login(userId, pin) {
     const u = userById(userId);
     if (!u || !u.active) fail('Unknown user.');
-    if (u.locked_until && u.locked_until > now()) fail('Too many wrong PINs. Try again in a few minutes.');
+    // Kept on this computer only (login_state is never synced).
+    const ls = db.get('SELECT * FROM login_state WHERE user_id=?', [u.id]) || { failed_attempts: 0, locked_until: null };
+    if (ls.locked_until && ls.locked_until > now()) fail('Too many wrong PINs. Try again in a few minutes.');
     return db.tx(() => {
       if (hashPin(pin, u.pin_salt) !== u.pin_hash) {
-        const f = u.failed_attempts + 1;
+        const f = ls.failed_attempts + 1;
         const lock = f >= 5 ? new Date(Date.parse(now()) + 5 * 60000).toISOString() : null;
-        db.run('UPDATE users SET failed_attempts=?, locked_until=? WHERE id=?', [lock ? 0 : f, lock, u.id]);
+        db.run('INSERT INTO login_state(user_id, failed_attempts, locked_until) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET failed_attempts=excluded.failed_attempts, locked_until=excluded.locked_until',
+          [u.id, lock ? 0 : f, lock]);
         audit(u, 'login.failed', u.id, null);
         return { ok: false, message: lock ? 'Too many wrong PINs. Locked for 5 minutes.' : 'Wrong PIN.' };
       }
-      db.run('UPDATE users SET failed_attempts=0, locked_until=NULL WHERE id=?', [u.id]);
+      db.run('DELETE FROM login_state WHERE user_id=?', [u.id]);
       audit(u, 'login', u.id, null);
       return { ok: true, user: publicUser(u) };
     });
   }
+  /* Owners and admins sign in to the website with their email and a separate, longer password. */
+  function setWebPassword(actor, input) {
+    need(actor, APPROVERS, 'use the owner website');
+    const pw = String((input && input.password) || '');
+    if (pw.length < 8) fail('The website password must be at least 8 characters.');
+    if (!actor.email) fail('Add your email address first (Settings, Staff). You sign in to the website with it.');
+    const salt = crypto.randomBytes(16).toString('hex');
+    return db.tx(() => {
+      db.run('UPDATE users SET web_salt=?, web_hash=? WHERE id=?', [salt, hashPin(pw, salt), actor.id]);
+      audit(actor, 'user.web_password', actor.id, null);
+      return true;
+    });
+  }
+  function webLogin(email, password) {
+    const e = clean(email, 120).toLowerCase();
+    if (!e || !password) return null;
+    const u = db.all("SELECT * FROM users WHERE active=1 AND role IN ('owner','admin') AND web_hash IS NOT NULL").find(x => (x.email || '').toLowerCase() === e);
+    if (!u) return null;
+    const h = Buffer.from(hashPin(String(password), u.web_salt), 'hex');
+    return crypto.timingSafeEqual(h, Buffer.from(u.web_hash, 'hex')) ? u : null;
+  }
+
   /* An admin standing at the till types their PIN to approve something right there. */
   function approverByPin(pin) {
     const admins = db.all("SELECT * FROM users WHERE active=1 AND role IN ('owner','admin')");
@@ -401,7 +449,7 @@ function createService(db, opts) {
     if (!lines.length) fail('Add at least one product to the order.');
     return db.tx(() => {
       const id = uuid();
-      const number = nextNumber('po', 'PO-');
+      const number = nextNumber('purchase_orders', devicePrefix() + 'PO-');
       db.run('INSERT INTO purchase_orders(id, number, at, supplier, branch_id, status, note, user_id) VALUES (?,?,?,?,?,?,?,?)',
         [id, number, now(), clean(input.supplier, 80) || null, branch.id, 'open', clean(input.note, 300) || null, actor.id]);
       lines.forEach((l, i) => {
@@ -446,7 +494,7 @@ function createService(db, opts) {
       const branch = branchRow(branchId);
       const at = input.date ? new Date(input.date).toISOString() : now();
       const id = uuid();
-      const number = nextNumber('grn', 'GRN-');
+      const number = nextNumber('receipts', devicePrefix() + 'GRN-');
       db.run('INSERT INTO receipts(id, number, at, po_id, supplier, branch_id, user_id, note) VALUES (?,?,?,?,?,?,?,?)',
         [id, number, at, po ? po.id : null, supplier, branch.id, actor.id, clean(input.note, 300) || null]);
       lines.forEach(l => {
@@ -524,7 +572,7 @@ function createService(db, opts) {
       }
       const id = uuid();
       const at = now();
-      const number = nextNumber('sale:' + branch.id, branch.code + '-');
+      const number = nextNumber('sales', branch.code + '-');
       db.run('INSERT INTO sales(id, number, at, branch_id, user_id, payment, payment_ref, customer, subtotal_cents, discount_cents, vat_cents, total_cents, tendered_cents, change_cents) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         [id, number, at, branch.id, actor.id, payment, clean(input.paymentRef, 60) || null, clean(input.customer, 80) || null,
           q.subtotalCents, q.discountCents, q.vatCents, q.totalCents, tendered, change]);
@@ -564,7 +612,7 @@ function createService(db, opts) {
   /* ---------- requests that need an admin's yes ---------- */
   function createRequest(actor, kind, branchId, toBranchId, reason, lines) {
     const id = uuid();
-    const number = nextNumber('req', 'REQ-');
+    const number = nextNumber('requests', devicePrefix() + 'REQ-');
     db.run('INSERT INTO requests(id, number, at, kind, branch_id, to_branch_id, reason, lines, requested_by, status) VALUES (?,?,?,?,?,?,?,?,?,?)',
       [id, number, now(), kind, branchId, toBranchId || null, reason, JSON.stringify(lines), actor.id, 'pending']);
     audit(actor, 'request.' + kind, id, { number });
@@ -652,14 +700,44 @@ function createService(db, opts) {
         audit(actor, 'request.reject', r.id, { number: r.number });
         return getRequest(r.id);
       }
-      let result = null;
-      if (r.kind === 'adjust') result = applyAdjustment(actor, r, at);
-      else if (r.kind === 'transfer') result = sendTransfer(actor, r, at);
-      else if (r.kind === 'void') result = applyVoid(actor, r, at);
-      db.run("UPDATE requests SET status='approved', decided_by=?, decided_at=?, decision_note=?, result_ref=? WHERE id=?", [actor.id, at, clean(input.note, 300) || null, result, r.id]);
+      db.run("UPDATE requests SET status='approved', decided_by=?, decided_at=?, decision_note=? WHERE id=?", [actor.id, at, clean(input.note, 300) || null, r.id]);
       audit(actor, 'request.approve', r.id, { number: r.number, kind: r.kind });
+      // On the branch's own computer the change happens now, and if it cannot, nothing is approved.
+      // Anywhere else, that computer carries it out when it next syncs (applyPending).
+      if (ownsBranch(r.branch_id)) carryOut(actor, r, at);
       return getRequest(r.id);
     });
+  }
+  function carryOut(actor, r, at) {
+    let result = null;
+    if (r.kind === 'adjust') result = applyAdjustment(actor, r, at);
+    else if (r.kind === 'transfer') result = sendTransfer(actor, r, at);
+    else if (r.kind === 'void') result = applyVoid(actor, r, at);
+    db.run('UPDATE requests SET applied_at=?, result_ref=? WHERE id=?', [at, result, r.id]);
+  }
+  /* Carries out requests that were approved elsewhere (on another computer or the website) and
+   * belong to this computer's branch. If one can no longer be done, for example because the stock
+   * was sold in the meantime, it is marked rejected with the reason, and nothing changes. */
+  function applyPending() {
+    const done = [];
+    db.all("SELECT id, branch_id FROM requests WHERE status='approved' AND applied_at IS NULL ORDER BY decided_at, at").forEach(row => {
+      if (!ownsBranch(row.branch_id)) return;
+      const r = getRequest(row.id);
+      const approver = userById(r.decided_by) || { id: r.decided_by };
+      try {
+        db.tx(() => { carryOut(approver, r, now()); audit(approver, 'request.carried_out', r.id, { number: r.number }); });
+        done.push({ ok: true, id: r.id, number: r.number });
+      } catch (e) {
+        if (!e.userError) console.error('[adaptable] could not carry out ' + r.number, e);
+        const msg = String(e.message || e).slice(0, 300);
+        db.tx(() => {
+          db.run("UPDATE requests SET status='rejected', apply_error=?, decision_note=? WHERE id=?", [msg, 'Approved, but could not be done: ' + msg, r.id]);
+          audit(null, 'request.failed', r.id, { number: r.number, error: msg });
+        });
+        done.push({ ok: false, id: r.id, number: r.number, error: msg });
+      }
+    });
+    return done;
   }
   function cancelRequest(actor, requestId) {
     return db.tx(() => {
@@ -701,7 +779,7 @@ function createService(db, opts) {
   /* ---------- transfers between branches ---------- */
   function sendTransfer(actor, r, at) {
     const id = uuid();
-    const number = nextNumber('trf', 'TRF-');
+    const number = nextNumber('transfers', devicePrefix() + 'TRF-');
     db.run('INSERT INTO transfers(id, number, request_id, from_branch, to_branch, status, sent_at, sent_by, note) VALUES (?,?,?,?,?,?,?,?,?)',
       [id, number, r.id, r.branch_id, r.to_branch_id, 'in_transit', at, actor.id, r.reason]);
     let n = 0;
@@ -738,6 +816,7 @@ function createService(db, opts) {
     return db.tx(() => {
       const t = getTransfer(input.transferId);
       if (t.status !== 'in_transit') fail('This transfer was already received.');
+      mustOwn(t.to_branch);
       const given = {};
       (input.lines || []).forEach(l => { given[l.lineNo] = M.qty(l.qtyReceived); });
       const at = now();
@@ -769,6 +848,7 @@ function createService(db, opts) {
     if (['return', 'write_off'].indexOf(input.action) < 0) fail('Choose return or write off.');
     return db.tx(() => {
       const t = getTransfer(input.transferId);
+      mustOwn(t.from_branch);
       const l = t.lines.find(x => x.line_no === input.lineNo);
       if (!l || l.shortfall_status !== 'open') fail('Nothing open to resolve on that line.');
       const missing = round3(l.qty_sent - l.qty_received);
@@ -848,7 +928,7 @@ function createService(db, opts) {
     createPO, listPOs, cancelPO, receiveGoods,
     quote, completeSale, getSale, listSales,
     requestAdjustment, requestTransfer, requestVoid, listRequests, getRequest, decide, cancelRequest,
-    listTransfers, getTransfer, receiveTransfer, resolveShortfall,
+    listTransfers, getTransfer, receiveTransfer, resolveShortfall, applyPending, ownsBranch, setWebPassword, webLogin,
     addExpense, listExpenses, stockValuation, inTransit, profitAndLoss, auditLog
   };
 }

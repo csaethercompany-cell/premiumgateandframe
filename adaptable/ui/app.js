@@ -2,7 +2,7 @@
 (function () {
   const A = window.A;
   const root = document.getElementById('root');
-  A.state = { settings: null, user: null, branches: [], view: 'sell', pending: 0 };
+  A.state = { settings: null, user: null, branches: [], view: 'sell', pending: 0, device: { linked: false, branchId: null } };
 
   const NAV = [
     { id: 'sell', label: 'Sell', icon: 'sell', roles: ['owner', 'admin', 'accountant', 'cashier'] },
@@ -18,6 +18,8 @@
 
   /* This computer's branch. Kept on the computer, since each shop has its own computer. */
   A.branchId = function () {
+    // A computer linked to the cloud always serves its own branch.
+    if (A.state.device.linked && A.state.branches.some(b => b.id === A.state.device.branchId)) return A.state.device.branchId;
     let id = localStorage.getItem('adaptable.branch');
     if (!A.state.branches.some(b => b.id === id)) { id = A.state.branches[0] && A.state.branches[0].id; if (id) localStorage.setItem('adaptable.branch', id); }
     return id;
@@ -26,10 +28,12 @@
 
   async function start() {
     A.state.settings = await A.call('publicSettings');
+    A.state.device = await A.call('deviceInfo');
     A.applyLook(A.state.settings.look);
     if (!A.state.settings.setUp) { A.startSetup(A.state.settings, afterSetup); return; }
     showLogin();
   }
+  A.restart = start;
   async function afterSetup() {
     A.state.settings = await A.call('publicSettings');
     A.state.user = await A.call('me');
@@ -59,14 +63,47 @@
     });
   }
 
+  /* ---------- news from the cloud ---------- */
+  let cloudTimer = null;
+  function watchCloud() {
+    clearInterval(cloudTimer);
+    const tick = async () => {
+      if (!A.state.user) { clearInterval(cloudTimer); return; }
+      const chip = A.$('#cloudChip');
+      try {
+        const st = await A.call('syncStatus');
+        A.state.cloud = st;
+        if (chip) {
+          chip.classList.toggle('hidden', !st.linked);
+          const bad = !!st.lastError;
+          chip.innerHTML = '<span class="dot ' + (bad ? 'off' : 'on') + '"></span>' + (bad ? 'Offline' : st.lastSyncAt ? 'Synced ' + new Date(st.lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Connecting');
+          chip.title = bad ? st.lastError + ' Your work is saved here and goes up when the connection is back.' : 'Linked to the cloud as ' + (st.branchName || '') + '. Tap to sync now.';
+        }
+        const news = await A.call('takeEvents');
+        if (news.length) {
+          news.slice(0, 3).forEach(e => A.toast(e.title + ': ' + e.body, /could not/.test(e.title) ? 'err' : 'ok'));
+          A.refreshBadge();
+          if (['transfers', 'approvals', 'stock'].indexOf(A.state.view) >= 0 && !A.modalOpen()) A.go(A.state.view);
+        }
+      } catch (e) { /* signed out */ }
+    };
+    A.cloudTick = tick;
+    tick();
+    cloudTimer = setInterval(tick, 5000);
+  }
+  /* Called after this computer is linked: the branch is now fixed, so the top bar changes. */
+  A.relinked = async function () { A.state.device = await A.call('deviceInfo'); renderShell(); watchCloud(); };
+
   A.logout = async function () { await A.call('logout'); A.state.user = null; A.closeModal(); A.closeDrawer(); showLogin(); };
 
   /* ---------- the app ---------- */
   async function enterApp() {
     A.state.branches = await A.call('listBranches');
+    A.state.device = await A.call('deviceInfo');
     A.applyLook(A.state.settings.look);
     A.state.view = 'sell';
     renderShell();
+    watchCloud();
     if (!A.state.user.tourDone) setTimeout(() => A.startTour(), 700);
   }
 
@@ -78,7 +115,8 @@
       items.map(n => '<button class="nav" data-nav="' + n.id + '">' + A.icon(n.icon) + '<span>' + (n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '</span>' + (n.id === 'approvals' ? '<span class="badge hidden" id="pendingBadge"></span>' : '') + '</button>').join('') +
       '<div class="grow"></div><div class="powered">' + A.liquid(16) + ' Adaptable</div></nav>' +
       '<div class="main"><header class="topbar"><div class="title" id="title"></div><div class="sp"></div>' +
-      (A.isApprover(u) && A.state.branches.length > 1
+      '<button class="chip cloud hidden" id="cloudChip" title="Sync with the cloud now"></button>' +
+      (A.isApprover(u) && A.state.branches.length > 1 && !A.state.device.linked
         ? '<label class="chip">Branch <select id="branchSel" style="border:0;background:transparent;padding:0 4px;font-weight:700;width:auto">' + A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === A.branchId() ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('') + '</select></label>'
         : '<span class="chip">' + A.icon('box', 16) + A.esc(A.branchName()) + '</span>') +
       '<button class="icon-btn" title="Show me around" data-tour="help">' + A.icon('help', 22) + '</button>' +
@@ -88,6 +126,8 @@
     A.$$('[data-nav]').forEach(b => b.onclick = () => A.go(b.dataset.nav));
     A.$('#signout').onclick = A.logout;
     A.$('[data-tour=help]').onclick = () => A.startTour(true);
+    const chip = A.$('#cloudChip');
+    chip.onclick = async () => { chip.classList.add('busy'); await A.try('syncNow'); chip.classList.remove('busy'); if (A.cloudTick) A.cloudTick(); };
     const bs = A.$('#branchSel');
     if (bs) bs.onchange = () => { localStorage.setItem('adaptable.branch', bs.value); A.go(A.state.view); };
     A.go(A.state.view);

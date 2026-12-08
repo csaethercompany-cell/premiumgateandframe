@@ -18,6 +18,29 @@ npm run dev        # same screens in a browser at http://127.0.0.1:5177 (develop
 Windows installer: run the "Adaptable Windows installer" workflow in GitHub Actions, or on a Windows
 computer run `npx electron-builder --win nsis`.
 
+Several branches and the cloud on one computer (for testing):
+
+```
+node cloud/server.js --port 8787 --data ./cloud-data   # Adaptable Cloud; seller page at /operator
+npm start -- --profile=Kariobangi                      # a second shop computer with its own data
+npm start -- --cloud                                   # or run the cloud inside the desktop app
+```
+
+The Windows zip has three launchers for this: `1 Start Adaptable Cloud (test).cmd`,
+`2 Kamakis computer.cmd` and `3 Kariobangi computer.cmd`.
+
+## How branches work together (Phase 2)
+
+- Each branch has its own computer, linked to the cloud. The first computer links with a company key
+  from the seller; others join with a one-time code (Settings, Cloud, or the owner website).
+- Every change is recorded by database triggers and sent up; each computer reads the cloud's list of
+  changes from where it stopped. Versions come from a Lamport clock, so the copies always agree.
+- Only a branch's own computer moves that branch's stock. Approvals can come from any computer, the
+  owner website or an email link; the branch computer carries them out when it next syncs. If it no
+  longer can (the stock was sold meanwhile), the request is rejected with the reason.
+- Computers keep working offline and catch up later. Sign-in lockouts stay on each computer.
+- Email sending is not switched on yet: approval emails wait on the seller page (`/operator`).
+
 ## How it keeps stock correct
 
 - Data lives in one SQLite file on the shop computer (`%APPDATA%\Adaptable\data\adaptable.sqlite`).
@@ -43,6 +66,8 @@ computer run `npx electron-builder --win nsis`.
 | `core/service.js` | All business rules |
 | `core/api.js` | The only door from the screens to the rules; keeps who is signed in |
 | `core/importer.js` | Product spreadsheet (CSV) and old POS backup import |
+| `core/sync.js` | Change recording, applying changes from elsewhere, the shop computer's sync client |
+| `cloud/server.js` | Adaptable Cloud: sync API, owner website, email approval links, seller page |
 | `main.js`, `preload.js` | Desktop app: window, printing, backups, file picking |
 | `ui/` | Screens: setup wizard, sign-in, sell, stock, deliveries, transfers, approvals, reports, settings |
 | `test/` | Tests (`npm test`) |

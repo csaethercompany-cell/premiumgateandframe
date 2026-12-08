@@ -85,6 +85,7 @@
     return o.firstChild;
   };
   A.closeModal = function () { const o = A.$('#overlay'); if (o) o.remove(); };
+  A.modalOpen = () => !!A.$('#overlay');
   A.drawer = function (html) {
     A.closeDrawer();
     const back = document.createElement('div'); back.className = 'overlay'; back.id = 'drawer-back'; back.style.background = 'rgba(15,20,25,.25)';

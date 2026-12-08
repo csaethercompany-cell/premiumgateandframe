@@ -59,9 +59,26 @@
       bind(key);
     }
 
+    /* A new computer for a branch of a business that is already on the cloud. */
+    function joinBusiness() {
+      const m = A.modal('<div class="mh"><h2>Join your business</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
+        '<p class="muted">The owner makes a join code for this branch: on the owner website, or on a linked computer in Settings, Cloud.</p>' +
+        '<label class="field"><span>Cloud address</span><input id="j-url" type="text" value="http://127.0.0.1:8787"></label>' +
+        '<label class="field"><span>Join code</span><input id="j-code" type="text" class="code-big" maxlength="9" placeholder="XXXX-XXXX" autocomplete="off"></label>' +
+        '<label class="field"><span>Name for this computer (optional)</span><input id="j-name" type="text" maxlength="60" placeholder="e.g. Kariobangi till"></label>' +
+        '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>Join</button></div>');
+      const go = m.querySelector('[data-go]');
+      go.onclick = async () => {
+        go.disabled = true; go.textContent = 'Joining, copying your business…';
+        const r = await A.try('cloudJoin', { cloudUrl: A.$('#j-url').value, code: A.$('#j-code').value, deviceName: A.$('#j-name').value });
+        go.disabled = false; go.textContent = 'Join';
+        if (r) { A.closeModal(); A.toast('Joined as ' + r.branchName + '. Sign in with your usual PIN.', 'ok'); A.restart(); }
+      };
+    }
+
     function nav(key) {
       const back = st.step > 0 && !st.created ? '<button class="btn" data-back>Back</button>' : '';
-      if (key === 'welcome') return '<button class="btn primary big" data-next>Let’s begin</button>';
+      if (key === 'welcome') return '<button class="btn ghost" data-join>Already using Adaptable at another branch? Join with a code</button><span class="grow"></span><button class="btn primary big" data-next>Let’s begin</button>';
       if (key === 'owner') return back + '<span class="grow"></span><button class="btn primary big" data-create>Create my business</button>';
       if (key === 'printer') return '<span class="grow"></span><button class="btn ghost" data-next>Skip for now</button><button class="btn primary big" data-next>Next</button>';
       if (key === 'products') return '<span class="grow"></span><button class="btn primary big" data-finish>Start selling</button>';
@@ -134,6 +151,7 @@
     function bind(key) {
       const r = root;
       A.$$('[data-next]', r).forEach(b => b.onclick = () => { if (save(key)) { st.step++; render(); } });
+      A.$$('[data-join]', r).forEach(b => b.onclick = joinBusiness);
       A.$$('[data-back]', r).forEach(b => b.onclick = () => { save(key); st.step--; render(); });
       if (key === 'name') {
         const nm = A.$('#nm'); nm.oninput = () => { st.name = nm.value; A.$('.mini .bar span').textContent = nm.value || 'Your business'; };

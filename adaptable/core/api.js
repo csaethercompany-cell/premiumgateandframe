@@ -4,6 +4,7 @@
  * can never act as someone else. Methods not listed here cannot be called at all. */
 const { createService } = require('./service');
 const { createImporter } = require('./importer');
+const { createSyncClient } = require('./sync');
 
 /* Methods anyone may call before signing in. */
 const PUBLIC = {
@@ -11,6 +12,8 @@ const PUBLIC = {
   listUsersForLogin: s => s.listUsersForLogin(),
   listBranches: s => s.listBranches()
 };
+const APPROVER_ROLES = ['owner', 'admin'];
+function needRole(a, roles, what) { if (roles.indexOf(a.role) < 0) { const e = new Error('Only ' + roles.join(' or ') + ' users can ' + what + '.'); e.userError = true; throw e; } }
 
 /* Methods that need a signed-in user: fn(service, actor, args). */
 const SIGNED_IN = {
@@ -51,13 +54,36 @@ const SIGNED_IN = {
   stockValuation: s => s.stockValuation(),
   inTransit: s => s.inTransit(),
   profitAndLoss: (s, a, x) => s.profitAndLoss(x),
-  auditLog: (s, a, x) => s.auditLog(a, x && x.limit)
+  auditLog: (s, a, x) => s.auditLog(a, x && x.limit),
+  setWebPassword: (s, a, x) => s.setWebPassword(a, x)
 };
 
+/* opts.autoSync: sync with the cloud every 20 seconds and soon after each change.
+ * opts.onEvents(list): called with news from other computers (transfers on the way, decisions). */
 function createApi(db, opts) {
-  const service = createService(db, opts);
+  const o = opts || {};
+  const service = createService(db, o);
   const importer = createImporter(service, db);
+  const cloud = createSyncClient(db, service);
   let sessionUserId = null;
+  let events = [], soon = null;
+
+  function syncAndReport() {
+    return cloud.syncNow().then(r => {
+      if (r && r.events && r.events.length) { events = events.concat(r.events).slice(-50); if (o.onEvents) o.onEvents(r.events); }
+      return r;
+    });
+  }
+  function syncSoon() {
+    if (!o.autoSync || soon || !db.get('SELECT 1 AS x FROM sync_outbox LIMIT 1') || !cloud.status().linked) return;
+    soon = setTimeout(() => { soon = null; syncAndReport().catch(() => { /* shown as the sync status */ }); }, 1500);
+  }
+  if (o.autoSync) setInterval(() => { if (cloud.status().linked) syncAndReport().catch(() => {}); }, 20000).unref();
+  function status() {
+    const st = cloud.status();
+    if (st.linked) { const b = db.get('SELECT name FROM branches WHERE id=?', [st.branchId]); st.branchName = b ? b.name : ''; }
+    return st;
+  }
 
   function actor() {
     const u = sessionUserId && service.userById(sessionUserId);
@@ -78,24 +104,42 @@ function createApi(db, opts) {
     previewCsv: (s, x) => { actor(); return importer.previewProducts(importer.fromCsv(x.text)); },
     importCsv: (s, x) => importer.importCsv(actor(), x.text),
     previewLegacy: (s, x) => { actor(); return importer.previewLegacy(x.data); },
-    importLegacy: (s, x) => importer.importLegacy(actor(), x.data)
+    importLegacy: (s, x) => importer.importLegacy(actor(), x.data),
+    /* Which branch this computer serves, if it is linked to the cloud. Needed before sign-in. */
+    deviceInfo: () => { const st = cloud.status(); return { linked: st.linked, branchId: st.linked ? st.branchId : null }; },
+    /* A fresh computer joins an existing business with a code. */
+    cloudJoin: (s, x) => cloud.join({ cloudUrl: x.cloudUrl, code: x.code, deviceName: x.deviceName }).then(() => status()),
+    syncStatus: () => { actor(); return status(); },
+    syncNow: () => { actor(); return syncAndReport().then(() => status()); },
+    /* News from other computers since the screen last asked. */
+    takeEvents: () => { actor(); const e = events; events = []; return e; },
+    cloudActivate: (s, x) => { const a = actor(); needRole(a, ['owner'], 'link the business to the cloud');
+      return cloud.activate({ cloudUrl: x.cloudUrl, companyKey: x.companyKey, branchId: x.branchId, deviceName: x.deviceName }).then(() => status()); },
+    cloudJoinCode: (s, x) => { const a = actor(); needRole(a, APPROVER_ROLES, 'link computers'); return cloud.joinCode(x.branchId); }
   });
 
-  /* Returns {ok:true, value} or {ok:false, error}. Errors meant for people keep their message;
-   * anything unexpected is reported plainly and logged. */
+  /* Returns {ok:true, value} or {ok:false, error}, or a promise of that for actions that talk to
+   * the cloud. Errors meant for people keep their message; anything unexpected is reported plainly and logged. */
+  function failed(method, e) {
+    if (e && e.userError) return { ok: false, error: e.message };
+    console.error('[adaptable] ' + method + ' failed:', e);
+    return { ok: false, error: 'Something went wrong and nothing was saved. Details: ' + (e && e.message) };
+  }
   function call(method, args) {
     try {
-      if (Object.prototype.hasOwnProperty.call(SIGNED_IN, method)) return { ok: true, value: SIGNED_IN[method](service, actor(), args || {}) };
-      if (Object.prototype.hasOwnProperty.call(handlers, method)) return { ok: true, value: handlers[method](service, args || {}) };
-      return { ok: false, error: 'Unknown action: ' + method };
+      let value;
+      if (Object.prototype.hasOwnProperty.call(SIGNED_IN, method)) value = SIGNED_IN[method](service, actor(), args || {});
+      else if (Object.prototype.hasOwnProperty.call(handlers, method)) value = handlers[method](service, args || {});
+      else return { ok: false, error: 'Unknown action: ' + method };
+      if (value && typeof value.then === 'function') return value.then(v => ({ ok: true, value: v }), e => failed(method, e));
+      syncSoon();
+      return { ok: true, value };
     } catch (e) {
-      if (e && e.userError) return { ok: false, error: e.message };
-      console.error('[adaptable] ' + method + ' failed:', e);
-      return { ok: false, error: 'Something went wrong and nothing was saved. Details: ' + (e && e.message) };
+      return failed(method, e);
     }
   }
 
-  return { call, service, importer, signedInUserId: () => sessionUserId };
+  return { call, service, importer, cloud, signedInUserId: () => sessionUserId };
 }
 
 module.exports = { createApi };

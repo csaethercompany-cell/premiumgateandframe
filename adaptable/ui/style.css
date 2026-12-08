@@ -247,3 +247,12 @@ table.t td.num, table.t th.num { text-align: right; font-variant-numeric: tabula
 .tabs button.on { color: var(--primary); border-color: var(--primary); }
 .receipt-frame { background: #e9edf1; border-radius: 14px; padding: 18px; display: flex; justify-content: center; max-height: 70vh; overflow: auto; }
 .receipt-frame iframe { border: 0; background: #fff; box-shadow: 0 6px 20px rgba(0,0,0,.12); }
+
+/* Cloud sync status in the top bar */
+.chip.cloud { cursor: pointer; font-size: 13px; color: inherit; }
+.chip.cloud .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.chip.cloud .dot.on { background: #16a34a; box-shadow: 0 0 0 3px rgba(22,163,74,.18); }
+.chip.cloud .dot.off { background: #dc2626; box-shadow: 0 0 0 3px rgba(220,38,38,.18); }
+.chip.cloud.busy .dot { animation: pulse 0.8s ease-in-out infinite alternate; }
+@keyframes pulse { from { opacity: .3; } }
+.code-big { font-size: 28px; font-weight: 800; letter-spacing: 3px; font-family: ui-monospace, Consolas, monospace; }

@@ -68,7 +68,7 @@
   let setTab = 'business';
   A.views.settings = async function (el) {
     const s = A.state.settings = await A.call('publicSettings');
-    const TABS = [['business', 'Business'], ['look', 'Look'], ['receipt', 'Receipt'], ['tax', 'VAT'], ['users', 'Staff'], ['branches', 'Branches'], ['backup', 'Backup'], ['log', 'Activity']];
+    const TABS = [['business', 'Business'], ['look', 'Look'], ['receipt', 'Receipt'], ['tax', 'VAT'], ['users', 'Staff'], ['branches', 'Branches'], ['cloud', 'Cloud'], ['backup', 'Backup'], ['log', 'Activity']];
     el.innerHTML = '<div class="tabs">' + TABS.map(t => '<button data-st="' + t[0] + '" class="' + (t[0] === setTab ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div><div id="sbody" class="enter"></div>';
     A.$$('[data-st]').forEach(b => b.onclick = () => { setTab = b.dataset.st; A.go('settings'); });
     await SET[setTab](A.$('#sbody'), s);
@@ -186,8 +186,57 @@
     branches(el) {
       el.innerHTML = '<div class="card" style="max-width:620px"><h3>Branches</h3><table class="t">' + A.state.branches.map(b => '<tr><td><b>' + A.esc(b.name) + '</b></td><td class="small muted">Receipts start with ' + A.esc(b.code) + '-</td><td>' + (b.id === A.branchId() ? '<span class="pill info">This computer</span>' : '') + '</td></tr>').join('') + '</table>' +
         '<div class="row" style="margin-top:14px"><input id="br-name" type="text" placeholder="New branch name" class="grow" style="width:auto"><button class="btn primary" id="br-add">Add branch</button></div>' +
-        '<p class="small muted">Connecting branches on different computers through the cloud comes in the next phase. Until then, each computer keeps its own records.</p></div>';
+        '<p class="small muted">To run a branch on its own computer, link this computer in the Cloud tab, then make a join code for that branch.</p></div>';
       A.$('#br-add').onclick = async () => { if (await A.try('addBranch', { name: A.$('#br-name').value }) !== null) { A.state.branches = await A.call('listBranches'); A.toast('Branch added.', 'ok'); A.go('settings'); } };
+    },
+    async cloud(el) {
+      const st = await A.call('syncStatus');
+      const me = A.state.user;
+      const users = await A.call('listUsers');
+      const meRow = users.find(u => u.id === me.id) || {};
+      const webPw = '<div class="card" style="max-width:620px;margin-top:16px"><h3>Owner website</h3>' +
+        '<p class="muted">Approve requests and see every branch from a browser or phone. You sign in with your email' + (meRow.email ? ' (<b>' + A.esc(meRow.email) + '</b>)' : '') + ' and this password. Approval emails also go to that address.</p>' +
+        (meRow.email ? '' : '<p class="warn">Add your email first: Settings, Staff, Edit.</p>') +
+        '<div class="row"><input id="wp" type="password" placeholder="' + (meRow.webPassword ? 'New password (8 or more characters)' : 'Password (8 or more characters)') + '" class="grow" style="width:auto" autocomplete="new-password"><button class="btn primary" id="wp-save">' + (meRow.webPassword ? 'Change password' : 'Set password') + '</button></div>' +
+        (st.linked ? '<p class="small muted">Website: <b>' + A.esc(st.cloudUrl) + '</b></p>' : '') + '</div>';
+      if (!st.linked) {
+        el.innerHTML = '<div class="card" style="max-width:620px"><h3>Link to the Adaptable cloud</h3>' +
+          '<p class="muted">Linking lets each branch run on its own computer: stock moves between branches with confirmation, and you approve requests from anywhere. This computer keeps working when the internet is down and catches up later.</p>' +
+          (me.role !== 'owner' ? '<p class="warn">Only the owner can link the business.</p>' :
+            '<label class="field"><span>Cloud address</span><input id="c-url" type="text" value="http://127.0.0.1:8787"></label>' +
+            '<label class="field"><span>Company key (from your Adaptable seller)</span><input id="c-key" type="text" placeholder="ADP-XXXX-XXXX-XXXX-XXXX" autocomplete="off"></label>' +
+            '<label class="field"><span>Which branch is this computer at?</span><select id="c-br">' + A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === A.branchId() ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('') + '</select></label>' +
+            '<label class="field"><span>Name for this computer (optional)</span><input id="c-name" type="text" maxlength="60" placeholder="e.g. Kamakis till"></label>' +
+            '<p class="small muted">After linking, this computer sells and moves stock only for that branch. Each other branch gets its own computer with a join code.</p>' +
+            '<button class="btn primary" id="c-go">Link this computer</button>') + '</div>' + (A.isApprover(me) ? webPw : '');
+        const go = A.$('#c-go');
+        if (go) go.onclick = async () => {
+          go.disabled = true; go.textContent = 'Linking and copying your business up…';
+          const r = await A.try('cloudActivate', { cloudUrl: A.$('#c-url').value, companyKey: A.$('#c-key').value, branchId: A.$('#c-br').value, deviceName: A.$('#c-name').value });
+          go.disabled = false; go.textContent = 'Link this computer';
+          if (r) { A.toast('Linked. This computer is ' + r.branchName + '.', 'ok'); await A.relinked(); }
+        };
+      } else {
+        const others = A.state.branches.filter(b => b.id !== st.branchId);
+        el.innerHTML = '<div class="card" style="max-width:620px"><h3>Cloud</h3><table class="t">' +
+          '<tr><td>This computer</td><td><b>' + A.esc(st.branchName) + '</b></td></tr>' +
+          '<tr><td>Last sync</td><td>' + (st.lastSyncAt ? A.time(st.lastSyncAt) : 'Not yet') + '</td></tr>' +
+          '<tr><td>Changes waiting to go up</td><td>' + st.waiting + '</td></tr>' +
+          (st.lastError ? '<tr><td>Problem</td><td class="warn">' + A.esc(st.lastError) + '</td></tr>' : '') + '</table>' +
+          '<div class="row" style="margin-top:12px"><button class="btn" id="c-sync">' + A.icon('check') + ' Sync now</button></div></div>' +
+          (A.isApprover(me) ? '<div class="card" style="max-width:620px;margin-top:16px"><h3>Add a computer for another branch</h3>' +
+            '<p class="muted">Make a code here, then on the new computer install Adaptable and choose "Join with a code" on the first screen. A code works once, for 48 hours. Making a code for a branch that already has a computer replaces that computer when the new one joins.</p>' +
+            (others.length ? others.map(b => '<div class="row" style="margin-bottom:8px"><span class="grow"><b>' + A.esc(b.name) + '</b></span><button class="btn" data-jc="' + b.id + '">Make join code</button></div>').join('') : '<p class="muted">Add the branch first in the Branches tab.</p>') +
+            '<div id="jc-out"></div></div>' + webPw : '');
+        A.$('#c-sync').onclick = async () => { const r = await A.try('syncNow'); if (r) { A.toast(r.lastError ? r.lastError : 'Up to date.', r.lastError ? 'err' : 'ok'); A.go('settings'); } };
+        A.$$('[data-jc]').forEach(b => b.onclick = async () => {
+          const r = await A.try('cloudJoinCode', { branchId: b.dataset.jc });
+          if (r) A.$('#jc-out').innerHTML = '<div class="card" style="margin-top:10px;background:var(--panel-2)"><p style="margin:0">Join code for <b>' + A.esc(r.branch) + '</b></p><p class="code-big" style="margin:6px 0">' + A.esc(r.code) + '</p>' +
+            '<p class="small muted" style="margin:0">Works once, until ' + A.time(r.expiresAt) + '.' + (r.replaces ? ' The computer now linked to ' + A.esc(r.branch) + ' stops syncing when the new one joins.' : '') + '</p></div>';
+        });
+      }
+      const wp = A.$('#wp-save');
+      if (wp) wp.onclick = async () => { if (await A.try('setWebPassword', { password: A.$('#wp').value }) !== null) { A.toast('Website password saved.', 'ok'); A.go('settings'); } };
     },
     backup(el) {
       el.innerHTML = '<div class="card" style="max-width:620px"><h3>Backups</h3><p class="muted">Adaptable saves every sale to this computer the moment it happens, and keeps an automatic copy each day for the last 30 days.</p>' +
