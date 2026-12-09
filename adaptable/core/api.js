@@ -53,10 +53,12 @@ const SIGNED_IN = {
   addExpense: (s, a, x) => s.addExpense(a, x),
   listExpenses: s => s.listExpenses(),
   stockValuation: s => s.stockValuation(),
+  expiryReport: (s, a, x) => s.expiryReport(x),
   inTransit: s => s.inTransit(),
   profitAndLoss: (s, a, x) => s.profitAndLoss(x),
   auditLog: (s, a, x) => s.auditLog(a, x && x.limit),
-  setWebPassword: (s, a, x) => s.setWebPassword(a, x)
+  setWebPassword: (s, a, x) => s.setWebPassword(a, x),
+  setLicence: (s, a, x) => s.setLicence(a, x)
 };
 
 /* opts.autoSync: sync with the cloud every 20 seconds and soon after each change.

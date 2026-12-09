@@ -253,3 +253,30 @@ test('every change is in the activity log', async () => {
   assert.ok(actions.includes('sale'));
   assert.throws(() => s.auditLog(cashier), /Only owner or admin/);
 });
+
+test('expiry dates: earliest expiry sold first, expired stock never sold or sent, counted out first', async () => {
+  const { s, owner, accountant, cashier, kam, kar } = await fresh();
+  // clock is 2026-12-01; the Kenyan date is used.
+  s.receiveGoods(accountant, { branchId: kam.id, date: '2026-10-01', lines: [{ code: 'R100', qty: 5, unitCost: 100, expiry: '2027-06-30' }] });
+  s.receiveGoods(accountant, { branchId: kam.id, date: '2026-11-01', lines: [{ code: 'R100', qty: 4, unitCost: 120, expiry: '2027-01-31' }] });
+  s.receiveGoods(accountant, { branchId: kam.id, date: '2026-09-01', lines: [{ code: 'R100', qty: 3, unitCost: 90, expiry: '2026-11-30' }] });
+  assert.throws(() => s.receiveGoods(accountant, { branchId: kam.id, lines: [{ code: 'R100', qty: 1, unitCost: 1, expiry: '2027-02-30' }] }), /real date/);
+  assert.deepEqual(s.openBatches('R100', kam.id).map(b => b.expires_on), ['2026-11-30', '2027-01-31', '2027-06-30']);
+
+  const sale = s.completeSale(cashier, { branchId: kam.id, lines: [{ code: 'R100', qty: 6 }] });
+  assert.equal(sale.lines[0].cost_cents, 4 * 12000 + 2 * 10000, 'the January batch first, then June; the expired one is skipped');
+  assert.throws(() => s.completeSale(cashier, { branchId: kam.id, lines: [{ code: 'R100', qty: 4 }] }), /3 pcs available, 4 needed \(3 more have expired\)/);
+  const expiredBatch = s.openBatches('R100', kam.id).find(b => b.expires_on === '2026-11-30').id;
+  assert.throws(() => s.completeSale(owner, { branchId: kam.id, lines: [{ code: 'R100', qty: 1, batchId: expiredBatch }] }), /expired and cannot be sold/);
+  assert.throws(() => s.requestTransfer(owner, { fromBranchId: kam.id, toBranchId: kar.id, lines: [{ code: 'R100', qty: 4 }] }), /Not enough/);
+
+  const rep = s.expiryReport({ days: 90 });
+  assert.deepEqual(rep.map(r => [r.expires_on, r.qty, r.expired]), [['2026-11-30', 3, true]]);
+  // A count that finds the 3 expired ones thrown away removes exactly those.
+  s.requestAdjustment(owner, { branchId: kam.id, reason: 'Expired thrown away', lines: [{ code: 'R100', counted: 3 }] });
+  assert.deepEqual(s.openBatches('R100', kam.id).map(b => [b.expires_on, b.remaining]), [['2027-06-30', 3]]);
+  // Transfers keep the expiry date.
+  const t = s.requestTransfer(owner, { fromBranchId: kam.id, toBranchId: kar.id, lines: [{ code: 'R100', qty: 1 }] });
+  s.receiveTransfer(owner, { transferId: t.result_ref });
+  assert.equal(s.openBatches('R100', kar.id)[0].expires_on, '2027-06-30');
+});

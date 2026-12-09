@@ -9,6 +9,7 @@
 const crypto = require('crypto');
 const M = require('./money');
 const { getState } = require('./sync');
+const LICENCE = require('./license');
 
 const ROLES = ['owner', 'admin', 'accountant', 'cashier'];
 const APPROVERS = ['owner', 'admin'];
@@ -22,7 +23,7 @@ const BUSINESS_TYPES = {
     features: ['barcodes', 'batches', 'purchase_orders', 'mpesa', 'receipt_printer'] },
   restaurant: { label: 'Restaurant', ready: false, features: ['tables', 'kitchen_tickets', 'menu_options', 'tips'] },
   bar: { label: 'Bar or club', ready: false, features: ['tabs', 'bottles_and_tots', 'happy_hour'] },
-  pharmacy: { label: 'Pharmacy', ready: false, features: ['expiry_dates', 'expiry_warnings'] },
+  pharmacy: { label: 'Pharmacy or chemist', ready: true, features: ['expiry_dates', 'expiry_warnings', 'batches', 'purchase_orders', 'barcodes', 'receipt_printer'] },
   salon: { label: 'Salon', ready: false, features: ['services', 'appointments'] },
   other: { label: 'Something else', ready: true, features: ['batches', 'purchase_orders', 'receipt_printer'] }
 };
@@ -37,6 +38,7 @@ const DEFAULT_SETTINGS = {
   sales: { allowNegativeStock: false },
   /* Product list for the company website, served by the cloud. branchId '' = in stock at any branch. */
   website: { feed: false, feedId: '', branchId: '' },
+  licence: '',
   currency: 'KSh'
 };
 
@@ -119,9 +121,18 @@ function createService(db, opts) {
   function newBatch(b) {
     mustOwn(b.branch_id);
     const id = uuid();
-    db.run('INSERT INTO batches(id, product_code, branch_id, received_at, unit_cost_cents, source, source_id, supplier, origin_batch_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
-      [id, b.product_code, b.branch_id, b.received_at, b.unit_cost_cents, b.source, b.source_id || null, b.supplier || null, b.origin_batch_id || null, now()]);
+    db.run('INSERT INTO batches(id, product_code, branch_id, received_at, unit_cost_cents, source, source_id, supplier, origin_batch_id, created_at, expires_on) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      [id, b.product_code, b.branch_id, b.received_at, b.unit_cost_cents, b.source, b.source_id || null, b.supplier || null, b.origin_batch_id || null, now(), b.expires_on || null]);
     return id;
+  }
+  /* Today's date in Kenya, YYYY-MM-DD: a batch expiring today can still be sold today. */
+  function today() { return new Date(Date.parse(now()) + 3 * 3600000).toISOString().slice(0, 10); }
+  function expiryDate(v, label) {
+    const s = clean(v, 10);
+    if (!s) return null;
+    const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    if (!d || new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) !== s) fail('Expiry date for ' + label + ' must be a real date (YYYY-MM-DD).');
+    return s;
   }
 
   /* ---------- settings ---------- */
@@ -139,7 +150,8 @@ function createService(db, opts) {
   function publicSettings() {
     const s = getSettings();
     return { company: s.company, look: s.look, businessType: s.businessType, features: s.features, tax: s.tax,
-      receipt: s.receipt, sales: s.sales, website: s.website, currency: s.currency, setUp: isSetUp(), businessTypes: BUSINESS_TYPES };
+      receipt: s.receipt, sales: s.sales, website: s.website, currency: s.currency, setUp: isSetUp(), businessTypes: BUSINESS_TYPES,
+      licence: isSetUp() ? licenceStatus() : null };
   }
 
   function updateSettings(actor, patch) {
@@ -165,6 +177,25 @@ function createService(db, opts) {
       saveSettingsObj(merged);
       audit(actor, 'settings.update', null, Object.keys(p));
       return publicSettings();
+    });
+  }
+
+  /* ---------- licence: reminders only, selling is never blocked ---------- */
+  function licenceStatus() {
+    const first = db.get('SELECT MIN(created_at) AS at FROM branches');
+    const start = first && first.at ? new Date(Date.parse(first.at) + 3 * 3600000).toISOString().slice(0, 10) : today();
+    return LICENCE.status(getSettings().licence, today(), start, opts && opts.licenceKey);
+  }
+  function setLicence(actor, input) {
+    need(actor, ['owner'], 'add a licence');
+    const code = String((input && input.code) || '').trim().replace(/\s+/g, '');
+    const p = LICENCE.verify(code, opts && opts.licenceKey);
+    const branches = db.get('SELECT COUNT(*) AS n FROM branches WHERE active=1').n;
+    if (branches > p.branches) fail('This licence covers ' + p.branches + ' branch' + (p.branches > 1 ? 'es' : '') + ', but you have ' + branches + '. Ask your Adaptable seller for a licence with more branches.');
+    return db.tx(() => {
+      saveSettingsObj({ licence: code });
+      audit(actor, 'licence.set', p.id, { company: p.company, expires: p.expires, branches: p.branches });
+      return licenceStatus();
     });
   }
 
@@ -212,6 +243,8 @@ function createService(db, opts) {
     need(actor, APPROVERS, 'add branches');
     const name = clean(input && input.name, 60);
     if (!name) fail('Please enter the branch name.');
+    const lic = licenceStatus();
+    if (lic.branches && db.get('SELECT COUNT(*) AS n FROM branches WHERE active=1').n >= lic.branches) fail('Your licence covers ' + lic.branches + ' branch' + (lic.branches > 1 ? 'es' : '') + '. Ask your Adaptable seller to add more.');
     return db.tx(() => { const id = insertBranch(name); audit(actor, 'branch.add', id, { name }); return id; });
   }
 
@@ -365,21 +398,28 @@ function createService(db, opts) {
   /* Batches of one product at one branch that still have stock, oldest first. */
   function openBatches(code, branchId) {
     return db.all(
-      `SELECT b.id, b.received_at, b.unit_cost_cents, b.supplier, b.source, ROUND(SUM(m.qty), 3) AS remaining
+      `SELECT b.id, b.received_at, b.unit_cost_cents, b.supplier, b.source, b.expires_on, ROUND(SUM(m.qty), 3) AS remaining
        FROM batches b JOIN movements m ON m.batch_id = b.id
        WHERE b.product_code=? AND b.branch_id=?
        GROUP BY b.id HAVING SUM(m.qty) > ${EPS}
-       ORDER BY b.received_at, b.created_at, b.id`, [code, branchId]);
+       ORDER BY (b.expires_on IS NULL), b.expires_on, b.received_at, b.created_at, b.id`, [code, branchId]);
   }
   function onHand(code, branchId) {
     const r = db.get('SELECT ROUND(COALESCE(SUM(qty),0),3) AS q FROM movements WHERE product_code=? AND branch_id=?', [code, branchId]);
     return r.q;
   }
-  /* Take qty out of batches, oldest first (or one chosen batch). Returns [{batch_id, qty, unit_cost_cents}]. */
-  function allocate(code, branchId, qty, batchId) {
+  /* Take qty out of batches: the one expiring first, then the oldest (or one chosen batch).
+   * Expired batches are never sold or sent; a stock count ('adjust') removes expired stock first.
+   * Returns [{batch_id, qty, unit_cost_cents}]. */
+  function allocate(code, branchId, qty, batchId, purpose) {
     let left = qty; const parts = [];
     let batches = openBatches(code, branchId);
+    const t = today();
+    const expired = batches.filter(b => b.expires_on && b.expires_on < t);
+    if (purpose === 'adjust') batches = expired.concat(batches.filter(b => expired.indexOf(b) < 0));
+    else batches = batches.filter(b => expired.indexOf(b) < 0);
     if (batchId) {
+      if (!batches.some(b => b.id === batchId) && expired.some(b => b.id === batchId)) fail('That batch has expired and cannot be sold.');
       batches = batches.filter(b => b.id === batchId);
       if (!batches.length) fail('The chosen batch has no stock left at this branch.');
     }
@@ -392,7 +432,8 @@ function createService(db, opts) {
     if (left > EPS) {
       const p = productRow(code);
       const have = round3(qty - left);
-      fail('Not enough ' + p.name + ' in stock' + (batchId ? ' in that batch' : '') + ': ' + have + ' ' + p.unit + ' available, ' + qty + ' needed.');
+      const exp = purpose === 'adjust' ? 0 : round3(expired.reduce((a, b) => a + b.remaining, 0));
+      fail('Not enough ' + p.name + ' in stock' + (batchId ? ' in that batch' : '') + ': ' + have + ' ' + p.unit + ' available, ' + qty + ' needed' + (exp > EPS ? ' (' + exp + ' more have expired)' : '') + '.');
     }
     return parts;
   }
@@ -418,7 +459,7 @@ function createService(db, opts) {
   function productDetail(code) {
     const p = productRow(code);
     const batches = db.all(
-      `SELECT b.id, b.branch_id, br.name AS branch, b.received_at, b.unit_cost_cents, b.supplier, b.source,
+      `SELECT b.id, b.branch_id, br.name AS branch, b.received_at, b.unit_cost_cents, b.supplier, b.source, b.expires_on,
               ROUND(SUM(m.qty),3) AS remaining
        FROM batches b JOIN movements m ON m.batch_id=b.id JOIN branches br ON br.id=b.branch_id
        WHERE b.product_code=? GROUP BY b.id HAVING SUM(m.qty) > ${EPS} ORDER BY br.name, b.received_at, b.created_at`, [code]);
@@ -437,10 +478,10 @@ function createService(db, opts) {
     if (!lines.length) fail('Add at least one product.');
     return db.tx(() => {
       lines.forEach(l => {
-        productRow(l.code);
+        const prod = productRow(l.code);
         const q = positiveQty(l.qty);
         const at = l.date ? new Date(l.date).toISOString() : now();
-        const batch = newBatch({ product_code: l.code, branch_id: branch.id, received_at: at, unit_cost_cents: M.toCents(l.unitCost), source: 'opening' });
+        const batch = newBatch({ product_code: l.code, branch_id: branch.id, received_at: at, unit_cost_cents: M.toCents(l.unitCost), source: 'opening', expires_on: expiryDate(l.expiry, prod.name) });
         addMovement({ branch_id: branch.id, product_code: l.code, batch_id: batch, qty: q, kind: 'opening', ref_type: 'opening', user_id: actor.id });
       });
       audit(actor, 'stock.opening', branch.id, { lines: lines.length });
@@ -518,8 +559,8 @@ function createService(db, opts) {
           if (after > pl.qty + EPS) fail('Receiving ' + q + ' would be more than was ordered for ' + productRow(code).name + ' (' + round3(pl.qty - pl.received_qty) + ' still due).');
           db.run('UPDATE po_lines SET received_qty=? WHERE po_id=? AND line_no=?', [after, po.id, pl.line_no]);
         }
-        productRow(code);
-        const batch = newBatch({ product_code: code, branch_id: branch.id, received_at: at, unit_cost_cents: cost, source: 'receipt', source_id: id, supplier });
+        const prod = productRow(code);
+        const batch = newBatch({ product_code: code, branch_id: branch.id, received_at: at, unit_cost_cents: cost, source: 'receipt', source_id: id, supplier, expires_on: expiryDate(l.expiry, prod.name) });
         addMovement({ at, branch_id: branch.id, product_code: code, batch_id: batch, qty: q, kind: 'receive', ref_type: 'receipt', ref_id: id, user_id: actor.id });
       });
       if (po) {
@@ -766,7 +807,7 @@ function createService(db, opts) {
   function applyAdjustment(actor, r, at) {
     r.lines.forEach(l => {
       if (l.change < 0) {
-        allocate(l.code, r.branch_id, -l.change).forEach(pt =>
+        allocate(l.code, r.branch_id, -l.change, null, 'adjust').forEach(pt =>
           addMovement({ at, branch_id: r.branch_id, product_code: l.code, batch_id: pt.batch_id, qty: -pt.qty, kind: 'adjust', ref_type: 'request', ref_id: r.id, user_id: actor.id }));
       } else {
         // Found stock is valued at the most recent buying price for this product at this branch.
@@ -841,7 +882,7 @@ function createService(db, opts) {
         if (got > EPS) {
           const src = db.get('SELECT * FROM batches WHERE id=?', [l.source_batch_id]);
           const batch = newBatch({ product_code: l.product_code, branch_id: t.to_branch, received_at: src.received_at, unit_cost_cents: src.unit_cost_cents,
-            source: 'transfer', source_id: t.id, supplier: src.supplier, origin_batch_id: src.origin_batch_id || src.id });
+            source: 'transfer', source_id: t.id, supplier: src.supplier, origin_batch_id: src.origin_batch_id || src.id, expires_on: src.expires_on });
           addMovement({ at, branch_id: t.to_branch, product_code: l.product_code, batch_id: batch, qty: got, kind: 'transfer_in', ref_type: 'transfer', ref_id: t.id, user_id: actor.id });
         }
         const isShort = got < l.qty_sent - EPS;
@@ -894,6 +935,17 @@ function createService(db, opts) {
 
   /* ---------- reports ---------- */
   /* Stock value at buying price, batch by batch. */
+  /* Stock that has expired or expires within `days` days, by batch, soonest first. */
+  function expiryReport(filter) {
+    const days = Math.max(0, Math.min(3650, parseInt(filter && filter.days, 10) || 90));
+    const until = new Date(Date.parse(today() + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10);
+    const t = today();
+    return db.all(`SELECT b.id, b.product_code AS code, p.name, p.unit, b.branch_id, br.name AS branch, b.expires_on, b.supplier, b.unit_cost_cents,
+        ROUND(SUM(m.qty),3) AS qty FROM batches b JOIN movements m ON m.batch_id=b.id JOIN products p ON p.code=b.product_code JOIN branches br ON br.id=b.branch_id
+      WHERE b.expires_on IS NOT NULL AND b.expires_on <= ? GROUP BY b.id HAVING SUM(m.qty) > ${EPS} ORDER BY b.expires_on, p.name`, [until])
+      .map(r => Object.assign(r, { expired: r.expires_on < t, value_cents: Math.round(r.qty * r.unit_cost_cents) }));
+  }
+
   /* What the company website shows: prices and whether each product is in stock. No quantities or costs. */
   function websiteFeed() {
     const s = getSettings();
@@ -956,7 +1008,8 @@ function createService(db, opts) {
     quote, completeSale, getSale, listSales,
     requestAdjustment, requestTransfer, requestVoid, listRequests, getRequest, decide, cancelRequest,
     listTransfers, getTransfer, receiveTransfer, resolveShortfall, applyPending, ownsBranch, setWebPassword, webLogin,
-    addExpense, listExpenses, stockValuation, websiteFeed, getSettings,
+    addExpense, listExpenses, stockValuation, websiteFeed, getSettings, expiryReport,
+    setLicence, licenceStatus,
     auditNote: (actor, action, ref, detail) => db.tx(() => audit(actor, action, ref, detail)), inTransit, profitAndLoss, auditLog
   };
 }

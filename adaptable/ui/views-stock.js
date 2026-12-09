@@ -27,7 +27,7 @@
       function draw() {
         tb.innerHTML = lines.length ? '<tr><th>Product</th>' + cols.map(c => '<th class="num">' + c.label + '</th>').join('') + '<th></th></tr>' + lines.map((l, i) => {
           const p = products.find(x => x.code === l.code) || { name: l.code, unit: '' };
-          return '<tr><td>' + A.esc(p.name) + '<div class="small muted">' + A.esc(p.code) + '</div></td>' + cols.map(c => '<td class="num">' + (c.show ? c.show(p, l) : '<input data-i="' + i + '" data-k="' + c.key + '" value="' + A.esc(l[c.key] == null ? '' : l[c.key]) + '" inputmode="decimal" style="width:110px;text-align:right">') + '</td>').join('') +
+          return '<tr><td>' + A.esc(p.name) + '<div class="small muted">' + A.esc(p.code) + '</div></td>' + cols.map(c => '<td class="num">' + (c.show ? c.show(p, l) : c.type === 'date' ? '<input type="date" data-i="' + i + '" data-k="' + c.key + '" value="' + A.esc(l[c.key] || '') + '" style="width:150px">' : '<input data-i="' + i + '" data-k="' + c.key + '" value="' + A.esc(l[c.key] == null ? '' : l[c.key]) + '" inputmode="decimal" style="width:110px;text-align:right">') + '</td>').join('') +
             '<td><button class="icon-btn" data-del="' + i + '">' + A.icon('trash', 18) + '</button></td></tr>';
         }).join('') : '<tr><td class="muted small">No products added yet.</td></tr>';
         A.$$('input[data-i]', tb).forEach(inp => inp.oninput = () => { lines[+inp.dataset.i][inp.dataset.k] = inp.value; });
@@ -68,9 +68,10 @@
     const p = d.product;
     A.drawer('<div class="row"><h2 class="grow" style="margin:0">' + A.esc(p.name) + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
       '<p class="muted">' + A.esc(p.code) + ' · ' + A.esc(p.category || '') + ' · sells at ' + A.money(p.priceCents) + ' / ' + A.esc(p.unit) + '</p>' +
-      '<h3>Stock by delivery</h3><p class="small muted">Sales take the oldest delivery first.</p>' +
-      (d.batches.length ? '<table class="t"><tr><th>Branch</th><th>Arrived</th><th class="num">Left</th>' + (manager ? '<th class="num">Buying price</th>' : '') + '<th>From</th></tr>' +
+      '<h3>Stock by delivery</h3><p class="small muted">Sales take the delivery that expires first, then the oldest. Expired stock is never sold.</p>' +
+      (d.batches.length ? '<table class="t"><tr><th>Branch</th><th>Arrived</th><th class="num">Left</th>' + (manager ? '<th class="num">Buying price</th>' : '') + '<th>Expires</th><th>From</th></tr>' +
         d.batches.map(b => '<tr><td>' + A.esc(b.branch) + '</td><td>' + A.date(b.received_at) + '</td><td class="num">' + A.qty(b.remaining) + '</td>' + (manager ? '<td class="num">' + A.money(b.unit_cost_cents) + '</td>' : '') +
+          '<td class="small">' + (b.expires_on ? A.esc(b.expires_on) + (b.expires_on < A.today() ? ' <span class="pill out">Expired</span>' : '') : '') + '</td>' +
           '<td class="small">' + A.esc(b.supplier || ({ opening: 'Opening stock', adjustment: 'Stock count', transfer: 'Transfer', receipt: 'Delivery', import: 'Import' })[b.source] || '') + '</td></tr>').join('') + '</table>' : '<p class="muted">No stock.</p>') +
       '<h3 style="margin-top:20px">History</h3><table class="t small"><tr><th>When</th><th>What</th><th>Branch</th><th class="num">Qty</th><th>By</th></tr>' +
       d.history.map(h => '<tr><td>' + A.time(h.at) + '</td><td>' + (KIND[h.kind] || h.kind) + '</td><td>' + A.esc(h.branch) + '</td><td class="num ' + (h.qty < 0 ? 'change-neg' : 'change-pos') + '">' + (h.qty > 0 ? '+' : '') + A.qty(h.qty) + '</td><td>' + A.esc(h.user || '') + '</td></tr>').join('') + '</table>');
@@ -150,13 +151,13 @@
   }
 
   function openingStock(products) {
-    const ed = lineEditor(products, [{ label: 'Quantity', key: 'qty' }, { label: 'Buying price KSh', key: 'unitCost' }, { label: 'Date arrived', key: 'date' }]);
+    const ed = lineEditor(products, [{ label: 'Quantity', key: 'qty' }, { label: 'Buying price KSh', key: 'unitCost' }, { label: 'Date arrived', key: 'date', type: 'date' }].concat(A.usesExpiry() ? [{ label: 'Expires', key: 'expiry', type: 'date' }] : []));
     const m = A.modal('<div class="mh"><h2>Opening stock at ' + A.esc(A.branchName()) + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
       '<p class="muted">Record what is already on the shelves when you start. If the same product came in at different prices, add it once per price. Date is optional (YYYY-MM-DD).</p>' + ed.html +
       '<div class="row end" style="margin-top:14px"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>Save opening stock</button></div>', { wide: true });
     ed.mount(m);
     m.querySelector('[data-go]').onclick = async () => {
-      const lines = ed.lines.filter(l => A.num(l.qty) > 0).map(l => ({ code: l.code, qty: A.num(l.qty), unitCost: A.num(l.unitCost), date: l.date || undefined }));
+      const lines = ed.lines.filter(l => A.num(l.qty) > 0).map(l => ({ code: l.code, qty: A.num(l.qty), unitCost: A.num(l.unitCost), date: l.date || undefined, expiry: l.expiry || undefined }));
       if (!lines.length) return A.toast('Type a quantity for at least one product.', 'err');
       if (await A.try('addOpeningStock', { branchId: A.branchId(), lines }) !== null) { A.closeModal(); A.toast('Opening stock saved.', 'ok'); }
     };
@@ -187,26 +188,26 @@
       };
     };
     A.$('#direct').onclick = () => {
-      const ed = lineEditor(products, [{ label: 'Quantity', key: 'qty' }, { label: 'Buying price KSh', key: 'unitCost' }]);
+      const ed = lineEditor(products, [{ label: 'Quantity', key: 'qty' }, { label: 'Buying price KSh', key: 'unitCost' }].concat(A.usesExpiry() ? [{ label: 'Expires', key: 'expiry', type: 'date' }] : []));
       const m = A.modal('<div class="mh"><h2>Receive a delivery at ' + A.esc(A.branchName()) + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' + supOpts +
         '<div class="cols-2"><label class="field"><span>Supplier</span><input id="sup" list="sups" type="text"></label><label class="field"><span>Date it arrived</span><input id="dt" type="date" value="' + new Date().toISOString().slice(0, 10) + '"></label></div>' + ed.html +
         '<div class="row end" style="margin-top:14px"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>Add to stock</button></div>', { wide: true });
       ed.mount(m);
       m.querySelector('[data-go]').onclick = async () => {
-        const r = await A.try('receiveGoods', { branchId: A.branchId(), supplier: A.$('#sup').value, date: A.$('#dt').value, lines: ed.lines.map(l => ({ code: l.code, qty: A.num(l.qty), unitCost: l.unitCost })) });
+        const r = await A.try('receiveGoods', { branchId: A.branchId(), supplier: A.$('#sup').value, date: A.$('#dt').value, lines: ed.lines.map(l => ({ code: l.code, qty: A.num(l.qty), unitCost: l.unitCost, expiry: l.expiry || undefined })) });
         if (r) { A.closeModal(); A.toast('Delivery ' + r.number + ' added to stock.', 'ok'); A.go('purchases'); }
       };
     };
     A.$$('[data-recv]').forEach(b => b.onclick = () => {
       const po = pos.find(x => x.id === b.dataset.recv);
       const m = A.modal('<div class="mh"><h2>Receive ' + A.esc(po.number) + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div><p class="muted">' + A.esc(po.supplier || '') + ' to ' + A.esc(po.branch) + '. Type what actually arrived. If the price changed, type the new buying price.</p>' +
-        '<table class="t"><tr><th>Product</th><th class="num">Ordered</th><th class="num">Still due</th><th class="num">Arrived now</th><th class="num">Buying price KSh</th></tr>' +
+        '<table class="t"><tr><th>Product</th><th class="num">Ordered</th><th class="num">Still due</th><th class="num">Arrived now</th><th class="num">Buying price KSh</th>' + (A.usesExpiry() ? '<th>Expires</th>' : '') + '</tr>' +
         po.lines.map(l => { const due = Math.round((l.qty - l.received_qty) * 1000) / 1000; return '<tr><td>' + A.esc(l.name) + '</td><td class="num">' + A.qty(l.qty) + '</td><td class="num">' + A.qty(due) + '</td>' +
-          '<td class="num"><input data-l="' + l.line_no + '" value="' + (due > 0 ? due : 0) + '" style="width:90px;text-align:right" inputmode="decimal"></td><td class="num"><input data-c="' + l.line_no + '" value="' + (l.unit_cost_cents / 100) + '" style="width:110px;text-align:right" inputmode="decimal"></td></tr>'; }).join('') + '</table>' +
+          '<td class="num"><input data-l="' + l.line_no + '" value="' + (due > 0 ? due : 0) + '" style="width:90px;text-align:right" inputmode="decimal"></td><td class="num"><input data-c="' + l.line_no + '" value="' + (l.unit_cost_cents / 100) + '" style="width:110px;text-align:right" inputmode="decimal"></td>' + (A.usesExpiry() ? '<td><input type="date" data-x="' + l.line_no + '" style="width:150px"></td>' : '') + '</tr>'; }).join('') + '</table>' +
         '<label class="field" style="margin-top:12px"><span>Date it arrived</span><input id="dt" type="date" value="' + new Date().toISOString().slice(0, 10) + '"></label>' +
         '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>Add to stock</button></div>', { wide: true });
       m.querySelector('[data-go]').onclick = async () => {
-        const lines = A.$$('[data-l]', m).map(i => ({ lineNo: +i.dataset.l, qty: A.num(i.value), unitCost: A.$('[data-c="' + i.dataset.l + '"]', m).value })).filter(l => l.qty > 0);
+        const lines = A.$$('[data-l]', m).map(i => ({ lineNo: +i.dataset.l, qty: A.num(i.value), unitCost: A.$('[data-c="' + i.dataset.l + '"]', m).value, expiry: (A.$('[data-x="' + i.dataset.l + '"]', m) || {}).value || undefined })).filter(l => l.qty > 0);
         const r = await A.try('receiveGoods', { poId: po.id, date: A.$('#dt').value, lines });
         if (r) { A.closeModal(); A.toast('Delivery ' + r.number + ' added to stock.', 'ok'); A.go('purchases'); }
       };

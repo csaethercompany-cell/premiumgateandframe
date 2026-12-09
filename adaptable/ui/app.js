@@ -94,6 +94,17 @@
   /* Called after this computer is linked: the branch is now fixed, so the top bar changes. */
   A.relinked = async function () { A.state.device = await A.call('deviceInfo'); renderShell(); watchCloud(); };
 
+  /* A quiet reminder for owners and admins when the trial or licence is ending. Never blocks anything. */
+  A.licenceChip = function () {
+    const c = A.$('#licChip'), l = A.state.settings && A.state.settings.licence;
+    if (!c || !l) return;
+    const text = l.state === 'trial' && l.daysLeft <= 10 ? 'Trial: ' + l.daysLeft + ' days left' : l.state === 'trial_over' ? 'Trial ended' : l.state === 'expiring' ? 'Licence: ' + l.daysLeft + ' days left' : l.state === 'expired' ? 'Licence ended' : '';
+    c.classList.toggle('hidden', !text || !A.isApprover(A.state.user));
+    c.textContent = text;
+    c.style.color = l.state === 'trial_over' || l.state === 'expired' ? 'var(--bad, #b42318)' : '';
+    c.onclick = () => { A.go('settings'); };
+  };
+
   A.logout = async function () { await A.call('logout'); A.state.user = null; A.closeModal(); A.closeDrawer(); showLogin(); };
 
   /* ---------- the app ---------- */
@@ -115,6 +126,7 @@
       items.map(n => '<button class="nav" data-nav="' + n.id + '">' + A.icon(n.icon) + '<span>' + (n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '</span>' + (n.id === 'approvals' ? '<span class="badge hidden" id="pendingBadge"></span>' : '') + '</button>').join('') +
       '<div class="grow"></div><div class="powered">' + A.liquid(16) + ' Adaptable</div></nav>' +
       '<div class="main"><header class="topbar"><div class="title" id="title"></div><div class="sp"></div>' +
+      '<button class="chip hidden" id="licChip"></button>' +
       '<button class="chip cloud hidden" id="cloudChip" title="Sync with the cloud now"></button>' +
       (A.isApprover(u) && A.state.branches.length > 1 && !A.state.device.linked
         ? '<label class="chip">Branch <select id="branchSel" style="border:0;background:transparent;padding:0 4px;font-weight:700;width:auto">' + A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === A.branchId() ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('') + '</select></label>'
@@ -126,6 +138,7 @@
     A.$$('[data-nav]').forEach(b => b.onclick = () => A.go(b.dataset.nav));
     A.$('#signout').onclick = A.logout;
     A.$('[data-tour=help]').onclick = () => A.startTour(true);
+    A.licenceChip();
     const chip = A.$('#cloudChip');
     chip.onclick = async () => { chip.classList.add('busy'); await A.try('syncNow'); chip.classList.remove('busy'); if (A.cloudTick) A.cloudTick(); };
     const bs = A.$('#branchSel');

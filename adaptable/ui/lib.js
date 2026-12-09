@@ -86,6 +86,9 @@
   };
   A.closeModal = function () { const o = A.$('#overlay'); if (o) o.remove(); };
   A.modalOpen = () => !!A.$('#overlay');
+  /* Kenyan date, YYYY-MM-DD, same rule as the business rules use. */
+  A.today = () => new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
+  A.usesExpiry = () => !!(A.state.settings && (A.state.settings.features || []).indexOf('expiry_dates') >= 0);
   A.drawer = function (html) {
     A.closeDrawer();
     const back = document.createElement('div'); back.className = 'overlay'; back.id = 'drawer-back'; back.style.background = 'rgba(15,20,25,.25)';

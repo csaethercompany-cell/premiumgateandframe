@@ -15,11 +15,14 @@ const { openDb } = require('../core/db');
 const { createService } = require('../core/service');
 const sync = require('../core/sync');
 const M = require('../core/money');
+const LICENCE = require('../core/license');
 
 const REGISTRY_SCHEMA = {
-  SCHEMA_VERSION: 2,
+  SCHEMA_VERSION: 3,
   /* 2: M-Pesa callbacks, kept so receipt codes can be matched to sales later. */
-  MIGRATIONS: { 2: 'CREATE TABLE mpesa_callbacks (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id TEXT NOT NULL, checkout_id TEXT, result_code TEXT, receipt TEXT, body TEXT NOT NULL, received_at TEXT NOT NULL);' },
+  MIGRATIONS: { 2: 'CREATE TABLE mpesa_callbacks (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id TEXT NOT NULL, checkout_id TEXT, result_code TEXT, receipt TEXT, body TEXT NOT NULL, received_at TEXT NOT NULL);',
+    /* 3: licences issued to customers, for the seller's own records. */
+    3: 'CREATE TABLE licences (id TEXT PRIMARY KEY, company TEXT NOT NULL, plan TEXT NOT NULL, branches INTEGER NOT NULL, expires TEXT NOT NULL, issued_at TEXT NOT NULL, code TEXT NOT NULL);' },
   SCHEMA: `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE companies (id TEXT PRIMARY KEY, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, activated_at TEXT);
@@ -220,7 +223,7 @@ header b{font-size:18px}main{max-width:980px;margin:0 auto;padding:16px}
 .card{background:#fff;border-radius:12px;padding:16px;margin:0 0 16px;box-shadow:0 1px 3px rgba(0,0,0,.08);overflow-x:auto}
 h2{font-size:17px;margin:0 0 12px}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #eee;font-size:14px}
 button,.btn{background:#0f766e;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer;text-decoration:none;display:inline-block}
-button.no{background:#b42318}button.ghost{background:#e5e7eb;color:#111}input,textarea{font-size:15px;padding:9px;border:1px solid #ccd;border-radius:8px;width:100%;box-sizing:border-box}
+button.no{background:#b42318}button.ghost{background:#e5e7eb;color:#111}input,textarea,select{font-size:15px;padding:9px;border:1px solid #ccd;border-radius:8px;width:100%;box-sizing:border-box}
 label{display:block;margin:0 0 10px;font-size:14px}.muted{color:#667085;font-size:13px}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .big{font-size:26px;font-weight:700;letter-spacing:2px}.pill{display:inline-block;padding:2px 8px;border-radius:99px;background:#eef;font-size:12px}
 .ok{background:#e7f6ec}.warn{background:#fff4e5}.req{border-left:4px solid #f59e0b;padding-left:12px;margin:0 0 18px}`;
@@ -371,6 +374,28 @@ label{display:block;margin:0 0 10px;font-size:14px}.muted{color:#667085;font-siz
       const c = createCompany(form.name);
       notice = '<div class="card ok">Company <b>' + esc(c.name) + '</b> created. Its key (shown only now, copy it):<p class="big">' + esc(c.key) + '</p>On the business\'s first computer: Settings, Cloud, Link to the cloud.</div>';
     }
+    // The seller's signing key lives in the cloud's data folder only.
+    const keyFile = path.join(o.dataDir, 'seller-key.pem');
+    if (req.method === 'POST' && route === '/operator/key') {
+      let k;
+      try { k = crypto.createPrivateKey(String(form.pem || '')); } catch (e) { k = null; }
+      const pub = k && k.asymmetricKeyType === 'ed25519' ? crypto.createPublicKey(k).export({ type: 'spki', format: 'pem' }).toString().trim() : '';
+      if (pub !== (o.licenceKey || LICENCE.SELLER_PUBLIC_KEY).trim()) throw new HttpError(400, 'That is not the Adaptable seller key.');
+      fs.writeFileSync(keyFile, String(form.pem).trim() + '\n', { mode: 0o600 });
+      notice = '<div class="card ok">Seller key saved. You can issue licences now.</div>';
+    }
+    if (req.method === 'POST' && route === '/operator/licence') {
+      if (!fs.existsSync(keyFile)) throw new HttpError(400, 'Add the seller key first.');
+      const months = Math.max(1, Math.min(60, parseInt(form.months, 10) || 12));
+      const now = new Date();
+      const exp = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + months, now.getUTCDate())).toISOString().slice(0, 10);
+      const p = { id: crypto.randomBytes(6).toString('hex'), company: String(form.company || '').trim().slice(0, 80), plan: form.plan, branches: Math.max(1, Math.min(500, parseInt(form.branches, 10) || 1)),
+        expires: exp, issued: now.toISOString().slice(0, 10) };
+      let codeStr;
+      try { codeStr = LICENCE.sign(p, fs.readFileSync(keyFile, 'utf8')); } catch (e) { throw new HttpError(400, 'Fill in the business name, plan and branches.'); }
+      reg.tx(() => reg.run('INSERT INTO licences(id, company, plan, branches, expires, issued_at, code) VALUES (?,?,?,?,?,?,?)', [p.id, p.company, p.plan, p.branches, p.expires, nowIso(), codeStr]));
+      notice = '<div class="card ok">Licence for <b>' + esc(p.company) + '</b>, ' + p.branches + ' branch(es), until ' + esc(p.expires) + '. Send this code to the owner; they paste it in Settings, Licence:<textarea readonly rows="4" style="margin-top:8px;font-family:monospace">' + esc(codeStr) + '</textarea></div>';
+    }
     const mm = /^\/operator\/mail\/(\d+)$/.exec(route);
     if (mm) {
       const m = reg.get('SELECT * FROM mail WHERE id=?', [+mm[1]]);
@@ -379,10 +404,17 @@ label{display:block;margin:0 0 10px;font-size:14px}.muted{color:#667085;font-siz
     }
     const cs = reg.all('SELECT c.*, (SELECT COUNT(*) FROM devices d WHERE d.company_id=c.id AND d.revoked_at IS NULL) AS devices FROM companies c ORDER BY created_at DESC');
     const mail = reg.all('SELECT id, to_addr, subject, created_at FROM mail ORDER BY id DESC LIMIT 50');
+    const lic = reg.all('SELECT * FROM licences ORDER BY issued_at DESC LIMIT 50');
     const h = notice + '<div class="card"><h2>New business account</h2><form method="post" action="/operator/company" class="row"><input name="name" placeholder="Business name" required style="max-width:320px"><button>Create</button></form></div>' +
       '<div class="card"><h2>Businesses</h2><table><tr><th>Name</th><th>Linked</th><th>Computers</th></tr>' + cs.map(c => '<tr><td>' + esc(c.name) + '</td><td>' + (c.activated_at ? 'Yes' : 'Waiting for first computer') + '</td><td>' + c.devices + '</td></tr>').join('') + '</table></div>' +
       '<div class="card"><h2>Emails</h2><p class="muted">Sending email is not switched on yet, so emails wait here. Open one to see exactly what the owner will receive, and use its link.</p><table><tr><th>When</th><th>To</th><th>Subject</th></tr>' +
       mail.map(m => '<tr><td>' + esc(new Date(m.created_at).toLocaleString('en-KE', { timeZone: 'Africa/Nairobi' })) + '</td><td>' + esc(m.to_addr) + '</td><td><a href="/operator/mail/' + m.id + '">' + esc(m.subject) + '</a></td></tr>').join('') + '</table></div>' +
+      (fs.existsSync(path.join(o.dataDir, 'seller-key.pem'))
+        ? '<div class="card"><h2>Issue a licence</h2><form method="post" action="/operator/licence"><label>Business name<input name="company" required></label><div class="row">' +
+          '<label>Plan<select name="plan">' + Object.keys(LICENCE.PLANS).map(k => '<option value="' + k + '">' + LICENCE.PLANS[k] + '</option>').join('') + '</select></label>' +
+          '<label>Branches<input name="branches" type="number" min="1" value="1" style="max-width:90px"></label><label>Months<input name="months" type="number" min="1" max="60" value="12" style="max-width:90px"></label></div><button>Make licence</button></form>' +
+          (lic.length ? '<table style="margin-top:12px"><tr><th>Business</th><th>Plan</th><th>Branches</th><th>Until</th></tr>' + lic.map(l => '<tr><td>' + esc(l.company) + '</td><td>' + esc(LICENCE.PLANS[l.plan] || l.plan) + '</td><td>' + l.branches + '</td><td>' + esc(l.expires) + '</td></tr>').join('') + '</table>' : '') + '</div>'
+        : '<div class="card"><h2>Seller key</h2><p class="muted">To issue licences, paste the seller key (the file adaptable-seller-key.pem). It stays on this computer.</p><form method="post" action="/operator/key"><textarea name="pem" rows="4" required placeholder="-----BEGIN PRIVATE KEY-----"></textarea><button style="margin-top:8px">Save key</button></form></div>') +
       '<div class="card"><h2>Owner website</h2><p><a class="btn" href="/login">Open the owner sign-in</a></p></div>';
     return send(res, 200, page('Cloud', h, 'Adaptable Cloud (seller)'));
   }

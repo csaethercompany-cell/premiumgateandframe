@@ -18,8 +18,8 @@
     tabs: { t: 'Open tabs', d: 'Keep a running bill per customer.', later: true },
     bottles_and_tots: { t: 'Bottles and tots', d: 'Sell a bottle whole or by the tot from one stock item.', later: true },
     happy_hour: { t: 'Happy-hour prices', d: 'Lower prices at set times.', later: true },
-    expiry_dates: { t: 'Expiry dates', d: 'Keep an expiry date on each batch.', later: true },
-    expiry_warnings: { t: 'Expiry warnings', d: 'Warn before stock expires.', later: true },
+    expiry_dates: { t: 'Expiry dates', d: 'Record an expiry date with each delivery. The one expiring first sells first; expired stock cannot be sold.' },
+    expiry_warnings: { t: 'Expiry report', d: 'See what has expired or expires in the next 90 days, in Reports.' },
     services: { t: 'Services', d: 'Sell services with the staff member who did them.', later: true },
     appointments: { t: 'Appointments', d: 'Book customers in.', later: true }
   };

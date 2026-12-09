@@ -71,6 +71,16 @@ customer's number and send the prompt; the app asks Safaricom every 3 seconds an
 when paid. A paid prompt can complete one sale, for exactly its amount. Totals with cents cannot be
 sent to M-Pesa. Co-op Bank has no customer payment prompt API, so it stays a typed reference.
 
+## Phase 5: pharmacy pack and licences
+
+- Expiry dates per delivery (feature "Expiry dates", on for the Pharmacy type): the batch expiring
+  first sells first, expired batches are never sold or sent, a stock count removes expired stock
+  first, transfers keep the date, Reports, Expiring lists the next 90 days.
+- Licences (`core/license.js`): the seller signs a licence (Ed25519) on the cloud's seller page with
+  the seller key (kept only in the cloud data folder); every app checks it offline with the public
+  key. 30-day trial from setup. Reminders only: selling is never blocked. The licence sets the
+  branch limit.
+
 ## Code map
 
 | Path | What it is |
@@ -82,6 +92,7 @@ sent to M-Pesa. Co-op Bank has no customer payment prompt API, so it stays a typ
 | `core/sync.js` | Change recording, applying changes from elsewhere, the shop computer's sync client |
 | `core/zip.js` | Catalogue zip files (write and read) |
 | `core/mpesa.js` | M-Pesa payment prompts (Daraja STK push and query); keys stay on each computer |
+| `core/license.js` | Licence codes: signing (seller) and offline checking (every app) |
 | `cloud/server.js` | Adaptable Cloud: sync API, owner website, email approval links, seller page |
 | `main.js`, `preload.js` | Desktop app: window, printing, backups, file picking |
 | `ui/` | Screens: setup wizard, sign-in, sell, stock, deliveries, transfers, approvals, reports, settings |

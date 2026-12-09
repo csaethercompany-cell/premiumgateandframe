@@ -19,6 +19,7 @@
   A.views.reports = async function (el) {
     const r = range(), f = { from: r.from, to: r.to, branchId: rep.branch || undefined };
     const [pl, sales, val, transit, expenses] = [await A.call('profitAndLoss', f), await A.call('listSales', Object.assign({ limit: 2000 }, f)), await A.call('stockValuation'), await A.call('inTransit'), await A.call('listExpenses')];
+    const expiring = (await A.call('expiryReport', { days: 90 })).filter(v => !rep.branch || v.branch_id === rep.branch);
     const vatOn = A.state.settings.tax.vatRegistered, P = rep.showProfit;
     const valRows = val.filter(v => !rep.branch || v.branch_id === rep.branch);
     const valTotal = valRows.reduce((t, v) => t + v.value_cents, 0);
@@ -31,8 +32,10 @@
       (P ? kpi('Cost of goods sold', A.money(pl.costCents)) + kpi('Gross profit', A.money(pl.grossProfitCents), pl.grossProfitCents < 0 ? 'bad' : 'good') + kpi('Expenses', A.money(pl.expensesCents)) + kpi('Net profit', A.money(pl.netProfitCents), pl.netProfitCents < 0 ? 'bad' : 'good') : '') +
       (P ? kpi('Stock value at buying price', A.money(valTotal)) : '') + '</div>' +
       '<p class="small muted">' + (P ? 'Cost of goods uses the real buying price of each delivery the stock came from.' : 'Profit and buying prices are hidden, so this view can be shared.') + '</p>' +
-      '<div class="tabs" id="rtabs"><button data-t="sales" class="on">Sales</button><button data-t="stock">Stock value</button><button data-t="transit">On the way</button><button data-t="exp">Expenses</button></div><div id="rbody"></div>';
+      '<div class="tabs" id="rtabs"><button data-t="sales" class="on">Sales</button><button data-t="stock">Stock value</button><button data-t="transit">On the way</button><button data-t="exp">Expenses</button>' + (A.usesExpiry() || expiring.length ? '<button data-t="expiry">Expiring' + (expiring.length ? ' (' + expiring.length + ')' : '') + '</button>' : '') + '</div><div id="rbody"></div>';
     const bodies = {
+      expiry: () => '<p class="small muted">Stock that has expired or expires in the next 90 days, soonest first. Expired stock cannot be sold; remove it with a stock count.</p><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Expires</th><th>Product</th><th>Branch</th><th class="num">Quantity</th>' + (P ? '<th class="num">Value at buying price</th>' : '') + '</tr>' +
+        (expiring.map(v => '<tr><td>' + A.esc(v.expires_on) + (v.expired ? ' <span class="pill out">Expired</span>' : '') + '</td><td>' + A.esc(v.name) + '</td><td>' + A.esc(v.branch) + '</td><td class="num">' + A.qty(v.qty) + ' ' + A.esc(v.unit) + '</td>' + (P ? '<td class="num">' + A.money(v.value_cents) + '</td>' : '') + '</tr>').join('') || '<tr><td colspan="5" class="empty">Nothing expires in the next 90 days.</td></tr>') + '</table></div>',
       sales: () => '<div class="row end" style="margin-bottom:8px"><button class="btn small" id="xs">Download CSV</button></div><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Receipt</th><th>Time</th><th>Branch</th><th>Cashier</th><th>Paid</th><th class="num">Total</th></tr>' +
         (sales.map(s => '<tr class="click" data-sale="' + s.id + '"><td>' + A.esc(s.number) + (s.status === 'voided' ? ' <span class="pill out">Voided</span>' : '') + '</td><td class="small">' + A.time(s.at) + '</td><td>' + A.esc(s.branch) + '</td><td>' + A.esc(s.cashier || '') + '</td><td>' + A.esc(s.payment) + '</td><td class="num">' + A.money(s.total_cents) + '</td></tr>').join('') || '<tr><td colspan="6" class="empty">No sales in this period.</td></tr>') + '</table></div>',
       stock: () => '<div class="row end" style="margin-bottom:8px"><button class="btn small" id="xv">Download CSV</button></div><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Product</th><th>Branch</th><th class="num">Quantity</th>' + (P ? '<th class="num">Value at buying price</th>' : '') + '</tr>' +
@@ -68,7 +71,7 @@
   let setTab = 'business';
   A.views.settings = async function (el) {
     const s = A.state.settings = await A.call('publicSettings');
-    const TABS = [['business', 'Business'], ['look', 'Look'], ['receipt', 'Receipt'], ['tax', 'VAT'], ['pay', 'Payments'], ['users', 'Staff'], ['branches', 'Branches'], ['cloud', 'Cloud'], ['backup', 'Backup'], ['log', 'Activity']];
+    const TABS = [['business', 'Business'], ['look', 'Look'], ['receipt', 'Receipt'], ['tax', 'VAT'], ['pay', 'Payments'], ['users', 'Staff'], ['branches', 'Branches'], ['cloud', 'Cloud'], ['backup', 'Backup'], ['licence', 'Licence'], ['log', 'Activity']];
     el.innerHTML = '<div class="tabs">' + TABS.map(t => '<button data-st="' + t[0] + '" class="' + (t[0] === setTab ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div><div id="sbody" class="enter"></div>';
     A.$$('[data-st]').forEach(b => b.onclick = () => { setTab = b.dataset.st; A.go('settings'); });
     await SET[setTab](A.$('#sbody'), s);
@@ -188,6 +191,22 @@
         '<div class="row" style="margin-top:14px"><input id="br-name" type="text" placeholder="New branch name" class="grow" style="width:auto"><button class="btn primary" id="br-add">Add branch</button></div>' +
         '<p class="small muted">To run a branch on its own computer, link this computer in the Cloud tab, then make a join code for that branch.</p></div>';
       A.$('#br-add').onclick = async () => { if (await A.try('addBranch', { name: A.$('#br-name').value }) !== null) { A.state.branches = await A.call('listBranches'); A.toast('Branch added.', 'ok'); A.go('settings'); } };
+    },
+    licence(el, s) {
+      const l = s.licence || {};
+      const head = {
+        trial: ['info', 'Free trial', 'Your trial has ' + l.daysLeft + ' day' + (l.daysLeft === 1 ? '' : 's') + ' left (until ' + A.esc(l.expires) + ').'],
+        trial_over: ['out', 'Trial ended', 'Your free trial ended on ' + A.esc(l.expires) + '. Everything keeps working; please add a licence.'],
+        active: ['ok', 'Licensed', 'Licensed to <b>' + A.esc(l.company) + '</b> · ' + A.esc(l.plan) + ' · ' + l.branches + ' branch' + (l.branches > 1 ? 'es' : '') + ' · until ' + A.esc(l.expires) + '.'],
+        expiring: ['low', 'Renew soon', 'Licensed to <b>' + A.esc(l.company) + '</b> until ' + A.esc(l.expires) + ' (' + l.daysLeft + ' days left).'],
+        expired: ['out', 'Licence ended', 'The licence for <b>' + A.esc(l.company) + '</b> ended on ' + A.esc(l.expires) + '. Everything keeps working; please renew.']
+      }[l.state] || ['', '', ''];
+      el.innerHTML = '<div class="card" style="max-width:620px"><h3>Licence</h3><p><span class="pill ' + head[0] + '">' + head[1] + '</span></p><p>' + head[2] + '</p>' +
+        '<p class="small muted">Adaptable never stops your tills because of the licence. It only reminds you.</p>' +
+        (A.state.user.role === 'owner' ? '<label class="field"><span>Licence code from your Adaptable seller</span><textarea id="lic" rows="3" style="width:100%;font-family:monospace" placeholder="ADL1...."></textarea></label><button class="btn primary" id="lic-save">Add licence</button>'
+          : '<p class="muted">Only the owner can add a licence.</p>') + '</div>';
+      const b = A.$('#lic-save');
+      if (b) b.onclick = async () => { if (await A.try('setLicence', { code: A.$('#lic').value })) { A.toast('Licence added.', 'ok'); A.state.settings = await A.call('publicSettings'); A.licenceChip(); A.go('settings'); } };
     },
     async pay(el) {
       const c = await A.call('mpesaConfig');
