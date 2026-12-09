@@ -11,7 +11,7 @@
  *    the cloud sync arrives in Phase 2. Human numbers (receipt numbers) are separate.
  *  - Money is whole cents. Quantities are REAL rounded to 3 decimals.
  */
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const SCHEMA = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -166,7 +166,14 @@ CREATE TABLE row_versions (tbl TEXT NOT NULL, pk TEXT NOT NULL, ver INTEGER NOT 
 CREATE TABLE sync_feed (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, pk TEXT NOT NULL, data TEXT NOT NULL, ver INTEGER NOT NULL, origin TEXT NOT NULL);
 `;
 /* A brand-new database gets version 1 and then every migration, so both paths end the same. */
-const MIGRATIONS = { 2: V2 };
+/* Version 3 (Phase 4, M-Pesa): settings that stay on this computer (M-Pesa keys) and the
+ * payment prompts sent from it. Neither is synced. */
+const V3 = `
+CREATE TABLE local_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE mpesa_requests (checkout_id TEXT PRIMARY KEY, amount_cents INTEGER NOT NULL, phone TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('pending','paid','failed')),
+  result_code TEXT, result_desc TEXT, created_at TEXT NOT NULL, sale_id TEXT);
+`;
+const MIGRATIONS = { 2: V2, 3: V3 };
 
 /* Runs after every open: (re)creates the triggers that record changes for the cloud. */
 function prepare(db) { require('./sync').installTriggers(db); }

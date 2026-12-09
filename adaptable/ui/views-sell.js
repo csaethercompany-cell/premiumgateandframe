@@ -1,11 +1,13 @@
 /* The till. */
 (function () {
   const A = window.A;
-  const sell = { cart: [], payment: 'cash', tendered: '', customer: '', ref: '', q: '', cat: '', products: [], quote: null, batches: {} };
+  const sell = { cart: [], payment: 'cash', tendered: '', customer: '', ref: '', q: '', cat: '', products: [], quote: null, batches: {}, phone: '', mpesaReady: false, mpesaManual: false, paid: null };
   const PAYS = [['cash', 'Cash', 'cash'], ['mpesa', 'M-Pesa', 'phone'], ['card', 'Card', 'card'], ['bank', 'Bank', 'bank'], ['credit', 'Credit', 'credit']];
 
   A.views.sell = async function (el) {
     sell.products = await A.call('listProducts', {});
+    sell.mpesaReady = await A.call('mpesaReady');
+    sell.unused = sell.mpesaReady ? await A.call('mpesaUnused') : [];
     const cats = Array.from(new Set(sell.products.map(p => p.category).filter(Boolean))).sort();
     el.innerHTML = '<div class="sell"><div class="left">' +
       '<div class="search" data-tour="search">' + A.icon('search') + '<input id="sq" type="search" placeholder="Search by name or code, or scan a barcode" value="' + A.esc(sell.q) + '" autofocus></div>' +
@@ -110,25 +112,67 @@
       '<div class="pays" data-tour="pay">' + PAYS.map(p => '<button data-pay="' + p[0] + '" class="' + (p[0] === sell.payment ? 'on' : '') + '">' + A.icon(p[2], 18) + p[1] + '</button>').join('') + '</div>' +
       (sell.payment === 'cash' ? '<div class="row" style="margin-bottom:10px"><label class="grow small">Cash given<input id="tend" inputmode="decimal" value="' + A.esc(sell.tendered) + '" placeholder="Optional"></label>' +
         '<div class="right" style="min-width:120px"><div class="small muted">Change</div><b style="font-size:20px" class="' + (change !== null && change < 0 ? 'bad' : '') + '">' + (change === null ? '—' : A.money(change)) + '</b></div></div>' : '') +
-      (sell.payment === 'mpesa' || sell.payment === 'card' || sell.payment === 'bank' ? '<label class="small" style="display:block;margin-bottom:10px">' + (sell.payment === 'mpesa' ? 'M-Pesa code' : 'Reference') + '<input id="ref" value="' + A.esc(sell.ref) + '" placeholder="e.g. SKL3XXXXXX"></label>' : '') +
+      (sell.payment === 'mpesa' && sell.mpesaReady && !sell.mpesaManual ? '<label class="small" style="display:block;margin-bottom:6px">Customer\'s M-Pesa number<input id="phone" inputmode="tel" value="' + A.esc(sell.phone) + '" placeholder="07XX XXX XXX"></label>' +
+        (sell.unused || []).filter(u => u.amountCents === q.totalCents).map(u => '<button class="btn small" style="width:100%;margin-bottom:6px" data-useq="' + A.esc(u.checkoutId) + '">Use payment already made from ' + A.esc(u.phone) + ' (' + A.time(u.at) + ')</button>').join('') +
+        '<p class="small" style="margin:0 0 10px"><a href="#" id="manual">Customer already paid? Type the M-Pesa code instead</a></p>' : '') +
+      ((sell.payment === 'mpesa' && (!sell.mpesaReady || sell.mpesaManual)) || sell.payment === 'card' || sell.payment === 'bank' ? '<label class="small" style="display:block;margin-bottom:10px">' + (sell.payment === 'mpesa' ? 'M-Pesa code' : 'Reference') + '<input id="ref" value="' + A.esc(sell.ref) + '" placeholder="e.g. SKL3XXXXXX"></label>' : '') +
       (sell.payment === 'credit' ? '<label class="small" style="display:block;margin-bottom:10px">Customer name<input id="cust" value="' + A.esc(sell.customer) + '"></label>' : '') +
-      '<button class="btn primary big" style="width:100%" id="complete" data-tour="complete"' + (!sell.quote ? ' disabled' : '') + '>' + A.icon('check') + ' Complete sale</button>';
+      '<button class="btn primary big" style="width:100%" id="complete" data-tour="complete"' + (!sell.quote ? ' disabled' : '') + '>' + A.icon('check') +
+        (sell.payment === 'mpesa' && sell.mpesaReady && !sell.mpesaManual ? (sell.paid && sell.quote && sell.paid.amountCents === sell.quote.totalCents ? ' Finish paid sale' : sell.waiting && sell.quote && sell.waiting.amountCents === sell.quote.totalCents ? ' Check payment' : ' Send M-Pesa prompt') : ' Complete sale') + '</button>';
     A.$$('[data-pay]', el).forEach(b => b.onclick = () => { sell.payment = b.dataset.pay; totals(); });
     const t = A.$('#tend'); if (t) { t.oninput = () => { sell.tendered = t.value; }; t.onchange = totals; t.onkeydown = e => { if (e.key === 'Enter') { sell.tendered = t.value; complete(); } }; }
     const r = A.$('#ref'); if (r) r.oninput = () => { sell.ref = r.value; };
     const c = A.$('#cust'); if (c) c.oninput = () => { sell.customer = c.value; };
+    const ph = A.$('#phone'); if (ph) { ph.oninput = () => { sell.phone = ph.value; }; ph.onkeydown = e => { if (e.key === 'Enter') { sell.phone = ph.value; complete(); } }; }
+    A.$$('[data-useq]', el).forEach(b => b.onclick = () => finish(b.dataset.useq));
+    const mn = A.$('#manual'); if (mn) mn.onclick = e => { e.preventDefault(); sell.mpesaManual = true; totals(); };
     A.$('#complete').onclick = complete;
+  }
+
+  /* M-Pesa prompt: send it, then ask every 3 seconds for up to 2 minutes whether the customer paid. */
+  async function mpesaPrompt() {
+    const total = sell.quote && sell.quote.totalCents;
+    if (!total) return;
+    if (sell.paid && sell.paid.amountCents === total) return finish(sell.paid.checkoutId);
+    // A prompt for this amount that got no answer yet is checked again, not sent twice.
+    const sent = sell.waiting && sell.waiting.amountCents === total ? sell.waiting : await A.try('mpesaPush', { phone: sell.phone, amountCents: total });
+    if (!sent) return;
+    sent.amountCents = total;
+    sell.waiting = sent;
+    let stopped = false;
+    const m = A.modal('<div class="mh"><h2>M-Pesa ' + A.money(total) + '</h2></div><div class="empty" style="padding:18px 0"><div class="spinner"></div><p id="mp-msg" style="margin-top:12px">Prompt sent to ' + A.esc(sell.phone) + '. Ask the customer to enter their M-Pesa PIN.</p></div>' +
+      '<div class="row end"><button class="btn" id="mp-stop">Stop waiting</button></div>');
+    m.querySelector('#mp-stop').onclick = () => { stopped = true; A.closeModal(); };
+    const started = Date.now();
+    while (!stopped && Date.now() - started < 120000) {
+      await new Promise(r => setTimeout(r, 3000));
+      if (stopped) return;
+      const st = await A.try('mpesaCheck', { checkoutId: sent.checkoutId });
+      if (!st) { stopped = true; A.closeModal(); return; }
+      if (st.status === 'paid') { sell.waiting = null; sell.paid = { checkoutId: sent.checkoutId, amountCents: st.amountCents }; A.closeModal(); return finish(sent.checkoutId); }
+      if (st.status === 'failed') { sell.waiting = null; A.closeModal(); A.toast('M-Pesa: ' + st.message, 'err'); totals(); return; }
+      const msg = A.$('#mp-msg'); if (msg) msg.textContent = st.message;
+    }
+    A.closeModal();
+    if (!stopped) A.toast('No answer from M-Pesa yet. Press "Check payment" to ask again.', 'err');
+    totals();
   }
 
   async function complete() {
     if (!sell.cart.length) return;
+    if (sell.payment === 'mpesa' && sell.mpesaReady && !sell.mpesaManual) return mpesaPrompt();
+    return finish(null);
+  }
+
+  async function finish(checkoutId) {
     const btn = A.$('#complete'); if (btn) btn.disabled = true;
     const sale = await A.try('completeSale', {
-      branchId: A.branchId(), payment: sell.payment, tendered: sell.payment === 'cash' ? sell.tendered : '', paymentRef: sell.ref, customer: sell.customer,
+      branchId: A.branchId(), payment: sell.payment, tendered: sell.payment === 'cash' ? sell.tendered : '', paymentRef: checkoutId ? '' : sell.ref, customer: sell.customer,
+      mpesaCheckoutId: checkoutId || undefined,
       lines: sell.cart.map(l => ({ code: l.code, qty: l.qty, discount: l.discount || 0, batchId: l.batchId || undefined }))
     });
-    if (!sale) { if (btn) btn.disabled = false; return; }
-    Object.assign(sell, { cart: [], tendered: '', ref: '', customer: '', payment: 'cash', batches: {} });
+    if (!sale) { if (btn) btn.disabled = false; if (sell.mpesaReady) sell.unused = await A.call('mpesaUnused'); totals(); return; }
+    Object.assign(sell, { cart: [], tendered: '', ref: '', customer: '', payment: 'cash', batches: {}, phone: '', mpesaManual: false, paid: null, waiting: null });
     showReceipt(sale, true);
     sell.products = await A.call('listProducts', {});
     tiles(); cart();

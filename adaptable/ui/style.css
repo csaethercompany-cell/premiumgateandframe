@@ -256,3 +256,6 @@ table.t td.num, table.t th.num { text-align: right; font-variant-numeric: tabula
 .chip.cloud.busy .dot { animation: pulse 0.8s ease-in-out infinite alternate; }
 @keyframes pulse { from { opacity: .3; } }
 .code-big { font-size: 28px; font-weight: 800; letter-spacing: 3px; font-family: ui-monospace, Consolas, monospace; }
+
+.spinner { width: 42px; height: 42px; margin: 0 auto; border-radius: 50%; border: 4px solid var(--line); border-top-color: var(--primary); animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }

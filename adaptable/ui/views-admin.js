@@ -68,7 +68,7 @@
   let setTab = 'business';
   A.views.settings = async function (el) {
     const s = A.state.settings = await A.call('publicSettings');
-    const TABS = [['business', 'Business'], ['look', 'Look'], ['receipt', 'Receipt'], ['tax', 'VAT'], ['users', 'Staff'], ['branches', 'Branches'], ['cloud', 'Cloud'], ['backup', 'Backup'], ['log', 'Activity']];
+    const TABS = [['business', 'Business'], ['look', 'Look'], ['receipt', 'Receipt'], ['tax', 'VAT'], ['pay', 'Payments'], ['users', 'Staff'], ['branches', 'Branches'], ['cloud', 'Cloud'], ['backup', 'Backup'], ['log', 'Activity']];
     el.innerHTML = '<div class="tabs">' + TABS.map(t => '<button data-st="' + t[0] + '" class="' + (t[0] === setTab ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div><div id="sbody" class="enter"></div>';
     A.$$('[data-st]').forEach(b => b.onclick = () => { setTab = b.dataset.st; A.go('settings'); });
     await SET[setTab](A.$('#sbody'), s);
@@ -188,6 +188,36 @@
         '<div class="row" style="margin-top:14px"><input id="br-name" type="text" placeholder="New branch name" class="grow" style="width:auto"><button class="btn primary" id="br-add">Add branch</button></div>' +
         '<p class="small muted">To run a branch on its own computer, link this computer in the Cloud tab, then make a join code for that branch.</p></div>';
       A.$('#br-add').onclick = async () => { if (await A.try('addBranch', { name: A.$('#br-name').value }) !== null) { A.state.branches = await A.call('listBranches'); A.toast('Branch added.', 'ok'); A.go('settings'); } };
+    },
+    async pay(el) {
+      const c = await A.call('mpesaConfig');
+      const unused = await A.call('mpesaUnused');
+      const v = (k, d) => A.esc(c[k] != null && c[k] !== '' ? c[k] : (d || ''));
+      const sel = (id, opts, cur) => '<select id="' + id + '">' + opts.map(o => '<option value="' + o[0] + '"' + (o[0] === cur ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>';
+      el.innerHTML = '<div class="card" style="max-width:680px"><h3>M-Pesa payment prompts</h3>' +
+        '<p class="muted">The till sends a prompt to the customer\'s phone; they enter their PIN and the sale completes by itself once Safaricom confirms. You need a Paybill or Till number with M-Pesa Express (STK push) switched on, and keys from the Safaricom developer portal (Daraja). Start with the sandbox keys to try it.</p>' +
+        '<p class="small muted">These keys stay on this computer only. Set up each branch computer that takes M-Pesa.</p>' +
+        (c.configured ? '<p><span class="pill ok">Set up</span> ' + (c.env === 'production' ? 'Live' : 'Sandbox (test money)') + ' · short code ' + A.esc(c.shortcode) + '</p>' : '') +
+        '<div class="row"><label class="field grow"><span>Mode</span>' + sel('m-env', [['sandbox', 'Sandbox (testing)'], ['production', 'Live']], c.env || 'sandbox') + '</label>' +
+        '<label class="field grow"><span>Money goes to</span>' + sel('m-type', [['paybill', 'Paybill'], ['till', 'Till (Buy Goods)']], c.type || 'paybill') + '</label></div>' +
+        '<div class="row"><label class="field grow"><span>Business short code</span><input id="m-sc" inputmode="numeric" value="' + v('shortcode') + '"></label>' +
+        '<label class="field grow"><span>Till number (Buy Goods only)</span><input id="m-till" inputmode="numeric" value="' + v('till') + '"></label></div>' +
+        '<label class="field"><span>Consumer key</span><input id="m-key" type="password" autocomplete="off" placeholder="' + (c.configured ? 'Saved (ends ' + A.esc(c.consumerKeyEnd) + '). Leave empty to keep' : '') + '"></label>' +
+        '<label class="field"><span>Consumer secret</span><input id="m-sec" type="password" autocomplete="off" placeholder="' + (c.hasSecret ? 'Saved. Leave empty to keep' : '') + '"></label>' +
+        '<label class="field"><span>Passkey</span><input id="m-pk" type="password" autocomplete="off" placeholder="' + (c.hasPasskey ? 'Saved. Leave empty to keep' : '') + '"></label>' +
+        '<label class="field"><span>Callback address (https)</span><input id="m-cb" value="' + v('callbackUrl', c.suggestedCallback) + '" placeholder="https://your-cloud-address/mpesa/callback/..."></label>' +
+        '<p class="small muted" style="margin-top:-6px">Safaricom sends payment results here. The till does not depend on it: it asks Safaricom directly. Once your cloud is online, use its address.</p>' +
+        '<label class="field"><span>Account reference on the customer\'s phone (up to 12 letters)</span><input id="m-ref" maxlength="12" value="' + v('accountRef', (A.state.settings.company.name || '').replace(/[^A-Za-z0-9 ]/g, '').slice(0, 12)) + '"></label>' +
+        '<div class="row end">' + (c.configured ? '<button class="btn danger" id="m-del">Remove</button><span class="grow"></span>' : '') + '<button class="btn primary" id="m-save">Save</button></div></div>' +
+        (unused.length ? '<div class="card" style="max-width:680px;margin-top:16px"><h3>Paid prompts not used for a sale</h3><p class="muted">The customer paid but the sale was not finished, for example because the app was closed. On the Sell screen, ring up the same items, choose M-Pesa, and pick the payment from the list.</p><table class="t"><tr><th>When</th><th>Phone</th><th class="num">Amount</th><th>Request</th></tr>' +
+          unused.map(u => '<tr><td>' + A.time(u.at) + '</td><td>' + A.esc(u.phone) + '</td><td class="num">' + A.money(u.amountCents) + '</td><td class="small">' + A.esc(u.checkoutId) + '</td></tr>').join('') + '</table></div>' : '');
+      A.$('#m-save').onclick = async () => {
+        const r = await A.try('mpesaSave', { env: A.$('#m-env').value, type: A.$('#m-type').value, shortcode: A.$('#m-sc').value, till: A.$('#m-till').value,
+          consumerKey: A.$('#m-key').value, consumerSecret: A.$('#m-sec').value, passkey: A.$('#m-pk').value, callbackUrl: A.$('#m-cb').value, accountRef: A.$('#m-ref').value });
+        if (r) { A.toast('M-Pesa prompts are set up on this computer.', 'ok'); A.go('settings'); }
+      };
+      const d = A.$('#m-del');
+      if (d) d.onclick = async () => { if (await A.confirm('Remove M-Pesa keys from this computer?', 'The till goes back to typing M-Pesa codes by hand.', 'Remove') && await A.try('mpesaClear') !== null) A.go('settings'); };
     },
     async cloud(el) {
       const st = await A.call('syncStatus');

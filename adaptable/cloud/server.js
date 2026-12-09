@@ -17,7 +17,9 @@ const sync = require('../core/sync');
 const M = require('../core/money');
 
 const REGISTRY_SCHEMA = {
-  SCHEMA_VERSION: 1, MIGRATIONS: {},
+  SCHEMA_VERSION: 2,
+  /* 2: M-Pesa callbacks, kept so receipt codes can be matched to sales later. */
+  MIGRATIONS: { 2: 'CREATE TABLE mpesa_callbacks (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id TEXT NOT NULL, checkout_id TEXT, result_code TEXT, receipt TEXT, body TEXT NOT NULL, received_at TEXT NOT NULL);' },
   SCHEMA: `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE companies (id TEXT PRIMARY KEY, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, activated_at TEXT);
@@ -420,6 +422,23 @@ label{display:block;margin:0 0 10px;font-size:14px}.muted{color:#667085;font-siz
     const ip = req.socket.remoteAddress || '';
     const route = (req.url || '/').split('?')[0];
     const isApi = route.startsWith('/sync/');
+    const mc = /^\/mpesa\/callback\/([a-f0-9]{16})$/.exec(route);
+    if (mc && req.method === 'POST') {
+      // Safaricom posts the result of each payment prompt here. Always answer "accepted".
+      try {
+        const raw = await readBody(req, 64e3);
+        const cb = ((JSON.parse(raw) || {}).Body || {}).stkCallback || {};
+        const items = ((cb.CallbackMetadata || {}).Item || []);
+        const receipt = (items.find(i => i && i.Name === 'MpesaReceiptNumber') || {}).Value || null;
+        if (reg.get('SELECT 1 AS x FROM companies WHERE id=?', [mc[1]])) {
+          reg.tx(() => reg.run('INSERT INTO mpesa_callbacks(company_id, checkout_id, result_code, receipt, body, received_at) VALUES (?,?,?,?,?,?)',
+            [mc[1], cb.CheckoutRequestID ? String(cb.CheckoutRequestID).slice(0, 80) : null, cb.ResultCode === undefined ? null : String(cb.ResultCode), receipt ? String(receipt).slice(0, 40) : null, raw, nowIso()]));
+        }
+      } catch (e) { console.error('[cloud] mpesa callback', e.message); }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{"ResultCode":0,"ResultDesc":"Accepted"}');
+      return;
+    }
     const fm = /^\/feed\/([a-f0-9]{24})\.json$/.exec(route);
     if (fm && req.method === 'GET') {
       try {

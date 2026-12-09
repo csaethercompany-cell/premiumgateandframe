@@ -58,6 +58,19 @@ The Windows zip has three launchers for this: `1 Start Adaptable Cloud (test).cm
   business is registered, per product (standard, zero-rated, exempt).
 - Every change is in the activity log with who did it and when.
 
+## Catalogue and website (Phase 3)
+
+Products, Export catalogue makes a zip (catalogue.json, products.csv, README). Import it on another
+shop or branch, or in the first-run wizard. Settings, Cloud, Your website switches on a product feed at
+`<cloud>/feed/<id>.json` (prices and in-stock only).
+
+## M-Pesa (Phase 4)
+
+Settings, Payments takes the Daraja keys for this computer. On the till, choose M-Pesa, type the
+customer's number and send the prompt; the app asks Safaricom every 3 seconds and completes the sale
+when paid. A paid prompt can complete one sale, for exactly its amount. Totals with cents cannot be
+sent to M-Pesa. Co-op Bank has no customer payment prompt API, so it stays a typed reference.
+
 ## Code map
 
 | Path | What it is |
@@ -67,6 +80,8 @@ The Windows zip has three launchers for this: `1 Start Adaptable Cloud (test).cm
 | `core/api.js` | The only door from the screens to the rules; keeps who is signed in |
 | `core/importer.js` | Product spreadsheet (CSV) and old POS backup import |
 | `core/sync.js` | Change recording, applying changes from elsewhere, the shop computer's sync client |
+| `core/zip.js` | Catalogue zip files (write and read) |
+| `core/mpesa.js` | M-Pesa payment prompts (Daraja STK push and query); keys stay on each computer |
 | `cloud/server.js` | Adaptable Cloud: sync API, owner website, email approval links, seller page |
 | `main.js`, `preload.js` | Desktop app: window, printing, backups, file picking |
 | `ui/` | Screens: setup wizard, sign-in, sell, stock, deliveries, transfers, approvals, reports, settings |

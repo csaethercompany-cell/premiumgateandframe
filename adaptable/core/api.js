@@ -5,6 +5,7 @@
 const { createService } = require('./service');
 const { createImporter } = require('./importer');
 const { createSyncClient } = require('./sync');
+const { createMpesa } = require('./mpesa');
 
 /* Methods anyone may call before signing in. */
 const PUBLIC = {
@@ -62,7 +63,8 @@ const SIGNED_IN = {
  * opts.onEvents(list): called with news from other computers (transfers on the way, decisions). */
 function createApi(db, opts) {
   const o = opts || {};
-  const service = createService(db, o);
+  const mpesa = createMpesa(db, { fetch: o.mpesaFetch });
+  const service = createService(db, Object.assign({}, o, { useMpesa: mpesa.useForSale }));
   const importer = createImporter(service, db);
   const cloud = createSyncClient(db, service);
   let sessionUserId = null;
@@ -118,6 +120,16 @@ function createApi(db, opts) {
     takeEvents: () => { actor(); const e = events; events = []; return e; },
     cloudActivate: (s, x) => { const a = actor(); needRole(a, ['owner'], 'link the business to the cloud');
       return cloud.activate({ cloudUrl: x.cloudUrl, companyKey: x.companyKey, branchId: x.branchId, deviceName: x.deviceName }).then(() => status()); },
+    mpesaConfig: () => { const a = actor(); needRole(a, APPROVER_ROLES, 'see payment settings');
+      const c = mpesa.publicConfig(); const li = cloud.status();
+      c.suggestedCallback = li.linked && /^https:/.test(li.cloudUrl) ? li.cloudUrl + '/mpesa/callback/' + li.companyId : ''; return c; },
+    mpesaSave: (s, x) => { const a = actor(); needRole(a, APPROVER_ROLES, 'change payment settings'); const r = mpesa.saveConfig(x); s.auditNote(a, 'mpesa.settings', null); return r; },
+    mpesaClear: () => { const a = actor(); needRole(a, APPROVER_ROLES, 'change payment settings'); return mpesa.clearConfig(); },
+    mpesaReady: () => { actor(); return mpesa.publicConfig().configured; },
+    mpesaPush: (s, x) => { actor(); return mpesa.push({ phone: x.phone, amountCents: x.amountCents, accountRef: x.accountRef }); },
+    mpesaCheck: (s, x) => { actor(); return mpesa.check(x.checkoutId); },
+    /* Paid prompts not yet used for a sale (for example the till was closed before finishing). */
+    mpesaUnused: () => { actor(); return db.all("SELECT checkout_id AS checkoutId, amount_cents AS amountCents, phone, created_at AS at FROM mpesa_requests WHERE status='paid' AND sale_id IS NULL ORDER BY created_at DESC LIMIT 20"); },
     cloudJoinCode: (s, x) => { const a = actor(); needRole(a, APPROVER_ROLES, 'link computers'); return cloud.joinCode(x.branchId); }
   });
 

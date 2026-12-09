@@ -593,6 +593,12 @@ function createService(db, opts) {
         db.run('INSERT INTO sale_lines(sale_id, line_no, product_code, name, qty, price_cents, discount_cents, vat_rate, vat_cents, total_cents, cost_cents, batch_chosen_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
           [id, i + 1, l.code, l.name, l.qty, l.priceCents, l.discountCents, l.vatRate, l.vatCents, l.totalCents, cost, l.batchId ? actor.id : null]);
       });
+      // A sale paid by an M-Pesa prompt uses that payment exactly once, for exactly this total.
+      if (input.mpesaCheckoutId) {
+        if (payment !== 'mpesa' || !(opts && opts.useMpesa)) fail('That payment cannot be used here.');
+        opts.useMpesa(input.mpesaCheckoutId, q.totalCents, id);
+        if (!clean(input.paymentRef)) db.run('UPDATE sales SET payment_ref=? WHERE id=?', ['STK ' + String(input.mpesaCheckoutId).slice(0, 56), id]);
+      }
       audit(actor, 'sale', id, { number, total: q.totalCents, payment });
       return getSale(id);
     });
@@ -950,7 +956,8 @@ function createService(db, opts) {
     quote, completeSale, getSale, listSales,
     requestAdjustment, requestTransfer, requestVoid, listRequests, getRequest, decide, cancelRequest,
     listTransfers, getTransfer, receiveTransfer, resolveShortfall, applyPending, ownsBranch, setWebPassword, webLogin,
-    addExpense, listExpenses, stockValuation, websiteFeed, getSettings, inTransit, profitAndLoss, auditLog
+    addExpense, listExpenses, stockValuation, websiteFeed, getSettings,
+    auditNote: (actor, action, ref, detail) => db.tx(() => audit(actor, action, ref, detail)), inTransit, profitAndLoss, auditLog
   };
 }
 

@@ -225,3 +225,14 @@ test('edits made on two computers while apart settle the same way everywhere', a
   await assert.rejects(B.c.syncNow(), /no longer accepts|not linked|replaced/);
   assert.equal(fingerprint(B2.db), fingerprint(A.db));
 });
+
+test('the cloud records M-Pesa callbacks for a known company only', async () => {
+  const co = cloud.createCompany('Callback Co');
+  const body = { Body: { stkCallback: { MerchantRequestID: 'm1', CheckoutRequestID: 'ws_CO_1', ResultCode: 0, ResultDesc: 'ok',
+    CallbackMetadata: { Item: [{ Name: 'Amount', Value: 120 }, { Name: 'MpesaReceiptNumber', Value: 'SKL3ABC123' }] } } } };
+  for (const id of [co.id, 'f'.repeat(16)]) {
+    const r = await fetch(url + '/mpesa/callback/' + id, { method: 'POST', body: JSON.stringify(body) });
+    assert.deepEqual(await r.json(), { ResultCode: 0, ResultDesc: 'Accepted' });
+  }
+  assert.deepEqual(cloud.registry.all('SELECT company_id, checkout_id, receipt FROM mpesa_callbacks'), [{ company_id: co.id, checkout_id: 'ws_CO_1', receipt: 'SKL3ABC123' }]);
+});
