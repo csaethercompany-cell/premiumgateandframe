@@ -35,6 +35,8 @@ const DEFAULT_SETTINGS = {
   tax: { vatRegistered: false, vatRate: 16, pricesIncludeVat: true },
   receipt: { width: 80, header: '', footer: 'Thank you for your business', showCashier: true, showVatSummary: true, printer: '' },
   sales: { allowNegativeStock: false },
+  /* Product list for the company website, served by the cloud. branchId '' = in stock at any branch. */
+  website: { feed: false, feedId: '', branchId: '' },
   currency: 'KSh'
 };
 
@@ -137,13 +139,13 @@ function createService(db, opts) {
   function publicSettings() {
     const s = getSettings();
     return { company: s.company, look: s.look, businessType: s.businessType, features: s.features, tax: s.tax,
-      receipt: s.receipt, sales: s.sales, currency: s.currency, setUp: isSetUp(), businessTypes: BUSINESS_TYPES };
+      receipt: s.receipt, sales: s.sales, website: s.website, currency: s.currency, setUp: isSetUp(), businessTypes: BUSINESS_TYPES };
   }
 
   function updateSettings(actor, patch) {
     need(actor, APPROVERS, 'change settings');
     return db.tx(() => {
-      const allowed = ['company', 'look', 'businessType', 'features', 'tax', 'receipt', 'sales'];
+      const allowed = ['company', 'look', 'businessType', 'features', 'tax', 'receipt', 'sales', 'website'];
       const p = {};
       allowed.forEach(k => { if (patch && patch[k] !== undefined) p[k] = patch[k]; });
       if (p.businessType && !BUSINESS_TYPES[p.businessType]) fail('Unknown business type.');
@@ -153,6 +155,11 @@ function createService(db, opts) {
         p.tax.vatRate = r;
       }
       if (p.receipt && p.receipt.width !== undefined && [58, 80].indexOf(Number(p.receipt.width)) < 0) fail('Receipt width must be 58 or 80 mm.');
+      if (p.website) {
+        p.website = { feed: !!p.website.feed, branchId: p.website.branchId ? branchRow(p.website.branchId).id : '' };
+        // The feed address is a long random id, made once, so nobody can guess another shop's feed.
+        if (!getSettings().website.feedId) p.website.feedId = crypto.randomBytes(12).toString('hex');
+      }
       const merged = deepMerge(getSettings(), p);
       if (!clean(merged.company.name)) fail('The company name cannot be empty.');
       saveSettingsObj(merged);
@@ -881,6 +888,20 @@ function createService(db, opts) {
 
   /* ---------- reports ---------- */
   /* Stock value at buying price, batch by batch. */
+  /* What the company website shows: prices and whether each product is in stock. No quantities or costs. */
+  function websiteFeed() {
+    const s = getSettings();
+    const where = s.website.branchId ? ' AND m.branch_id=?' : '';
+    const stock = {};
+    db.all('SELECT m.product_code AS code, ROUND(SUM(m.qty),3) AS q FROM movements m WHERE 1=1' + where + ' GROUP BY m.product_code', s.website.branchId ? [s.website.branchId] : [])
+      .forEach(r => { stock[r.code] = r.q; });
+    return {
+      company: s.company.name, currency: s.currency, updatedAt: now(),
+      products: db.all('SELECT code, name, variant, category, unit, price_cents FROM products WHERE active=1 AND price_cents>0 ORDER BY category, name')
+        .map(p => ({ code: p.code, name: p.name, variant: p.variant || '', category: p.category || '', unit: p.unit, price: p.price_cents / 100, inStock: (stock[p.code] || 0) > EPS }))
+    };
+  }
+
   function stockValuation() {
     return db.all(`SELECT b.product_code AS code, p.name, b.branch_id, br.name AS branch, ROUND(SUM(m.qty),3) AS qty,
         SUM(m.qty * b.unit_cost_cents) AS value_cents
@@ -929,7 +950,7 @@ function createService(db, opts) {
     quote, completeSale, getSale, listSales,
     requestAdjustment, requestTransfer, requestVoid, listRequests, getRequest, decide, cancelRequest,
     listTransfers, getTransfer, receiveTransfer, resolveShortfall, applyPending, ownsBranch, setWebPassword, webLogin,
-    addExpense, listExpenses, stockValuation, inTransit, profitAndLoss, auditLog
+    addExpense, listExpenses, stockValuation, websiteFeed, getSettings, inTransit, profitAndLoss, auditLog
   };
 }
 

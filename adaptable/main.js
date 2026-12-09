@@ -83,7 +83,7 @@ ipcMain.handle('backup', async () => {
 /* Lets the screen read a file the person picks: a product spreadsheet (CSV), an old backup (JSON) or a logo. */
 ipcMain.handle('open-file', async (e, kind) => {
   const filters = { csv: [{ name: 'Spreadsheet (CSV)', extensions: ['csv'] }], json: [{ name: 'Old POS backup', extensions: ['json'] }],
-    image: [{ name: 'Logo', extensions: ['png', 'jpg', 'jpeg', 'svg', 'webp'] }] }[kind];
+    image: [{ name: 'Logo', extensions: ['png', 'jpg', 'jpeg', 'svg', 'webp'] }], zip: [{ name: 'Adaptable catalogue', extensions: ['zip'] }] }[kind];
   if (!filters) return null;
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters });
   if (r.canceled || !r.filePaths[0]) return null;
@@ -94,7 +94,18 @@ ipcMain.handle('open-file', async (e, kind) => {
     const mime = ext === 'svg' ? 'image/svg+xml' : 'image/' + (ext === 'jpg' ? 'jpeg' : ext);
     return { name: path.basename(file), dataUrl: 'data:' + mime + ';base64,' + fs.readFileSync(file).toString('base64') };
   }
+  if (kind === 'zip') return { name: path.basename(file), base64: fs.readFileSync(file).toString('base64') };
   return { name: path.basename(file), text: fs.readFileSync(file, 'utf8') };
+});
+
+/* Saves a file the screen made (a catalogue zip). Only zip files, and the person picks where. */
+ipcMain.handle('save-file', async (e, name, base64) => {
+  const safe = path.basename(String(name || 'adaptable.zip')).replace(/[^A-Za-z0-9._ -]/g, '_');
+  if (!/\.zip$/i.test(safe)) return { ok: false };
+  const r = await dialog.showSaveDialog(win, { title: 'Save', defaultPath: safe, filters: [{ name: 'Zip', extensions: ['zip'] }] });
+  if (r.canceled || !r.filePath) return { ok: false };
+  fs.writeFileSync(r.filePath, Buffer.from(String(base64), 'base64'));
+  return { ok: true, path: r.filePath };
 });
 
 function notify(events) {

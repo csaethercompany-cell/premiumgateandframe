@@ -385,6 +385,27 @@ label{display:block;margin:0 0 10px;font-size:14px}.muted{color:#667085;font-siz
     return send(res, 200, page('Cloud', h, 'Adaptable Cloud (seller)'));
   }
 
+  /* ---------- product feed for company websites ---------- */
+  const feeds = new Map(); // feedId -> { companyId, at, body }
+  async function feed(feedId) {
+    const hit = feeds.get(feedId);
+    if (hit && Date.now() - hit.at < 60000) return hit.body;
+    let companyId = hit && hit.companyId;
+    if (!companyId) {
+      for (const c of reg.all('SELECT id FROM companies WHERE activated_at IS NOT NULL')) {
+        const w = (await company(c.id)).service.getSettings().website;
+        if (w && w.feedId === feedId) { companyId = c.id; break; }
+      }
+    }
+    if (!companyId) return null;
+    const sv = (await company(companyId)).service;
+    const w = sv.getSettings().website;
+    if (!w.feed || w.feedId !== feedId) { feeds.delete(feedId); return null; }
+    const body = JSON.stringify(sv.websiteFeed());
+    feeds.set(feedId, { companyId, at: Date.now(), body });
+    return body;
+  }
+
   /* ---------- HTTP plumbing ---------- */
   function readBody(req, limit) {
     return new Promise((resolve, reject) => {
@@ -399,6 +420,15 @@ label{display:block;margin:0 0 10px;font-size:14px}.muted{color:#667085;font-siz
     const ip = req.socket.remoteAddress || '';
     const route = (req.url || '/').split('?')[0];
     const isApi = route.startsWith('/sync/');
+    const fm = /^\/feed\/([a-f0-9]{24})\.json$/.exec(route);
+    if (fm && req.method === 'GET') {
+      try {
+        const body = await feed(fm[1]);
+        res.writeHead(body ? 200 : 404, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': body ? 'public, max-age=60' : 'no-store' });
+        res.end(body || '{"error":"No such feed"}');
+      } catch (e) { console.error('[cloud] feed', e); res.writeHead(500); res.end(); }
+      return;
+    }
     try {
       const raw = req.method === 'POST' ? await readBody(req, isApi ? 20e6 : 64e3) : '';
       if (isApi) {

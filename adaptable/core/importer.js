@@ -1,4 +1,5 @@
 'use strict';
+const { writeZip, readZip } = require('./zip');
 /* Bringing products and stock in from elsewhere, so nobody retypes them:
  *  - a backup file from the browser prototype (pos/ "Download backup", key pgf-pos-v1)
  *  - a product spreadsheet saved as CSV
@@ -118,7 +119,73 @@ function createImporter(service, db) {
     });
   }
 
-  return { parseCsv, fromCsv, previewProducts, importCsv, previewLegacy, importLegacy };
+  /* ---------- catalogue zip: products, suppliers and the company's look, for a new branch or business ---------- */
+  const CSV_COLS = ['code', 'name', 'variant', 'category', 'unit', 'price', 'barcode', 'reorder_level', 'reorder_qty', 'supplier', 'vat'];
+  const csvCell = v => { const t = v == null ? '' : String(v); return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+
+  function exportCatalogue() {
+    const settings = service.publicSettings();
+    const products = service.listProducts({ includeInactive: true }).map(p => ({
+      code: p.code, name: p.name, variant: p.variant || '', category: p.category || '', unit: p.unit, price: p.price, barcode: p.barcode || '',
+      reorderLevel: p.reorderLevel, reorderQty: p.reorderQty, supplier: p.supplier || '', vatClass: p.vatClass, img: p.img || '', active: p.active
+    }));
+    const catalogue = {
+      format: 'adaptable-catalogue', version: 1, exportedAt: new Date().toISOString(),
+      company: { name: settings.company.name, tagline: settings.company.tagline, logo: settings.company.logo },
+      look: settings.look, receipt: settings.receipt, currency: settings.currency,
+      products, suppliers: service.listSuppliers().map(x => ({ name: x.name, phone: x.phone || '', note: x.note || '' }))
+    };
+    const csv = [CSV_COLS.join(',')].concat(products.map(p => [p.code, p.name, p.variant, p.category, p.unit, p.price, p.barcode, p.reorderLevel, p.reorderQty, p.supplier, p.vatClass].map(csvCell).join(','))).join('\r\n');
+    const bytes = writeZip([
+      { name: 'catalogue.json', data: JSON.stringify(catalogue, null, 1) },
+      { name: 'products.csv', data: '\ufeff' + csv },
+      { name: 'README.txt', data: 'Adaptable catalogue from ' + settings.company.name + ', ' + catalogue.exportedAt.slice(0, 10) + '.\r\nImport it in Adaptable: Products, Import catalogue. products.csv opens in Excel.\r\n' }
+    ]);
+    const safe = (settings.company.name || 'catalogue').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'catalogue';
+    return { name: safe + '-catalogue-' + catalogue.exportedAt.slice(0, 10) + '.zip', base64: bytes.toString('base64'), products: products.length };
+  }
+
+  function readCatalogue(base64) {
+    let files;
+    try { files = readZip(Buffer.from(String(base64 || ''), 'base64')); } catch (e) { if (e.userError) throw e; throw new service.UserError('This is not a valid catalogue file.'); }
+    let c = null;
+    try { c = files['catalogue.json'] && JSON.parse(files['catalogue.json'].toString('utf8')); } catch (e) { c = null; }
+    if (!c || c.format !== 'adaptable-catalogue' || !Array.isArray(c.products)) throw new service.UserError('This zip is not an Adaptable catalogue.');
+    if (c.version > 1) throw new service.UserError('This catalogue comes from a newer Adaptable. Update this computer first.');
+    const products = c.products.filter(p => p && p.code && p.name).map(p => ({
+      code: String(p.code), name: String(p.name), variant: p.variant || '', category: p.category || '', unit: p.unit || 'pcs', price: Number(p.price) || 0,
+      barcode: p.barcode || '', reorderLevel: p.reorderLevel || 0, reorderQty: p.reorderQty || 0, supplier: p.supplier || '',
+      vatClass: ['standard', 'zero', 'exempt'].indexOf(p.vatClass) >= 0 ? p.vatClass : 'standard', img: typeof p.img === 'string' ? p.img : '', active: p.active !== false
+    }));
+    return { c, products };
+  }
+
+  function previewCatalogue(base64) {
+    const { c, products } = readCatalogue(base64);
+    return Object.assign(previewProducts(products), { from: c.company && c.company.name || '', exportedAt: c.exportedAt || '', suppliers: (c.suppliers || []).length, hasLook: !!c.look });
+  }
+
+  /* opts.look: also take the colours, logo and receipt design. */
+  function importCatalogue(actor, base64, opts) {
+    const { c, products } = readCatalogue(base64);
+    return db.tx(() => {
+      const res = upsertMany(actor, products);
+      res.suppliers = 0;
+      (c.suppliers || []).forEach(x => {
+        if (x && x.name && !service.listSuppliers().some(y => y.name.toLowerCase() === String(x.name).toLowerCase())) { service.addSupplier(actor, x); res.suppliers++; }
+      });
+      if (opts && opts.look && c.look) {
+        const patch = { look: c.look };
+        if (c.receipt) patch.receipt = c.receipt;
+        if (c.company && c.company.logo) patch.company = { logo: c.company.logo };
+        service.updateSettings(actor, patch);
+        res.look = true;
+      }
+      return res;
+    });
+  }
+
+  return { parseCsv, fromCsv, previewProducts, importCsv, previewLegacy, importLegacy, exportCatalogue, previewCatalogue, importCatalogue };
 }
 
 module.exports = { createImporter, parseCsv };

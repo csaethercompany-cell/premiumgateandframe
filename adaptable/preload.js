@@ -9,5 +9,6 @@ contextBridge.exposeInMainWorld('adaptable', {
   printers: () => ipcRenderer.invoke('printers'),
   backupNow: () => ipcRenderer.invoke('backup'),
   openFile: kind => ipcRenderer.invoke('open-file', kind),
+  saveFile: (name, base64) => ipcRenderer.invoke('save-file', name, base64),
   isDesktop: true
 });

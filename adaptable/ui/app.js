@@ -176,12 +176,23 @@
     return '<div class="receipt-frame"><iframe style="width:' + Math.round(w * 3.78) + 'px;height:560px" srcdoc="' + A.esc(window.Receipt.render(sale, s)) + '"></iframe></div>';
   };
 
+  /* Saves a file made by the app: a save dialog on the desktop, a download in a browser. */
+  A.saveFile = async function (name, base64) {
+    if (window.adaptable && window.adaptable.saveFile) { const r = await window.adaptable.saveFile(name, base64); if (r && r.ok) A.toast('Saved to ' + r.path, 'ok'); return; }
+    const a = document.createElement('a'); a.href = 'data:application/zip;base64,' + base64; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  };
+
   /* ---------- importing products ---------- */
   async function readFile(kind) {
     if (window.adaptable) { const f = await window.adaptable.openFile(kind); if (f && f.error) { A.toast(f.error, 'err'); return null; } return f; }
     return new Promise(resolve => {
-      const i = document.createElement('input'); i.type = 'file'; i.accept = kind === 'csv' ? '.csv,text/csv' : '.json,application/json';
-      i.onchange = () => { const f = i.files[0]; if (!f) return resolve(null); const r = new FileReader(); r.onload = () => resolve({ name: f.name, text: r.result }); r.readAsText(f); };
+      const i = document.createElement('input'); i.type = 'file'; i.accept = kind === 'csv' ? '.csv,text/csv' : kind === 'zip' ? '.zip,application/zip' : '.json,application/json';
+      i.onchange = () => {
+        const f = i.files[0]; if (!f) return resolve(null);
+        const r = new FileReader();
+        if (kind === 'zip') { r.onload = () => resolve({ name: f.name, base64: String(r.result).split(',')[1] || '' }); r.readAsDataURL(f); }
+        else { r.onload = () => resolve({ name: f.name, text: r.result }); r.readAsText(f); }
+      };
       i.click();
     });
   }
@@ -189,6 +200,7 @@
     const f = await readFile(kind); if (!f) return;
     let preview, args;
     if (kind === 'csv') { args = { text: f.text }; preview = await A.try('previewCsv', args); }
+    else if (kind === 'zip') { args = { base64: f.base64 }; preview = await A.try('previewCatalogue', args); }
     else {
       let data; try { data = JSON.parse(f.text); } catch (e) { return A.toast('That file is not a valid backup.', 'err'); }
       args = { data }; preview = await A.try('previewLegacy', args);
@@ -199,12 +211,16 @@
       (preview.stockLines !== undefined ? (preview.stockBlocked && preview.stockLines
         ? '<p class="warn">This computer already has stock recorded, so the ' + preview.stockLines + ' stock lines in this file cannot be brought in. Nothing will be imported.</p>'
         : '<p>Stock on hand will come in for <b>' + preview.stockLines + '</b> product lines' + (preview.branches.length ? ' at ' + preview.branches.map(A.esc).join(', ') : '') + ', as one batch each at the old average buying price.</p>') : '') +
+      (kind === 'zip' ? '<p class="small muted">From ' + A.esc(preview.from) + (preview.exportedAt ? ', ' + A.date(preview.exportedAt) : '') + '. Suppliers: ' + preview.suppliers + '.</p>' +
+        (preview.hasLook ? '<label class="switch" style="margin-bottom:10px"><input type="checkbox" id="imp-look"><i></i> Also use its colours, logo and receipt design</label>' : '') : '') +
       '<table class="t small"><tr><th>Code</th><th>Name</th><th>Category</th><th class="num">Price</th></tr>' +
       preview.sample.map(p => '<tr><td>' + A.esc(p.code) + '</td><td>' + A.esc(p.name) + '</td><td>' + A.esc(p.category) + '</td><td class="num">' + A.esc(p.price) + '</td></tr>').join('') + '</table>' +
       '<div class="row end" style="margin-top:14px"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go' + (preview.stockBlocked && preview.stockLines ? ' disabled' : '') + '>Import</button></div>', { wide: true });
     m.querySelector('[data-go]').onclick = async () => {
-      const res = await A.try(kind === 'csv' ? 'importCsv' : 'importLegacy', args);
+      if (kind === 'zip') args.look = !!(A.$('#imp-look') && A.$('#imp-look').checked);
+      const res = await A.try(kind === 'csv' ? 'importCsv' : kind === 'zip' ? 'importCatalogue' : 'importLegacy', args);
       if (!res) return;
+      if (res.look) { A.state.settings = await A.call('publicSettings'); A.applyLook(A.state.settings.look); }
       A.closeModal(); A.toast('Imported.', 'ok'); onDone && onDone(res);
     };
   };

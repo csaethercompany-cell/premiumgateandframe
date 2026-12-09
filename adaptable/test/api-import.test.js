@@ -70,3 +70,37 @@ test('old POS backup brings products and current stock, once', async () => {
   assert.match(api.call('importLegacy', { data: old }).error, /already has stock/);
   assert.equal(api.service.onHand('PGF-0005', kam.id), 11);
 });
+
+test('catalogue zip carries products, suppliers and the look to a new business', async () => {
+  const { openDb } = require('../core/db');
+  const { createApi } = require('../core/api');
+  const mk = async name => {
+    const api = createApi(await openDb(null));
+    const r = api.call('setup', { company: { name }, owner: { name: 'Owner', pin: '1234' }, branches: ['Main'] });
+    assert.equal(r.ok, true, r.error);
+    return api;
+  };
+  const a = await mk('Premium Gate & Frame');
+  a.call('updateSettings', { look: { primary: '#123456' }, receipt: { footer: 'Karibu tena' } });
+  a.call('upsertProduct', { code: 'R100', name: 'Rollers, 100mm "heavy"', unit: 'pcs', price: 1200, category: 'Gate hardware', vatClass: 'zero' });
+  a.call('upsertProduct', { code: 'HNG', name: 'Hinge', unit: 'pcs', price: 450.5 });
+  a.call('addSupplier', { name: 'Steelmart', phone: '0700' });
+  const ex = a.call('exportCatalogue');
+  assert.equal(ex.ok, true, ex.error);
+  assert.match(ex.value.name, /^Premium-Gate-Frame-catalogue-\d{4}-\d{2}-\d{2}\.zip$/);
+  const files = require('../core/zip').readZip(Buffer.from(ex.value.base64, 'base64'));
+  assert.match(files['products.csv'].toString('utf8'), /R100,"Rollers, 100mm ""heavy""",,Gate hardware,pcs,1200,/);
+
+  const b = await mk('Second Shop');
+  const pv = b.call('previewCatalogue', { base64: ex.value.base64 });
+  assert.deepEqual([pv.value.total, pv.value.added, pv.value.suppliers, pv.value.from], [2, 2, 1, 'Premium Gate & Frame']);
+  const im = b.call('importCatalogue', { base64: ex.value.base64, look: true });
+  assert.equal(im.ok, true, im.error);
+  const prods = b.call('listProducts', {}).value;
+  assert.deepEqual(prods.map(p => [p.code, p.priceCents, p.vatClass]).sort(), [['HNG', 45050, 'standard'], ['R100', 120000, 'zero']]);
+  const st = b.call('publicSettings').value;
+  assert.equal(st.look.primary, '#123456');
+  assert.equal(st.receipt.footer, 'Karibu tena');
+  assert.equal(st.company.name, 'Second Shop', 'the company name is not taken over');
+  assert.equal(b.call('importCatalogue', { base64: Buffer.from('not a zip').toString('base64') }).error, 'This is not a valid catalogue file.');
+});

@@ -124,6 +124,7 @@
         '<button class="btn" data-test>' + A.icon('print') + ' Print a test receipt</button>';
       if (key === 'products') return '<h1>Your products</h1><p class="lead">Bring in your product list so nobody has to type it.</p>' +
         '<div class="stack"><button class="feat" data-imp="csv" style="width:100%;text-align:left">' + A.icon('upload', 22) + '<div><b>From a spreadsheet</b><div class="d">A CSV file with columns code, name, category, unit, price.</div></div></button>' +
+        '<button class="feat" data-imp="zip" style="width:100%;text-align:left">' + A.icon('products', 22) + '<div><b>From an Adaptable catalogue</b><div class="d">A catalogue zip exported from another Adaptable shop. Brings products, prices and suppliers.</div></div></button>' +
         '<button class="feat" data-imp="json" style="width:100%;text-align:left">' + A.icon('box', 22) + '<div><b>From the earlier PGF POS</b><div class="d">The backup file downloaded from the first version. Brings products, prices and stock.</div></div></button>' +
         '<div class="muted small">Or skip this and add products later from the Products screen.</div><div id="impres"></div></div>';
       return '';

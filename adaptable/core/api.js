@@ -105,6 +105,9 @@ function createApi(db, opts) {
     importCsv: (s, x) => importer.importCsv(actor(), x.text),
     previewLegacy: (s, x) => { actor(); return importer.previewLegacy(x.data); },
     importLegacy: (s, x) => importer.importLegacy(actor(), x.data),
+    exportCatalogue: () => { actor(); return importer.exportCatalogue(); },
+    previewCatalogue: (s, x) => { actor(); return importer.previewCatalogue(x.base64); },
+    importCatalogue: (s, x) => importer.importCatalogue(actor(), x.base64, { look: !!x.look }),
     /* Which branch this computer serves, if it is linked to the cloud. Needed before sign-in. */
     deviceInfo: () => { const st = cloud.status(); return { linked: st.linked, branchId: st.linked ? st.branchId : null }; },
     /* A fresh computer joins an existing business with a code. */

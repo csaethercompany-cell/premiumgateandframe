@@ -139,6 +139,18 @@ test('two branches stay in step through the cloud: transfer approved by email, r
   assert.equal(stock(B, 'R100', kam.id), 9);
   assert.equal(stock(A, 'R100', kar.id), 11);
   assert.equal(A.db.get('SELECT COUNT(*) AS n FROM sync_outbox').n, 0);
+
+  // Website feed: off until switched on; then prices and in-stock only, no quantities or costs.
+  A.s.updateSettings(owner, { website: { feed: true, branchId: kar.id } });
+  const feedId = A.s.getSettings().website.feedId;
+  assert.match(feedId, /^[a-f0-9]{24}$/);
+  await A.c.syncNow();
+  const fr = await fetch(url + '/feed/' + feedId + '.json');
+  assert.equal(fr.headers.get('access-control-allow-origin'), '*');
+  const feed = await fr.json();
+  assert.equal(feed.company, 'Premium Gate & Frame');
+  assert.deepEqual(feed.products, [{ code: 'R100', name: 'Rollers 100mm', variant: '', category: '', unit: 'pcs', price: 1200, inStock: true }]);
+  assert.equal((await fetch(url + '/feed/' + 'a'.repeat(24) + '.json')).status, 404);
 });
 
 test('owner website: sign in, approve, and an approval that can no longer be done is rejected with the reason', async () => {

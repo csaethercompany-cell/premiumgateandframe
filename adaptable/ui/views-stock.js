@@ -99,7 +99,7 @@
     const products = await A.call('listProducts', { includeInactive: true });
     const admin = A.isApprover(A.state.user);
     el.innerHTML = '<div class="row" style="margin-bottom:14px"><div class="search grow">' + A.icon('search') + '<input id="pq" type="search" placeholder="Search products" value="' + A.esc(prodQ) + '"></div>' +
-      '<button class="btn" id="impcsv">' + A.icon('upload') + ' Import spreadsheet</button><button class="btn" id="impold">Import old POS backup</button>' +
+      '<button class="btn" id="imp">' + A.icon('upload') + ' Import</button><button class="btn" id="expzip">Export catalogue</button>' +
       (admin ? '<button class="btn" id="opening">Opening stock</button>' : '') + '<button class="btn primary" id="addp">' + A.icon('plus') + ' New product</button></div>' +
       '<div class="card" style="padding:6px 8px"><table class="t" id="pt"></table></div>';
     function draw() {
@@ -113,8 +113,15 @@
     }
     A.$('#pq').oninput = e => { prodQ = e.target.value; draw(); };
     A.$('#addp').onclick = () => editProduct(null);
-    A.$('#impcsv').onclick = () => A.importFlow('csv', () => A.go('products'));
-    A.$('#impold').onclick = () => A.importFlow('json', () => A.go('products'));
+    A.$('#imp').onclick = () => {
+      const opt = (k, t, d) => '<button class="feat" data-k="' + k + '" style="width:100%;text-align:left;margin-bottom:8px"><div><b>' + t + '</b><div class="d">' + d + '</div></div></button>';
+      const m = A.modal('<div class="mh"><h2>Import products</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
+        opt('zip', 'Adaptable catalogue (zip)', 'Exported from another Adaptable shop or branch: products, prices, suppliers, and optionally its look.') +
+        opt('csv', 'Spreadsheet (CSV)', 'Columns code, name, category, unit, price. Save from Excel as CSV.') +
+        opt('json', 'Earlier PGF POS backup', 'The backup file from the first version. Brings products, prices and stock.'));
+      A.$$('[data-k]', m).forEach(b => b.onclick = () => { A.closeModal(); A.importFlow(b.dataset.k, () => A.go('products')); });
+    };
+    A.$('#expzip').onclick = async () => { const r = await A.try('exportCatalogue'); if (r) A.saveFile(r.name, r.base64); };
     if (admin) A.$('#opening').onclick = () => openingStock(products);
     draw();
   };

@@ -62,7 +62,9 @@ function pkExpr(tbl, prefix) {
   return pk.length === 1 ? 'CAST(' + prefix + pk[0] + ' AS TEXT)' : 'json_array(' + pk.map(c => prefix + c).join(', ') + ')';
 }
 
-/* Drops and rebuilds the change-recording triggers, so they always match the current columns. */
+/* Drops and rebuilds the change-recording triggers, so they always match the current columns.
+ * No OR REPLACE inside triggers: SQLite lets the outer statement's conflict rule (for example an
+ * upsert) override it, so the old version row is deleted first instead. */
 function installTriggers(db) {
   const colsCache = colCache.get(db); if (colsCache) colCache.delete(db);
   const when = "(SELECT value FROM sync_state WHERE key='capture')='1' AND (SELECT value FROM sync_state WHERE key='applying')='0'";
@@ -73,7 +75,8 @@ function installTriggers(db) {
       UPDATE sync_state SET value = CAST(value AS INTEGER) + 1 WHERE key='clock';
       INSERT INTO sync_outbox(tbl, pk, data, ver, origin) VALUES ('${tbl}', ${pkExpr(tbl, 'NEW.')}, ${json},
         (SELECT CAST(value AS INTEGER) FROM sync_state WHERE key='clock'), (SELECT value FROM sync_state WHERE key='origin'));
-      INSERT OR REPLACE INTO row_versions(tbl, pk, ver, origin) VALUES ('${tbl}', ${pkExpr(tbl, 'NEW.')},
+      DELETE FROM row_versions WHERE tbl='${tbl}' AND pk=${pkExpr(tbl, 'NEW.')};
+      INSERT INTO row_versions(tbl, pk, ver, origin) VALUES ('${tbl}', ${pkExpr(tbl, 'NEW.')},
         (SELECT CAST(value AS INTEGER) FROM sync_state WHERE key='clock'), (SELECT value FROM sync_state WHERE key='origin'));`;
     db.sql.exec(`DROP TRIGGER IF EXISTS sync_i_${tbl}; DROP TRIGGER IF EXISTS sync_u_${tbl};
       CREATE TRIGGER sync_i_${tbl} AFTER INSERT ON ${tbl} WHEN ${when} BEGIN ${body} END;

@@ -235,6 +235,19 @@
             '<p class="small muted" style="margin:0">Works once, until ' + A.time(r.expiresAt) + '.' + (r.replaces ? ' The computer now linked to ' + A.esc(r.branch) + ' stops syncing when the new one joins.' : '') + '</p></div>';
         });
       }
+      if (st.linked && A.isApprover(me)) {
+        const w = A.state.settings.website || {};
+        const feedUrl = st.cloudUrl + '/feed/' + (w.feedId || '') + '.json';
+        const card = document.createElement('div');
+        card.className = 'card'; card.style.cssText = 'max-width:620px;margin-top:16px';
+        card.innerHTML = '<h3>Your website</h3><p class="muted">Your website can show your products with today\'s prices and whether each is in stock. Quantities and buying prices are never shown. Products without a price are left out.</p>' +
+          '<label class="switch" style="margin-bottom:10px"><input type="checkbox" id="wf-on"' + (w.feed ? ' checked' : '') + '><i></i> Share my product list with my website</label>' +
+          '<label class="field"><span>Count stock at</span><select id="wf-br"><option value="">Any branch</option>' + A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === w.branchId ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('') + '</select></label>' +
+          '<button class="btn primary" id="wf-save">Save</button>' +
+          (w.feed && w.feedId ? '<p class="small" style="margin-top:12px">Product list address: <b style="word-break:break-all">' + A.esc(feedUrl) + '</b><br><span class="muted">Updates within a minute of each sync. Your website reads it from here once the cloud is online.</span></p>' : '');
+        el.appendChild(card);
+        A.$('#wf-save').onclick = async () => { if (await saveSettings({ website: { feed: A.$('#wf-on').checked, branchId: A.$('#wf-br').value } }, 'Website setting saved.')) A.go('settings'); };
+      }
       const wp = A.$('#wp-save');
       if (wp) wp.onclick = async () => { if (await A.try('setWebPassword', { password: A.$('#wp').value }) !== null) { A.toast('Website password saved.', 'ok'); A.go('settings'); } };
     },
