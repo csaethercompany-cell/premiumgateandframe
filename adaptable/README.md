@@ -81,6 +81,13 @@ sent to M-Pesa. Co-op Bank has no customer payment prompt API, so it stays a typ
   key. 30-day trial from setup. Reminders only: selling is never blocked. The licence sets the
   branch limit.
 
+## Built-in guide (0.5)
+
+- **Hover tips**: rest the pointer on any button, tab, payment type or menu item for a plain-language explanation (`ui/guide.js`, `tipFor`).
+- **Pause help**: if someone stops part-way (a sale in progress, a window left open, a screen with nothing done), a card suggests the next step and can point at the right button. An empty till between customers never nudges.
+- **Guide panel**: the Guide button or F1 opens what the screen is for, step by step, and good-to-know notes, plus "Show me around".
+- **Controls**: in the Guide panel, per computer: hover tips on/off and speed, pause help after 15 s / 30 s / 1 min / off, pause help on the till on/off.
+
 ## Code map
 
 | Path | What it is |

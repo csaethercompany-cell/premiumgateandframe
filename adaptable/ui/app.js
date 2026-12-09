@@ -125,19 +125,19 @@
       '<div class="co">' + (s.company.logo ? '<img src="' + A.esc(s.company.logo) + '" alt="">' : A.liquid(36)) + '<div class="nm">' + A.esc(s.company.name) + '</div></div>' +
       items.map(n => '<button class="nav" data-nav="' + n.id + '">' + A.icon(n.icon) + '<span>' + (n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '</span>' + (n.id === 'approvals' ? '<span class="badge hidden" id="pendingBadge"></span>' : '') + '</button>').join('') +
       '<div class="grow"></div><div class="powered">' + A.liquid(16) + ' Adaptable</div></nav>' +
-      '<div class="main"><header class="topbar"><div class="title" id="title"></div><div class="sp"></div>' +
+      '<div class="main"><header class="topbar"><div class="ttl"><div class="title" id="title"></div><div class="subtitle" id="subtitle"></div></div><div class="sp"></div>' +
       '<button class="chip hidden" id="licChip"></button>' +
       '<button class="chip cloud hidden" id="cloudChip" title="Sync with the cloud now"></button>' +
       (A.isApprover(u) && A.state.branches.length > 1 && !A.state.device.linked
         ? '<label class="chip">Branch <select id="branchSel" style="border:0;background:transparent;padding:0 4px;font-weight:700;width:auto">' + A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === A.branchId() ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('') + '</select></label>'
         : '<span class="chip">' + A.icon('box', 16) + A.esc(A.branchName()) + '</span>') +
-      '<button class="icon-btn" title="Show me around" data-tour="help">' + A.icon('help', 22) + '</button>' +
+      '<button class="btn guide-btn" id="guideBtn" data-tour="help">' + A.icon('help', 18) + ' Guide</button>' +
       '<span class="chip"><span class="avatar">' + A.esc(A.initials(u.name)) + '</span>' + A.esc(u.name) + '<span class="muted small" style="text-transform:capitalize">' + A.esc(u.role) + '</span></span>' +
       '<button class="icon-btn" title="Sign out" id="signout">' + A.icon('out', 22) + '</button></header>' +
       '<section class="view" id="view"></section></div></div>';
     A.$$('[data-nav]').forEach(b => b.onclick = () => A.go(b.dataset.nav));
     A.$('#signout').onclick = A.logout;
-    A.$('[data-tour=help]').onclick = () => A.startTour(true);
+    A.$('#guideBtn').onclick = () => A.openGuide();
     A.licenceChip();
     const chip = A.$('#cloudChip');
     chip.onclick = async () => { chip.classList.add('busy'); await A.try('syncNow'); chip.classList.remove('busy'); if (A.cloudTick) A.cloudTick(); };
@@ -150,6 +150,8 @@
     A.state.view = view;
     A.$$('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === view));
     A.$('#title').textContent = TITLES[view] || '';
+    A.$('#subtitle').textContent = (A.SCREEN_HINTS || {})[view] || '';
+    if (A.guideViewChanged) A.guideViewChanged();
     const el = A.$('#view');
     el.innerHTML = '';
     el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter');
@@ -248,7 +250,7 @@
       ['[data-tour=complete]', 'Finish and print', 'Completes the sale and opens the receipt so you can print it.'],
       ['[data-nav=stock]', 'Stock and counts', 'See what is in stock. If a count is different, send it from here. An admin approves before anything changes.'],
       ['[data-nav=transfers]', 'Transfers', 'When stock arrives from another branch, count it and confirm here.'],
-      ['[data-tour=help]', 'Need this again?', 'Tap here any time to replay this tour.']
+      ['[data-tour=help]', 'Help is always here', 'Press Guide (or F1) on any screen for step-by-step help, to replay this tour, or to change how much help you get. Resting the pointer on any button also explains it.']
     ],
     accountant: [
       ['[data-nav=sell]', 'Selling', 'The till. Everything sold here updates stock and reports at once.'],
@@ -256,7 +258,7 @@
       ['[data-nav=products]', 'Products', 'Add products or bring a whole list in from a spreadsheet.'],
       ['[data-nav=transfers]', 'Transfers', 'Ask to send stock to another branch. An admin approves it, then the other branch confirms what arrived.'],
       ['[data-nav=reports]', 'Reports', 'Sales, profit from real buying prices, stock value and expenses.'],
-      ['[data-tour=help]', 'Need this again?', 'Tap here any time to replay this tour.']
+      ['[data-tour=help]', 'Help is always here', 'Press Guide (or F1) on any screen for step-by-step help, to replay this tour, or to change how much help you get. Resting the pointer on any button also explains it.']
     ],
     admin: [
       ['[data-nav=sell]', 'Selling', 'The till. As an admin you can also choose which batch to sell from.'],
@@ -266,7 +268,7 @@
       ['[data-nav=transfers]', 'Transfers', 'Stock sent between branches, what is on the road and anything that went missing.'],
       ['[data-nav=reports]', 'Reports', 'Profit from real buying prices, stock value, and a version without profit to share.'],
       ['[data-nav=settings]', 'Settings', 'Your colours, logo, receipt design, staff, branches, VAT and backups.'],
-      ['[data-tour=help]', 'Need this again?', 'Tap here any time to replay this tour.']
+      ['[data-tour=help]', 'Help is always here', 'Press Guide (or F1) on any screen for step-by-step help, to replay this tour, or to change how much help you get. Resting the pointer on any button also explains it.']
     ]
   };
   TOURS.owner = TOURS.admin;
