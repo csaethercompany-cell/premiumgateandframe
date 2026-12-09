@@ -1,0 +1,106 @@
+# Adaptable
+
+Point of sale and stock for Kenyan businesses, by Csaether Vision. Logo: Liquid. First customer: Premium Gate & Frame.
+
+This is Phase 1: the installable Windows app for one shop computer. Cloud sync between branches,
+approval by email, M-Pesa prompts and KRA eTIMS come in later phases (see the plan doc).
+
+## Run it
+
+```
+cd adaptable
+npm install
+npm start          # the desktop app (Electron)
+npm test           # business-rule tests
+npm run dev        # same screens in a browser at http://127.0.0.1:5177 (development only)
+```
+
+Windows installer: run the "Adaptable Windows installer" workflow in GitHub Actions, or on a Windows
+computer run `npx electron-builder --win nsis`.
+
+Several branches and the cloud on one computer (for testing):
+
+```
+node cloud/server.js --port 8787 --data ./cloud-data   # Adaptable Cloud; seller page at /operator
+npm start -- --profile=Kariobangi                      # a second shop computer with its own data
+npm start -- --cloud                                   # or run the cloud inside the desktop app
+```
+
+The Windows zip has three launchers for this: `1 Start Adaptable Cloud (test).cmd`,
+`2 Kamakis computer.cmd` and `3 Kariobangi computer.cmd`.
+
+## How branches work together (Phase 2)
+
+- Each branch has its own computer, linked to the cloud. The first computer links with a company key
+  from the seller; others join with a one-time code (Settings, Cloud, or the owner website).
+- Every change is recorded by database triggers and sent up; each computer reads the cloud's list of
+  changes from where it stopped. Versions come from a Lamport clock, so the copies always agree.
+- Only a branch's own computer moves that branch's stock. Approvals can come from any computer, the
+  owner website or an email link; the branch computer carries them out when it next syncs. If it no
+  longer can (the stock was sold meanwhile), the request is rejected with the reason.
+- Computers keep working offline and catch up later. Sign-in lockouts stay on each computer.
+- Email sending is not switched on yet: approval emails wait on the seller page (`/operator`).
+
+## How it keeps stock correct
+
+- Data lives in one SQLite file on the shop computer (`%APPDATA%\Adaptable\data\adaptable.sqlite`).
+  Each save is written to a temporary file, flushed and then moved into place, and the previous copy
+  is kept as `.prev`. A copy is also kept every day for 30 days in `%APPDATA%\Adaptable\backups`.
+- Stock is never typed in as a number. It is the sum of movements (deliveries, sales, voids, counts,
+  transfers), and every movement belongs to a batch.
+- A batch is one delivery of one product to one branch at one buying price and date. Sales take the
+  oldest batch first, so the cost of every sale is the real buying price. Only an owner or admin can
+  sell from a different batch, and that is recorded.
+- Stock counts, transfers and voids are requests. Nothing changes until an owner or admin approves.
+  A count applies the difference found at the time of counting. Transfers leave the sending branch
+  on approval, show as on the way, and arrive only when the receiving branch confirms its count.
+- Money is held in whole cents. VAT (16% by default, inside the price) applies only when the
+  business is registered, per product (standard, zero-rated, exempt).
+- Every change is in the activity log with who did it and when.
+
+## Catalogue and website (Phase 3)
+
+Products, Export catalogue makes a zip (catalogue.json, products.csv, README). Import it on another
+shop or branch, or in the first-run wizard. Settings, Cloud, Your website switches on a product feed at
+`<cloud>/feed/<id>.json` (prices and in-stock only).
+
+## M-Pesa (Phase 4)
+
+Settings, Payments takes the Daraja keys for this computer. On the till, choose M-Pesa, type the
+customer's number and send the prompt; the app asks Safaricom every 3 seconds and completes the sale
+when paid. A paid prompt can complete one sale, for exactly its amount. Totals with cents cannot be
+sent to M-Pesa. Co-op Bank has no customer payment prompt API, so it stays a typed reference.
+
+## Phase 5: pharmacy pack and licences
+
+- Expiry dates per delivery (feature "Expiry dates", on for the Pharmacy type): the batch expiring
+  first sells first, expired batches are never sold or sent, a stock count removes expired stock
+  first, transfers keep the date, Reports, Expiring lists the next 90 days.
+- Licences (`core/license.js`): the seller signs a licence (Ed25519) on the cloud's seller page with
+  the seller key (kept only in the cloud data folder); every app checks it offline with the public
+  key. 30-day trial from setup. Reminders only: selling is never blocked. The licence sets the
+  branch limit.
+
+## Built-in guide (0.5)
+
+- **Hover tips**: rest the pointer on any button, tab, payment type or menu item for a plain-language explanation (`ui/guide.js`, `tipFor`).
+- **Pause help**: if someone stops part-way (a sale in progress, a window left open, a screen with nothing done), a card suggests the next step and can point at the right button. An empty till between customers never nudges.
+- **Guide panel**: the Guide button or F1 opens what the screen is for, step by step, and good-to-know notes, plus "Show me around".
+- **Controls**: in the Guide panel, per computer: hover tips on/off and speed, pause help after 15 s / 30 s / 1 min / off, pause help on the till on/off.
+
+## Code map
+
+| Path | What it is |
+| --- | --- |
+| `core/schema.js` | Database tables |
+| `core/service.js` | All business rules |
+| `core/api.js` | The only door from the screens to the rules; keeps who is signed in |
+| `core/importer.js` | Product spreadsheet (CSV) and old POS backup import |
+| `core/sync.js` | Change recording, applying changes from elsewhere, the shop computer's sync client |
+| `core/zip.js` | Catalogue zip files (write and read) |
+| `core/mpesa.js` | M-Pesa payment prompts (Daraja STK push and query); keys stay on each computer |
+| `core/license.js` | Licence codes: signing (seller) and offline checking (every app) |
+| `cloud/server.js` | Adaptable Cloud: sync API, owner website, email approval links, seller page |
+| `main.js`, `preload.js` | Desktop app: window, printing, backups, file picking |
+| `ui/` | Screens: setup wizard, sign-in, sell, stock, deliveries, transfers, approvals, reports, settings |
+| `test/` | Tests (`npm test`) |

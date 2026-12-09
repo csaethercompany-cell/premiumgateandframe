@@ -1,0 +1,38 @@
+'use strict';
+/* All money is held as whole cents (integers) so totals never drift.
+ * KSh 1,250.50 is stored as 125050. Quantities may be fractional (e.g. 2.5 metres)
+ * but are rounded to 3 decimals. */
+
+function toCents(value) {
+  if (value === null || value === undefined || value === '') return 0;
+  const n = typeof value === 'number' ? value : parseFloat(String(value).replace(/[, ]/g, ''));
+  if (!Number.isFinite(n)) throw new Error('Not a valid amount: ' + value);
+  return Math.round(n * 100);
+}
+
+function fromCents(cents) { return cents / 100; }
+
+function qty(value) {
+  const n = typeof value === 'number' ? value : parseFloat(String(value));
+  if (!Number.isFinite(n)) throw new Error('Not a valid quantity: ' + value);
+  return Math.round(n * 1000) / 1000;
+}
+
+/* cents * quantity, rounded half away from zero to whole cents */
+function lineCents(unitCents, q) {
+  const v = unitCents * q;
+  return v < 0 ? -Math.round(-v) : Math.round(v);
+}
+
+/* VAT contained in a VAT-inclusive amount: amount * rate / (100 + rate) */
+function vatInclusive(amountCents, ratePct) {
+  if (!ratePct) return 0;
+  return Math.round(amountCents * ratePct / (100 + ratePct));
+}
+
+function format(cents, currency) {
+  const v = (cents / 100).toLocaleString('en-KE', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  return (currency || 'KSh') + ' ' + v;
+}
+
+module.exports = { toCents, fromCents, qty, lineCents, vatInclusive, format };

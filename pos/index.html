@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>PGF POS</title>
+<link rel="icon" href="../img/key.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">PGF <span>POS</span></div>
+  <nav id="tabs">
+    <button data-tab="sell" class="on">Sell</button>
+    <button data-tab="stock">Stock</button>
+    <button data-tab="products">Products</button>
+    <button data-tab="purchases">Purchases</button>
+    <button data-tab="settings">Data</button>
+    <a class="navlink" href="reports.html">Reports</a>
+  </nav>
+  <label class="branch">Branch <select id="branch"></select></label>
+</header>
+<main id="view"></main>
+<div id="modal" class="modal" hidden><div class="sheet" id="sheet"></div></div>
+<div id="toast" class="toast" hidden></div>
+<script src="catalogue.js"></script>
+<script src="store.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

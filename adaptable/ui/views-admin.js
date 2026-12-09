@@ -1,0 +1,316 @@
+/* Reports and settings. */
+(function () {
+  const A = window.A;
+
+  /* ================= REPORTS ================= */
+  const rep = { period: 'month', branch: '', showProfit: true, from: '', to: '' };
+  function range() {
+    const d = new Date(); const day = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    const iso = x => x.toISOString();
+    if (rep.period === 'today') return { from: iso(day), to: iso(new Date(day.getTime() + 864e5)) };
+    if (rep.period === 'week') return { from: iso(new Date(day.getTime() - 6 * 864e5)), to: iso(new Date(day.getTime() + 864e5)) };
+    if (rep.period === 'month') return { from: iso(new Date(d.getFullYear(), d.getMonth(), 1)), to: iso(new Date(d.getFullYear(), d.getMonth() + 1, 1)) };
+    if (rep.period === 'lastmonth') return { from: iso(new Date(d.getFullYear(), d.getMonth() - 1, 1)), to: iso(new Date(d.getFullYear(), d.getMonth(), 1)) };
+    return { from: rep.from ? iso(new Date(rep.from)) : undefined, to: rep.to ? iso(new Date(new Date(rep.to).getTime() + 864e5)) : undefined };
+  }
+  function csv(rows) { return rows.map(r => r.map(c => { let v = String(c == null ? '' : c); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',')).join('\r\n'); }
+  function download(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + text], { type: 'text/csv' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+
+  A.views.reports = async function (el) {
+    const r = range(), f = { from: r.from, to: r.to, branchId: rep.branch || undefined };
+    const [pl, sales, val, transit, expenses] = [await A.call('profitAndLoss', f), await A.call('listSales', Object.assign({ limit: 2000 }, f)), await A.call('stockValuation'), await A.call('inTransit'), await A.call('listExpenses')];
+    const expiring = (await A.call('expiryReport', { days: 90 })).filter(v => !rep.branch || v.branch_id === rep.branch);
+    const vatOn = A.state.settings.tax.vatRegistered, P = rep.showProfit;
+    const valRows = val.filter(v => !rep.branch || v.branch_id === rep.branch);
+    const valTotal = valRows.reduce((t, v) => t + v.value_cents, 0);
+    const kpi = (l, v, cls) => '<div class="kpi pop"><div class="l">' + l + '</div><div class="v ' + (cls || '') + '">' + v + '</div></div>';
+    el.innerHTML = '<div class="row" style="margin-bottom:16px"><div class="seg" id="per">' + [['today', 'Today'], ['week', 'Last 7 days'], ['month', 'This month'], ['lastmonth', 'Last month'], ['custom', 'Dates']].map(p => '<button data-v="' + p[0] + '" class="' + (p[0] === rep.period ? 'on' : '') + '">' + p[1] + '</button>').join('') + '</div>' +
+      (rep.period === 'custom' ? '<input type="date" id="rf" value="' + rep.from + '" style="width:auto"><span>to</span><input type="date" id="rt" value="' + rep.to + '" style="width:auto">' : '') +
+      '<select id="rb" style="width:auto"><option value="">All branches</option>' + A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === rep.branch ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('') + '</select>' +
+      '<span class="grow"></span><label class="switch"><input type="checkbox" id="sp"' + (P ? ' checked' : '') + '><i></i> Show profit</label></div>' +
+      '<div class="kpis">' + kpi('Sales', pl.sales) + kpi('Money taken', A.money(pl.revenueCents)) + (vatOn ? kpi('VAT in sales', A.money(pl.vatCents)) + kpi('Sales before VAT', A.money(pl.netSalesCents)) : '') +
+      (P ? kpi('Cost of goods sold', A.money(pl.costCents)) + kpi('Gross profit', A.money(pl.grossProfitCents), pl.grossProfitCents < 0 ? 'bad' : 'good') + kpi('Expenses', A.money(pl.expensesCents)) + kpi('Net profit', A.money(pl.netProfitCents), pl.netProfitCents < 0 ? 'bad' : 'good') : '') +
+      (P ? kpi('Stock value at buying price', A.money(valTotal)) : '') + '</div>' +
+      '<p class="small muted">' + (P ? 'Cost of goods uses the real buying price of each delivery the stock came from.' : 'Profit and buying prices are hidden, so this view can be shared.') + '</p>' +
+      '<div class="tabs" id="rtabs"><button data-t="sales" class="on">Sales</button><button data-t="stock">Stock value</button><button data-t="transit">On the way</button><button data-t="exp">Expenses</button>' + (A.usesExpiry() || expiring.length ? '<button data-t="expiry">Expiring' + (expiring.length ? ' (' + expiring.length + ')' : '') + '</button>' : '') + '</div><div id="rbody"></div>';
+    const bodies = {
+      expiry: () => '<p class="small muted">Stock that has expired or expires in the next 90 days, soonest first. Expired stock cannot be sold; remove it with a stock count.</p><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Expires</th><th>Product</th><th>Branch</th><th class="num">Quantity</th>' + (P ? '<th class="num">Value at buying price</th>' : '') + '</tr>' +
+        (expiring.map(v => '<tr><td>' + A.esc(v.expires_on) + (v.expired ? ' <span class="pill out">Expired</span>' : '') + '</td><td>' + A.esc(v.name) + '</td><td>' + A.esc(v.branch) + '</td><td class="num">' + A.qty(v.qty) + ' ' + A.esc(v.unit) + '</td>' + (P ? '<td class="num">' + A.money(v.value_cents) + '</td>' : '') + '</tr>').join('') || '<tr><td colspan="5" class="empty">Nothing expires in the next 90 days.</td></tr>') + '</table></div>',
+      sales: () => '<div class="row end" style="margin-bottom:8px"><button class="btn small" id="xs">Download CSV</button></div><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Receipt</th><th>Time</th><th>Branch</th><th>Cashier</th><th>Paid</th><th class="num">Total</th></tr>' +
+        (sales.map(s => '<tr class="click" data-sale="' + s.id + '"><td>' + A.esc(s.number) + (s.status === 'voided' ? ' <span class="pill out">Voided</span>' : '') + '</td><td class="small">' + A.time(s.at) + '</td><td>' + A.esc(s.branch) + '</td><td>' + A.esc(s.cashier || '') + '</td><td>' + A.esc(s.payment) + '</td><td class="num">' + A.money(s.total_cents) + '</td></tr>').join('') || '<tr><td colspan="6" class="empty">No sales in this period.</td></tr>') + '</table></div>',
+      stock: () => '<div class="row end" style="margin-bottom:8px"><button class="btn small" id="xv">Download CSV</button></div><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Product</th><th>Branch</th><th class="num">Quantity</th>' + (P ? '<th class="num">Value at buying price</th>' : '') + '</tr>' +
+        (valRows.map(v => '<tr><td>' + A.esc(v.name) + '</td><td>' + A.esc(v.branch) + '</td><td class="num">' + A.qty(v.qty) + '</td>' + (P ? '<td class="num">' + A.money(v.value_cents) + '</td>' : '') + '</tr>').join('') || '<tr><td colspan="4" class="empty">No stock.</td></tr>') +
+        (P && valRows.length ? '<tr><td colspan="3"><b>Total</b></td><td class="num"><b>' + A.money(valTotal) + '</b></td></tr>' : '') + '</table></div>',
+      transit: () => '<div class="card" style="padding:6px 8px"><table class="t"><tr><th>Transfer</th><th>From</th><th>To</th><th>Sent</th><th>Product</th><th class="num">Qty</th>' + (P ? '<th class="num">Value</th>' : '') + '</tr>' +
+        (transit.map(t => '<tr><td>' + A.esc(t.number) + '</td><td>' + A.esc(t.from_name) + '</td><td>' + A.esc(t.to_name) + '</td><td class="small">' + A.time(t.sent_at) + '</td><td>' + A.esc(t.name) + '</td><td class="num">' + A.qty(t.qty_sent) + '</td>' + (P ? '<td class="num">' + A.money(t.qty_sent * t.unit_cost_cents) + '</td>' : '') + '</tr>').join('') || '<tr><td colspan="7" class="empty">Nothing on the way.</td></tr>') + '</table></div>',
+      exp: () => '<div class="card"><div class="row"><select id="ec" style="width:auto">' + ['Rent', 'Salaries', 'Transport', 'Electricity', 'Water', 'Airtime and internet', 'Repairs', 'Licences', 'Other'].map(c => '<option>' + c + '</option>').join('') + '</select>' +
+        '<input id="ea" placeholder="Amount KSh" inputmode="decimal" style="width:140px"><input id="ed" type="date" value="' + new Date().toISOString().slice(0, 10) + '" style="width:auto">' +
+        '<select id="eb" style="width:auto"><option value="">All branches</option>' + A.state.branches.map(b => '<option value="' + b.id + '">' + A.esc(b.name) + '</option>').join('') + '</select>' +
+        '<input id="en" placeholder="Note" class="grow" style="width:auto"><button class="btn primary" id="eadd">Add expense</button></div></div>' +
+        '<div class="card" style="padding:6px 8px;margin-top:12px"><table class="t"><tr><th>Date</th><th>Category</th><th>Branch</th><th>Note</th><th class="num">Amount</th></tr>' +
+        (expenses.map(e => '<tr><td>' + A.date(e.at) + '</td><td>' + A.esc(e.category) + '</td><td>' + A.esc(e.branch || 'All') + '</td><td class="small">' + A.esc(e.note || '') + '</td><td class="num">' + A.money(e.amount_cents) + '</td></tr>').join('') || '<tr><td colspan="5" class="empty">No expenses yet.</td></tr>') + '</table></div>'
+    };
+    function tab(t) {
+      A.$$('#rtabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+      A.$('#rbody').innerHTML = bodies[t]();
+      const xs = A.$('#xs'); if (xs) xs.onclick = () => download('sales.csv', csv([['Receipt', 'Date', 'Branch', 'Cashier', 'Payment', 'Status', 'Total KSh']].concat(sales.map(s => [s.number, s.at, s.branch, s.cashier, s.payment, s.status, (s.total_cents / 100).toFixed(2)]))));
+      const xv = A.$('#xv'); if (xv) xv.onclick = () => download('stock-value.csv', csv([['Product', 'Branch', 'Quantity'].concat(P ? ['Value KSh'] : [])].concat(valRows.map(v => [v.name, v.branch, v.qty].concat(P ? [(v.value_cents / 100).toFixed(2)] : [])))));
+      A.$$('[data-sale]').forEach(r => r.onclick = async () => { const s = await A.try('getSale', { id: r.dataset.sale }); if (s) A.showReceipt(s, false); });
+      const ea = A.$('#eadd'); if (ea) ea.onclick = async () => { if (await A.try('addExpense', { category: A.$('#ec').value, amount: A.$('#ea').value, date: A.$('#ed').value, branchId: A.$('#eb').value || null, note: A.$('#en').value }) !== null) { A.toast('Expense saved.', 'ok'); A.go('reports'); } };
+    }
+    A.$$('#rtabs button').forEach(b => b.onclick = () => tab(b.dataset.t));
+    A.$$('#per button').forEach(b => b.onclick = () => { rep.period = b.dataset.v; A.go('reports'); });
+    A.$('#rb').onchange = e => { rep.branch = e.target.value; A.go('reports'); };
+    A.$('#sp').onchange = e => { rep.showProfit = e.target.checked; A.go('reports'); };
+    const rf = A.$('#rf'), rt = A.$('#rt');
+    if (rf) { rf.onchange = () => { rep.from = rf.value; A.go('reports'); }; rt.onchange = () => { rep.to = rt.value; A.go('reports'); }; }
+    tab('sales');
+  };
+
+  /* ================= SETTINGS ================= */
+  let setTab = 'business';
+  A.views.settings = async function (el) {
+    const s = A.state.settings = await A.call('publicSettings');
+    const TABS = [['business', 'Business'], ['look', 'Look'], ['receipt', 'Receipt'], ['tax', 'VAT'], ['pay', 'Payments'], ['users', 'Staff'], ['branches', 'Branches'], ['cloud', 'Cloud'], ['backup', 'Backup'], ['licence', 'Licence'], ['log', 'Activity']];
+    el.innerHTML = '<div class="tabs">' + TABS.map(t => '<button data-st="' + t[0] + '" class="' + (t[0] === setTab ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div><div id="sbody" class="enter"></div>';
+    A.$$('[data-st]').forEach(b => b.onclick = () => { setTab = b.dataset.st; A.go('settings'); });
+    await SET[setTab](A.$('#sbody'), s);
+  };
+  async function saveSettings(patch, msg) {
+    const r = await A.try('updateSettings', patch);
+    if (r) { A.state.settings = r; A.applyLook(r.look); A.toast(msg || 'Saved.', 'ok'); }
+    return r;
+  }
+
+  const SET = {
+    business(el, s) {
+      const c = s.company, types = s.businessTypes;
+      el.innerHTML = '<div class="cols-2"><div class="card stack"><h3>Business details</h3>' +
+        '<label class="field"><span>Business name</span><input id="b-name" type="text" value="' + A.esc(c.name) + '"></label>' +
+        '<label class="field"><span>Short line</span><input id="b-tag" type="text" value="' + A.esc(c.tagline) + '"></label>' +
+        '<div class="cols-2"><label class="field"><span>Phone</span><input id="b-phone" type="text" value="' + A.esc(c.phone) + '"></label><label class="field"><span>Email</span><input id="b-email" type="email" value="' + A.esc(c.email) + '"></label></div>' +
+        '<label class="field"><span>Address</span><input id="b-addr" type="text" value="' + A.esc(c.address) + '"></label>' +
+        '<label class="field"><span>KRA PIN</span><input id="b-kra" type="text" value="' + A.esc(c.kraPin) + '"></label>' +
+        '<button class="btn primary" id="b-save">Save</button></div>' +
+        '<div class="card"><h3>Kind of business and features</h3><label class="field"><span>Kind of business</span><select id="b-type">' + Object.keys(types).filter(k => types[k].ready).map(k => '<option value="' + k + '"' + (k === s.businessType ? ' selected' : '') + '>' + A.esc(types[k].label) + '</option>').join('') + '</select></label>' +
+        Object.keys(A.FEATURES).filter(f => !A.FEATURES[f].later || f === 'mpesa').map(f => '<label class="feat"><input type="checkbox" data-f="' + f + '"' + (s.features.indexOf(f) >= 0 ? ' checked' : '') + (A.FEATURES[f].later ? ' disabled' : '') + '><div><b>' + A.FEATURES[f].t + '</b>' + (A.FEATURES[f].later ? ' <span class="pill low" style="font-size:11px">Later update</span>' : '') + '<div class="d">' + A.FEATURES[f].d + '</div></div></label>').join('') +
+        '<button class="btn primary" id="f-save">Save features</button></div></div>';
+      A.$('#b-save').onclick = () => saveSettings({ company: { name: A.$('#b-name').value, tagline: A.$('#b-tag').value, phone: A.$('#b-phone').value, email: A.$('#b-email').value, address: A.$('#b-addr').value, kraPin: A.$('#b-kra').value.toUpperCase() } });
+      A.$('#f-save').onclick = () => saveSettings({ businessType: A.$('#b-type').value, features: A.$$('[data-f]').filter(x => x.checked).map(x => x.dataset.f) });
+    },
+    look(el, s) {
+      const l = Object.assign({}, s.look); let logo = s.company.logo;
+      const draw = async () => {
+        el.innerHTML = '<div class="cols-2"><div class="card stack"><h3>Logo</h3><div class="dropzone" id="lg">' + (logo ? '<img src="' + A.esc(logo) + '" alt="Logo">' : A.icon('upload', 28) + '<div><b>Add your logo</b></div>') + '</div><input type="file" id="lgf" accept="image/*" class="hidden">' +
+          (logo ? '<button class="btn ghost small" id="lgx">Remove logo</button>' : '') +
+          '<h3>Colours</h3><div id="sugg" class="swatches"></div><div class="row"><label class="row small"><input type="color" id="c1" value="' + l.primary + '"> Main colour</label><label class="row small"><input type="color" id="c2" value="' + l.accent + '"> Highlight colour</label></div>' +
+          '<h3>Theme</h3><div class="seg" data-k="theme">' + [['light', 'Light'], ['dark', 'Dark']].map(o => '<button data-v="' + o[0] + '" class="' + (l.theme === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>' +
+          '<h3>Animations</h3><div class="seg" data-k="animation">' + [['liquid', 'Liquid'], ['snappy', 'Snappy'], ['calm', 'Calm'], ['off', 'Off']].map(o => '<button data-v="' + o[0] + '" class="' + (l.animation === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>' +
+          '<p class="small muted">Liquid is smooth and bouncy, Snappy is quick, Calm is slow and gentle, Off has no movement (best for slow computers).</p>' +
+          '<button class="btn primary" id="lk-save">Save look</button></div>' +
+          '<div class="card"><h3>Preview</h3><div class="mini" style="box-shadow:var(--shadow)"><div class="bar">' + (logo ? '<img src="' + A.esc(logo) + '" alt="">' : A.liquid(26)) + '<span>' + A.esc(s.company.name) + '</span></div><div class="body">' + '<div></div>'.repeat(6) + '</div><div class="pay">Pay KSh 2,450</div></div>' +
+          '<div class="row" style="margin-top:16px"><button class="btn primary">Main button</button><button class="btn accent">Highlight</button><span class="pill info">Label</span></div></div></div>';
+        if (logo) { const cs = await A.coloursFromImage(logo); A.$('#sugg').innerHTML = cs.length ? '<span class="small muted" style="width:100%">From your logo: tap for main colour, Shift-tap for highlight</span>' + cs.map(c => '<div class="swatch" data-c="' + c + '" style="background:' + c + '"></div>').join('') : ''; A.$$('[data-c]').forEach(w => w.onclick = e => { l[e.shiftKey ? 'accent' : 'primary'] = w.dataset.c; A.applyLook(l); draw(); }); }
+        const setLogo = d => { logo = d; draw(); };
+        A.$('#lg').onclick = async () => { if (window.adaptable) { const f = await window.adaptable.openFile('image'); if (f && f.dataUrl) setLogo(f.dataUrl); } else A.$('#lgf').click(); };
+        A.$('#lgf').onchange = e => { const f = e.target.files[0]; if (f) { const r = new FileReader(); r.onload = () => setLogo(r.result); r.readAsDataURL(f); } };
+        const lx = A.$('#lgx'); if (lx) lx.onclick = () => setLogo('');
+        A.$('#c1').oninput = e => { l.primary = e.target.value; A.applyLook(l); };
+        A.$('#c2').oninput = e => { l.accent = e.target.value; A.applyLook(l); };
+        A.$$('.seg[data-k] button').forEach(b => b.onclick = () => { l[b.parentNode.dataset.k] = b.dataset.v; A.applyLook(l); draw(); });
+        A.$('#lk-save').onclick = async () => { if (await saveSettings({ look: l, company: { logo } }, 'Your new look is saved.')) A.go('settings'); };
+      };
+      draw();
+    },
+    receipt(el, s) {
+      const r = Object.assign({}, s.receipt);
+      const sample = { number: s.company.name ? 'KAM-000123' : 'X-1', at: new Date().toISOString(), branch: A.branchName(), cashier: A.state.user.name, payment: 'cash', status: 'complete', customer: '',
+        lines: [{ name: 'V Groove Gate Rollers 100mm', qty: 2, price_cents: 120000, discount_cents: 0, vat_rate: s.tax.vatRegistered ? s.tax.vatRate : 0, vat_cents: s.tax.vatRegistered ? Math.round(240000 * s.tax.vatRate / (100 + s.tax.vatRate)) : 0, total_cents: 240000 },
+          { name: 'Square tube 1in (m)', qty: 2.5, price_cents: 15050, discount_cents: 1250, vat_rate: s.tax.vatRegistered ? s.tax.vatRate : 0, vat_cents: s.tax.vatRegistered ? Math.round(36375 * s.tax.vatRate / (100 + s.tax.vatRate)) : 0, total_cents: 36375 }],
+        discount_cents: 1250, total_cents: 276375, tendered_cents: 300000, change_cents: 23625 };
+      sample.vat_cents = sample.lines.reduce((t, l) => t + l.vat_cents, 0);
+      const draw = () => {
+        const settings = Object.assign({}, s, { receipt: r });
+        el.innerHTML = '<div class="cols-2"><div class="card stack"><h3>Receipt design</h3>' +
+          '<div class="field"><span class="small muted" style="font-weight:600">Paper width</span><div class="seg" id="rw" style="margin-top:6px">' + [['58', '58 mm'], ['80', '80 mm']].map(o => '<button data-v="' + o[0] + '" class="' + (String(r.width) === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div></div>' +
+          '<label class="field"><span>Top message (under your name)</span><textarea id="rh" rows="2">' + A.esc(r.header) + '</textarea></label>' +
+          '<label class="field"><span>Bottom message</span><textarea id="rf" rows="3">' + A.esc(r.footer) + '</textarea></label>' +
+          '<label class="switch"><input type="checkbox" id="rc"' + (r.showCashier !== false ? ' checked' : '') + '><i></i> Show who served</label>' +
+          '<label class="switch"><input type="checkbox" id="rv"' + (r.showVatSummary !== false ? ' checked' : '') + '><i></i> Show VAT summary (when VAT registered)</label>' +
+          '<label class="field"><span>Printer</span><select id="rp"><option value="">Ask each time</option></select></label>' +
+          '<div class="row"><button class="btn primary" id="r-save">Save receipt</button><button class="btn" id="r-test">' + A.icon('print') + ' Test print</button></div>' +
+          '<p class="small muted">Your logo, name, phone, address and KRA PIN come from the Business and Look tabs.</p></div>' +
+          '<div><h3>Live preview</h3>' + A.receiptFrame(sample, settings) + '</div></div>';
+        A.$$('#rw button').forEach(b => b.onclick = () => { r.width = +b.dataset.v; draw(); });
+        const live = () => { r.header = A.$('#rh').value; r.footer = A.$('#rf').value; r.showCashier = A.$('#rc').checked; r.showVatSummary = A.$('#rv').checked; };
+        ['#rh', '#rf'].forEach(id => A.$(id).onchange = () => { live(); draw(); });
+        ['#rc', '#rv'].forEach(id => A.$(id).onchange = () => { live(); draw(); });
+        if (window.adaptable) window.adaptable.printers().then(list => { const sel = A.$('#rp'); if (!sel) return; list.forEach(p => { const o = document.createElement('option'); o.value = p.name; o.textContent = p.name; if (p.name === r.printer) o.selected = true; sel.appendChild(o); }); });
+        A.$('#rp').onchange = e => { r.printer = e.target.value; };
+        A.$('#r-save').onclick = () => { live(); saveSettings({ receipt: r }, 'Receipt saved.'); };
+        A.$('#r-test').onclick = () => { live(); A.printReceipt(sample, Object.assign({}, s, { receipt: r })); };
+      };
+      draw();
+    },
+    tax(el, s) {
+      el.innerHTML = '<div class="card" style="max-width:620px"><h3>VAT</h3><p class="muted">Prices are entered including VAT. When VAT is on, Adaptable works out the VAT inside each sale and shows it on receipts and reports.</p>' +
+        '<label class="switch"><input type="checkbox" id="v-on"' + (s.tax.vatRegistered ? ' checked' : '') + '><i></i> This business is registered for VAT</label>' +
+        '<label class="field" style="margin-top:14px;max-width:200px"><span>Standard rate %</span><input id="v-rate" type="text" value="' + s.tax.vatRate + '"></label>' +
+        '<p class="small muted">Products marked zero-rated or exempt never carry VAT. Change that per product on the Products screen. KRA eTIMS comes in a later update.</p>' +
+        '<button class="btn primary" id="v-save">Save</button></div>';
+      A.$('#v-save').onclick = () => saveSettings({ tax: { vatRegistered: A.$('#v-on').checked, vatRate: A.num(A.$('#v-rate').value) } });
+    },
+    async users(el) {
+      const users = await A.call('listUsers');
+      const me = A.state.user;
+      el.innerHTML = '<div class="row" style="margin-bottom:12px"><p class="muted grow" style="margin:0">Cashiers sell, count stock and confirm transfers. Accountants also receive deliveries, manage products and see reports. Admins approve stock changes and change settings.</p><button class="btn primary" id="u-add">' + A.icon('plus') + ' Add staff</button></div>' +
+        '<div class="card" style="padding:6px 8px"><table class="t"><tr><th>Name</th><th>Role</th><th>Email</th><th>Status</th><th></th></tr>' +
+        users.map(u => '<tr><td><span class="avatar" style="margin-right:8px">' + A.esc(A.initials(u.name)) + '</span>' + A.esc(u.name) + '</td><td style="text-transform:capitalize">' + A.esc(u.role) + '</td><td class="small">' + A.esc(u.email || '') + '</td><td>' + (u.active ? '<span class="pill ok">Active</span>' : '<span class="pill">Off</span>') + '</td>' +
+          '<td class="right">' + ((u.role !== 'owner' || me.role === 'owner') ? '<button class="btn small" data-edit="' + u.id + '">Edit</button>' : '') + '</td></tr>').join('') + '</table></div>';
+      const roles = me.role === 'owner' ? ['cashier', 'accountant', 'admin', 'owner'] : ['cashier', 'accountant', 'admin'];
+      const form = u => {
+        const m = A.modal('<div class="mh"><h2>' + (u ? 'Edit ' + A.esc(u.name) : 'Add staff') + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
+          (u ? '' : '<label class="field"><span>Name</span><input id="u-name" type="text" autofocus></label>') +
+          '<label class="field"><span>Role</span><select id="u-role">' + roles.map(r => '<option value="' + r + '"' + (u && u.role === r ? ' selected' : '') + '>' + r[0].toUpperCase() + r.slice(1) + '</option>').join('') + '</select></label>' +
+          '<label class="field"><span>Email (for approvals later)</span><input id="u-email" type="email" value="' + A.esc(u ? u.email || '' : '') + '"></label>' +
+          '<label class="field"><span>' + (u ? 'New PIN (leave empty to keep)' : 'PIN (4 to 8 digits)') + '</span><input id="u-pin" type="password" inputmode="numeric" maxlength="8"></label>' +
+          (u && u.id !== me.id ? '<label class="switch"><input type="checkbox" id="u-active"' + (u.active ? ' checked' : '') + '><i></i> Can sign in</label>' : '') +
+          '<div class="row end" style="margin-top:16px"><button class="btn" data-close>Cancel</button><button class="btn primary" data-save>Save</button></div>');
+        m.querySelector('[data-save]').onclick = async () => {
+          const pin = A.$('#u-pin').value;
+          const r = u ? await A.try('updateUser', Object.assign({ id: u.id, role: A.$('#u-role').value, email: A.$('#u-email').value }, pin ? { pin } : {}, A.$('#u-active') ? { active: A.$('#u-active').checked } : {}))
+            : await A.try('addUser', { name: A.$('#u-name').value, role: A.$('#u-role').value, email: A.$('#u-email').value, pin });
+          if (r) { A.closeModal(); A.toast('Saved.', 'ok'); A.go('settings'); }
+        };
+      };
+      A.$('#u-add').onclick = () => form(null);
+      A.$$('[data-edit]').forEach(b => b.onclick = () => form(users.find(u => u.id === b.dataset.edit)));
+    },
+    branches(el) {
+      el.innerHTML = '<div class="card" style="max-width:620px"><h3>Branches</h3><table class="t">' + A.state.branches.map(b => '<tr><td><b>' + A.esc(b.name) + '</b></td><td class="small muted">Receipts start with ' + A.esc(b.code) + '-</td><td>' + (b.id === A.branchId() ? '<span class="pill info">This computer</span>' : '') + '</td></tr>').join('') + '</table>' +
+        '<div class="row" style="margin-top:14px"><input id="br-name" type="text" placeholder="New branch name" class="grow" style="width:auto"><button class="btn primary" id="br-add">Add branch</button></div>' +
+        '<p class="small muted">To run a branch on its own computer, link this computer in the Cloud tab, then make a join code for that branch.</p></div>';
+      A.$('#br-add').onclick = async () => { if (await A.try('addBranch', { name: A.$('#br-name').value }) !== null) { A.state.branches = await A.call('listBranches'); A.toast('Branch added.', 'ok'); A.go('settings'); } };
+    },
+    licence(el, s) {
+      const l = s.licence || {};
+      const head = {
+        trial: ['info', 'Free trial', 'Your trial has ' + l.daysLeft + ' day' + (l.daysLeft === 1 ? '' : 's') + ' left (until ' + A.esc(l.expires) + ').'],
+        trial_over: ['out', 'Trial ended', 'Your free trial ended on ' + A.esc(l.expires) + '. Everything keeps working; please add a licence.'],
+        active: ['ok', 'Licensed', 'Licensed to <b>' + A.esc(l.company) + '</b> · ' + A.esc(l.plan) + ' · ' + l.branches + ' branch' + (l.branches > 1 ? 'es' : '') + ' · until ' + A.esc(l.expires) + '.'],
+        expiring: ['low', 'Renew soon', 'Licensed to <b>' + A.esc(l.company) + '</b> until ' + A.esc(l.expires) + ' (' + l.daysLeft + ' days left).'],
+        expired: ['out', 'Licence ended', 'The licence for <b>' + A.esc(l.company) + '</b> ended on ' + A.esc(l.expires) + '. Everything keeps working; please renew.']
+      }[l.state] || ['', '', ''];
+      el.innerHTML = '<div class="card" style="max-width:620px"><h3>Licence</h3><p><span class="pill ' + head[0] + '">' + head[1] + '</span></p><p>' + head[2] + '</p>' +
+        '<p class="small muted">Adaptable never stops your tills because of the licence. It only reminds you.</p>' +
+        (A.state.user.role === 'owner' ? '<label class="field"><span>Licence code from your Adaptable seller</span><textarea id="lic" rows="3" style="width:100%;font-family:monospace" placeholder="ADL1...."></textarea></label><button class="btn primary" id="lic-save">Add licence</button>'
+          : '<p class="muted">Only the owner can add a licence.</p>') + '</div>';
+      const b = A.$('#lic-save');
+      if (b) b.onclick = async () => { if (await A.try('setLicence', { code: A.$('#lic').value })) { A.toast('Licence added.', 'ok'); A.state.settings = await A.call('publicSettings'); A.licenceChip(); A.go('settings'); } };
+    },
+    async pay(el) {
+      const c = await A.call('mpesaConfig');
+      const unused = await A.call('mpesaUnused');
+      const v = (k, d) => A.esc(c[k] != null && c[k] !== '' ? c[k] : (d || ''));
+      const sel = (id, opts, cur) => '<select id="' + id + '">' + opts.map(o => '<option value="' + o[0] + '"' + (o[0] === cur ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>';
+      el.innerHTML = '<div class="card" style="max-width:680px"><h3>M-Pesa payment prompts</h3>' +
+        '<p class="muted">The till sends a prompt to the customer\'s phone; they enter their PIN and the sale completes by itself once Safaricom confirms. You need a Paybill or Till number with M-Pesa Express (STK push) switched on, and keys from the Safaricom developer portal (Daraja). Start with the sandbox keys to try it.</p>' +
+        '<p class="small muted">These keys stay on this computer only. Set up each branch computer that takes M-Pesa.</p>' +
+        (c.configured ? '<p><span class="pill ok">Set up</span> ' + (c.env === 'production' ? 'Live' : 'Sandbox (test money)') + ' · short code ' + A.esc(c.shortcode) + '</p>' : '') +
+        '<div class="row"><label class="field grow"><span>Mode</span>' + sel('m-env', [['sandbox', 'Sandbox (testing)'], ['production', 'Live']], c.env || 'sandbox') + '</label>' +
+        '<label class="field grow"><span>Money goes to</span>' + sel('m-type', [['paybill', 'Paybill'], ['till', 'Till (Buy Goods)']], c.type || 'paybill') + '</label></div>' +
+        '<div class="row"><label class="field grow"><span>Business short code</span><input id="m-sc" inputmode="numeric" value="' + v('shortcode') + '"></label>' +
+        '<label class="field grow"><span>Till number (Buy Goods only)</span><input id="m-till" inputmode="numeric" value="' + v('till') + '"></label></div>' +
+        '<label class="field"><span>Consumer key</span><input id="m-key" type="password" autocomplete="off" placeholder="' + (c.configured ? 'Saved (ends ' + A.esc(c.consumerKeyEnd) + '). Leave empty to keep' : '') + '"></label>' +
+        '<label class="field"><span>Consumer secret</span><input id="m-sec" type="password" autocomplete="off" placeholder="' + (c.hasSecret ? 'Saved. Leave empty to keep' : '') + '"></label>' +
+        '<label class="field"><span>Passkey</span><input id="m-pk" type="password" autocomplete="off" placeholder="' + (c.hasPasskey ? 'Saved. Leave empty to keep' : '') + '"></label>' +
+        '<label class="field"><span>Callback address (https)</span><input id="m-cb" value="' + v('callbackUrl', c.suggestedCallback) + '" placeholder="https://your-cloud-address/mpesa/callback/..."></label>' +
+        '<p class="small muted" style="margin-top:-6px">Safaricom sends payment results here. The till does not depend on it: it asks Safaricom directly. Once your cloud is online, use its address.</p>' +
+        '<label class="field"><span>Account reference on the customer\'s phone (up to 12 letters)</span><input id="m-ref" maxlength="12" value="' + v('accountRef', (A.state.settings.company.name || '').replace(/[^A-Za-z0-9 ]/g, '').slice(0, 12)) + '"></label>' +
+        '<div class="row end">' + (c.configured ? '<button class="btn danger" id="m-del">Remove</button><span class="grow"></span>' : '') + '<button class="btn primary" id="m-save">Save</button></div></div>' +
+        (unused.length ? '<div class="card" style="max-width:680px;margin-top:16px"><h3>Paid prompts not used for a sale</h3><p class="muted">The customer paid but the sale was not finished, for example because the app was closed. On the Sell screen, ring up the same items, choose M-Pesa, and pick the payment from the list.</p><table class="t"><tr><th>When</th><th>Phone</th><th class="num">Amount</th><th>Request</th></tr>' +
+          unused.map(u => '<tr><td>' + A.time(u.at) + '</td><td>' + A.esc(u.phone) + '</td><td class="num">' + A.money(u.amountCents) + '</td><td class="small">' + A.esc(u.checkoutId) + '</td></tr>').join('') + '</table></div>' : '');
+      A.$('#m-save').onclick = async () => {
+        const r = await A.try('mpesaSave', { env: A.$('#m-env').value, type: A.$('#m-type').value, shortcode: A.$('#m-sc').value, till: A.$('#m-till').value,
+          consumerKey: A.$('#m-key').value, consumerSecret: A.$('#m-sec').value, passkey: A.$('#m-pk').value, callbackUrl: A.$('#m-cb').value, accountRef: A.$('#m-ref').value });
+        if (r) { A.toast('M-Pesa prompts are set up on this computer.', 'ok'); A.go('settings'); }
+      };
+      const d = A.$('#m-del');
+      if (d) d.onclick = async () => { if (await A.confirm('Remove M-Pesa keys from this computer?', 'The till goes back to typing M-Pesa codes by hand.', 'Remove') && await A.try('mpesaClear') !== null) A.go('settings'); };
+    },
+    async cloud(el) {
+      const st = await A.call('syncStatus');
+      const me = A.state.user;
+      const users = await A.call('listUsers');
+      const meRow = users.find(u => u.id === me.id) || {};
+      const webPw = '<div class="card" style="max-width:620px;margin-top:16px"><h3>Owner website</h3>' +
+        '<p class="muted">Approve requests and see every branch from a browser or phone. You sign in with your email' + (meRow.email ? ' (<b>' + A.esc(meRow.email) + '</b>)' : '') + ' and this password. Approval emails also go to that address.</p>' +
+        (meRow.email ? '' : '<p class="warn">Add your email first: Settings, Staff, Edit.</p>') +
+        '<div class="row"><input id="wp" type="password" placeholder="' + (meRow.webPassword ? 'New password (8 or more characters)' : 'Password (8 or more characters)') + '" class="grow" style="width:auto" autocomplete="new-password"><button class="btn primary" id="wp-save">' + (meRow.webPassword ? 'Change password' : 'Set password') + '</button></div>' +
+        (st.linked ? '<p class="small muted">Website: <b>' + A.esc(st.cloudUrl) + '</b></p>' : '') + '</div>';
+      if (!st.linked) {
+        el.innerHTML = '<div class="card" style="max-width:620px"><h3>Link to the Adaptable cloud</h3>' +
+          '<p class="muted">Linking lets each branch run on its own computer: stock moves between branches with confirmation, and you approve requests from anywhere. This computer keeps working when the internet is down and catches up later.</p>' +
+          (me.role !== 'owner' ? '<p class="warn">Only the owner can link the business.</p>' :
+            '<label class="field"><span>Cloud address</span><input id="c-url" type="text" value="http://127.0.0.1:8787"></label>' +
+            '<label class="field"><span>Company key (from your Adaptable seller)</span><input id="c-key" type="text" placeholder="ADP-XXXX-XXXX-XXXX-XXXX" autocomplete="off"></label>' +
+            '<label class="field"><span>Which branch is this computer at?</span><select id="c-br">' + A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === A.branchId() ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('') + '</select></label>' +
+            '<label class="field"><span>Name for this computer (optional)</span><input id="c-name" type="text" maxlength="60" placeholder="e.g. Kamakis till"></label>' +
+            '<p class="small muted">After linking, this computer sells and moves stock only for that branch. Each other branch gets its own computer with a join code.</p>' +
+            '<button class="btn primary" id="c-go">Link this computer</button>') + '</div>' + (A.isApprover(me) ? webPw : '');
+        const go = A.$('#c-go');
+        if (go) go.onclick = async () => {
+          go.disabled = true; go.textContent = 'Linking and copying your business up…';
+          const r = await A.try('cloudActivate', { cloudUrl: A.$('#c-url').value, companyKey: A.$('#c-key').value, branchId: A.$('#c-br').value, deviceName: A.$('#c-name').value });
+          go.disabled = false; go.textContent = 'Link this computer';
+          if (r) { A.toast('Linked. This computer is ' + r.branchName + '.', 'ok'); await A.relinked(); }
+        };
+      } else {
+        const others = A.state.branches.filter(b => b.id !== st.branchId);
+        el.innerHTML = '<div class="card" style="max-width:620px"><h3>Cloud</h3><table class="t">' +
+          '<tr><td>This computer</td><td><b>' + A.esc(st.branchName) + '</b></td></tr>' +
+          '<tr><td>Last sync</td><td>' + (st.lastSyncAt ? A.time(st.lastSyncAt) : 'Not yet') + '</td></tr>' +
+          '<tr><td>Changes waiting to go up</td><td>' + st.waiting + '</td></tr>' +
+          (st.lastError ? '<tr><td>Problem</td><td class="warn">' + A.esc(st.lastError) + '</td></tr>' : '') + '</table>' +
+          '<div class="row" style="margin-top:12px"><button class="btn" id="c-sync">' + A.icon('check') + ' Sync now</button></div></div>' +
+          (A.isApprover(me) ? '<div class="card" style="max-width:620px;margin-top:16px"><h3>Add a computer for another branch</h3>' +
+            '<p class="muted">Make a code here, then on the new computer install Adaptable and choose "Join with a code" on the first screen. A code works once, for 48 hours. Making a code for a branch that already has a computer replaces that computer when the new one joins.</p>' +
+            (others.length ? others.map(b => '<div class="row" style="margin-bottom:8px"><span class="grow"><b>' + A.esc(b.name) + '</b></span><button class="btn" data-jc="' + b.id + '">Make join code</button></div>').join('') : '<p class="muted">Add the branch first in the Branches tab.</p>') +
+            '<div id="jc-out"></div></div>' + webPw : '');
+        A.$('#c-sync').onclick = async () => { const r = await A.try('syncNow'); if (r) { A.toast(r.lastError ? r.lastError : 'Up to date.', r.lastError ? 'err' : 'ok'); A.go('settings'); } };
+        A.$$('[data-jc]').forEach(b => b.onclick = async () => {
+          const r = await A.try('cloudJoinCode', { branchId: b.dataset.jc });
+          if (r) A.$('#jc-out').innerHTML = '<div class="card" style="margin-top:10px;background:var(--panel-2)"><p style="margin:0">Join code for <b>' + A.esc(r.branch) + '</b></p><p class="code-big" style="margin:6px 0">' + A.esc(r.code) + '</p>' +
+            '<p class="small muted" style="margin:0">Works once, until ' + A.time(r.expiresAt) + '.' + (r.replaces ? ' The computer now linked to ' + A.esc(r.branch) + ' stops syncing when the new one joins.' : '') + '</p></div>';
+        });
+      }
+      if (st.linked && A.isApprover(me)) {
+        const w = A.state.settings.website || {};
+        const feedUrl = st.cloudUrl + '/feed/' + (w.feedId || '') + '.json';
+        const card = document.createElement('div');
+        card.className = 'card'; card.style.cssText = 'max-width:620px;margin-top:16px';
+        card.innerHTML = '<h3>Your website</h3><p class="muted">Your website can show your products with today\'s prices and whether each is in stock. Quantities and buying prices are never shown. Products without a price are left out.</p>' +
+          '<label class="switch" style="margin-bottom:10px"><input type="checkbox" id="wf-on"' + (w.feed ? ' checked' : '') + '><i></i> Share my product list with my website</label>' +
+          '<label class="field"><span>Count stock at</span><select id="wf-br"><option value="">Any branch</option>' + A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === w.branchId ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('') + '</select></label>' +
+          '<button class="btn primary" id="wf-save">Save</button>' +
+          (w.feed && w.feedId ? '<p class="small" style="margin-top:12px">Product list address: <b style="word-break:break-all">' + A.esc(feedUrl) + '</b><br><span class="muted">Updates within a minute of each sync. Your website reads it from here once the cloud is online.</span></p>' : '');
+        el.appendChild(card);
+        A.$('#wf-save').onclick = async () => { if (await saveSettings({ website: { feed: A.$('#wf-on').checked, branchId: A.$('#wf-br').value } }, 'Website setting saved.')) A.go('settings'); };
+      }
+      const wp = A.$('#wp-save');
+      if (wp) wp.onclick = async () => { if (await A.try('setWebPassword', { password: A.$('#wp').value }) !== null) { A.toast('Website password saved.', 'ok'); A.go('settings'); } };
+    },
+    backup(el) {
+      el.innerHTML = '<div class="card" style="max-width:620px"><h3>Backups</h3><p class="muted">Adaptable saves every sale to this computer the moment it happens, and keeps an automatic copy each day for the last 30 days.</p>' +
+        '<p>Save an extra copy to a USB drive or another folder at least once a week.</p>' +
+        (window.adaptable ? '<button class="btn primary" id="bk">Save a backup copy</button>' : '<p class="warn">Backups work in the desktop app.</p>') +
+        '<p class="small muted" style="margin-top:14px">Online backup to the Adaptable cloud comes in a later update.</p></div>';
+      const b = A.$('#bk'); if (b) b.onclick = async () => { const r = await window.adaptable.backupNow(); if (r && r.ok) A.toast('Backup saved to ' + r.path, 'ok'); };
+    },
+    async log(el) {
+      const rows = await A.call('auditLog', { limit: 400 });
+      el.innerHTML = '<div class="card" style="padding:6px 8px"><table class="t small"><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr>' +
+        rows.map(r => '<tr><td class="nowrap">' + A.time(r.at) + '</td><td>' + A.esc(r.user || '') + '</td><td>' + A.esc(r.action) + '</td><td class="muted">' + A.esc(r.detail || '') + '</td></tr>').join('') + '</table></div>';
+    }
+  };
+})();

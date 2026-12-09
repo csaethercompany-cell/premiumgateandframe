@@ -1,0 +1,162 @@
+'use strict';
+/* The only door between the screens and the business rules.
+ * The screen sends a method name and arguments; this file keeps who is signed in, so a screen
+ * can never act as someone else. Methods not listed here cannot be called at all. */
+const { createService } = require('./service');
+const { createImporter } = require('./importer');
+const { createSyncClient } = require('./sync');
+const { createMpesa } = require('./mpesa');
+
+/* Methods anyone may call before signing in. */
+const PUBLIC = {
+  publicSettings: s => s.publicSettings(),
+  listUsersForLogin: s => s.listUsersForLogin(),
+  listBranches: s => s.listBranches()
+};
+const APPROVER_ROLES = ['owner', 'admin'];
+function needRole(a, roles, what) { if (roles.indexOf(a.role) < 0) { const e = new Error('Only ' + roles.join(' or ') + ' users can ' + what + '.'); e.userError = true; throw e; } }
+
+/* Methods that need a signed-in user: fn(service, actor, args). */
+const SIGNED_IN = {
+  me: (s, a) => ({ id: a.id, name: a.name, role: a.role, tourDone: !!a.tour_done }),
+  updateSettings: (s, a, x) => s.updateSettings(a, x),
+  addBranch: (s, a, x) => s.addBranch(a, x),
+  listUsers: (s, a) => s.listUsers(a),
+  addUser: (s, a, x) => s.addUser(a, x),
+  updateUser: (s, a, x) => s.updateUser(a, x),
+  markTourDone: (s, a) => s.markTourDone(a),
+  resetTour: (s, a) => s.resetTour(a),
+  listProducts: (s, a, x) => s.listProducts(x),
+  productDetail: (s, a, x) => s.productDetail(x && x.code),
+  upsertProduct: (s, a, x) => s.upsertProduct(a, x),
+  listSuppliers: s => s.listSuppliers(),
+  addSupplier: (s, a, x) => s.addSupplier(a, x),
+  openBatches: (s, a, x) => s.openBatches(x.code, x.branchId),
+  addOpeningStock: (s, a, x) => s.addOpeningStock(a, x),
+  createPO: (s, a, x) => s.createPO(a, x),
+  listPOs: s => s.listPOs(),
+  cancelPO: (s, a, x) => s.cancelPO(a, x && x.id),
+  receiveGoods: (s, a, x) => s.receiveGoods(a, x),
+  quote: (s, a, x) => s.quote(x && x.lines),
+  completeSale: (s, a, x) => s.completeSale(a, x),
+  getSale: (s, a, x) => s.getSale(x && x.id),
+  listSales: (s, a, x) => s.listSales(x),
+  requestAdjustment: (s, a, x) => s.requestAdjustment(a, x),
+  requestTransfer: (s, a, x) => s.requestTransfer(a, x),
+  requestVoid: (s, a, x) => s.requestVoid(a, x),
+  listRequests: (s, a, x) => s.listRequests(x),
+  decide: (s, a, x) => s.decide(a, x),
+  cancelRequest: (s, a, x) => s.cancelRequest(a, x && x.id),
+  listTransfers: (s, a, x) => s.listTransfers(x),
+  receiveTransfer: (s, a, x) => s.receiveTransfer(a, x),
+  resolveShortfall: (s, a, x) => s.resolveShortfall(a, x),
+  addExpense: (s, a, x) => s.addExpense(a, x),
+  listExpenses: s => s.listExpenses(),
+  stockValuation: s => s.stockValuation(),
+  expiryReport: (s, a, x) => s.expiryReport(x),
+  inTransit: s => s.inTransit(),
+  profitAndLoss: (s, a, x) => s.profitAndLoss(x),
+  auditLog: (s, a, x) => s.auditLog(a, x && x.limit),
+  setWebPassword: (s, a, x) => s.setWebPassword(a, x),
+  setLicence: (s, a, x) => s.setLicence(a, x)
+};
+
+/* opts.autoSync: sync with the cloud every 20 seconds and soon after each change.
+ * opts.onEvents(list): called with news from other computers (transfers on the way, decisions). */
+function createApi(db, opts) {
+  const o = opts || {};
+  const mpesa = createMpesa(db, { fetch: o.mpesaFetch });
+  const service = createService(db, Object.assign({}, o, { useMpesa: mpesa.useForSale }));
+  const importer = createImporter(service, db);
+  const cloud = createSyncClient(db, service);
+  let sessionUserId = null;
+  let events = [], soon = null;
+
+  function syncAndReport() {
+    return cloud.syncNow().then(r => {
+      if (r && r.events && r.events.length) { events = events.concat(r.events).slice(-50); if (o.onEvents) o.onEvents(r.events); }
+      return r;
+    });
+  }
+  function syncSoon() {
+    if (!o.autoSync || soon || !db.get('SELECT 1 AS x FROM sync_outbox LIMIT 1') || !cloud.status().linked) return;
+    soon = setTimeout(() => { soon = null; syncAndReport().catch(() => { /* shown as the sync status */ }); }, 1500);
+  }
+  if (o.autoSync) setInterval(() => { if (cloud.status().linked) syncAndReport().catch(() => {}); }, 20000).unref();
+  function status() {
+    const st = cloud.status();
+    if (st.linked) { const b = db.get('SELECT name FROM branches WHERE id=?', [st.branchId]); st.branchName = b ? b.name : ''; }
+    return st;
+  }
+
+  function actor() {
+    const u = sessionUserId && service.userById(sessionUserId);
+    if (!u || !u.active) { sessionUserId = null; throw new service.UserError('Please sign in.'); }
+    return u;
+  }
+
+  const handlers = Object.assign({}, PUBLIC, {
+    setup: (s, x) => { const r = s.setup(x); sessionUserId = r.ownerId; return r; },
+    login: (s, x) => { const r = s.login(x.userId, x.pin); if (r.ok) sessionUserId = r.user.id; return r; },
+    logout: () => { sessionUserId = null; return true; },
+    /* An admin at the till approves with their own PIN, without the cashier signing out. */
+    approveWithPin: (s, x) => {
+      const admin = s.approverByPin(String(x.pin || ''));
+      if (!admin) throw new s.UserError('That PIN does not belong to an owner or admin.');
+      return s.decide(admin, { requestId: x.requestId, approve: x.approve !== false, note: x.note });
+    },
+    previewCsv: (s, x) => { actor(); return importer.previewProducts(importer.fromCsv(x.text)); },
+    importCsv: (s, x) => importer.importCsv(actor(), x.text),
+    previewLegacy: (s, x) => { actor(); return importer.previewLegacy(x.data); },
+    importLegacy: (s, x) => importer.importLegacy(actor(), x.data),
+    exportCatalogue: () => { actor(); return importer.exportCatalogue(); },
+    previewCatalogue: (s, x) => { actor(); return importer.previewCatalogue(x.base64); },
+    importCatalogue: (s, x) => importer.importCatalogue(actor(), x.base64, { look: !!x.look }),
+    /* Which branch this computer serves, if it is linked to the cloud. Needed before sign-in. */
+    deviceInfo: () => { const st = cloud.status(); return { linked: st.linked, branchId: st.linked ? st.branchId : null }; },
+    /* A fresh computer joins an existing business with a code. */
+    cloudJoin: (s, x) => cloud.join({ cloudUrl: x.cloudUrl, code: x.code, deviceName: x.deviceName }).then(() => status()),
+    syncStatus: () => { actor(); return status(); },
+    syncNow: () => { actor(); return syncAndReport().then(() => status()); },
+    /* News from other computers since the screen last asked. */
+    takeEvents: () => { actor(); const e = events; events = []; return e; },
+    cloudActivate: (s, x) => { const a = actor(); needRole(a, ['owner'], 'link the business to the cloud');
+      return cloud.activate({ cloudUrl: x.cloudUrl, companyKey: x.companyKey, branchId: x.branchId, deviceName: x.deviceName }).then(() => status()); },
+    mpesaConfig: () => { const a = actor(); needRole(a, APPROVER_ROLES, 'see payment settings');
+      const c = mpesa.publicConfig(); const li = cloud.status();
+      c.suggestedCallback = li.linked && /^https:/.test(li.cloudUrl) ? li.cloudUrl + '/mpesa/callback/' + li.companyId : ''; return c; },
+    mpesaSave: (s, x) => { const a = actor(); needRole(a, APPROVER_ROLES, 'change payment settings'); const r = mpesa.saveConfig(x); s.auditNote(a, 'mpesa.settings', null); return r; },
+    mpesaClear: () => { const a = actor(); needRole(a, APPROVER_ROLES, 'change payment settings'); return mpesa.clearConfig(); },
+    mpesaReady: () => { actor(); return mpesa.publicConfig().configured; },
+    mpesaPush: (s, x) => { actor(); return mpesa.push({ phone: x.phone, amountCents: x.amountCents, accountRef: x.accountRef }); },
+    mpesaCheck: (s, x) => { actor(); return mpesa.check(x.checkoutId); },
+    /* Paid prompts not yet used for a sale (for example the till was closed before finishing). */
+    mpesaUnused: () => { actor(); return db.all("SELECT checkout_id AS checkoutId, amount_cents AS amountCents, phone, created_at AS at FROM mpesa_requests WHERE status='paid' AND sale_id IS NULL ORDER BY created_at DESC LIMIT 20"); },
+    cloudJoinCode: (s, x) => { const a = actor(); needRole(a, APPROVER_ROLES, 'link computers'); return cloud.joinCode(x.branchId); }
+  });
+
+  /* Returns {ok:true, value} or {ok:false, error}, or a promise of that for actions that talk to
+   * the cloud. Errors meant for people keep their message; anything unexpected is reported plainly and logged. */
+  function failed(method, e) {
+    if (e && e.userError) return { ok: false, error: e.message };
+    console.error('[adaptable] ' + method + ' failed:', e);
+    return { ok: false, error: 'Something went wrong and nothing was saved. Details: ' + (e && e.message) };
+  }
+  function call(method, args) {
+    try {
+      let value;
+      if (Object.prototype.hasOwnProperty.call(SIGNED_IN, method)) value = SIGNED_IN[method](service, actor(), args || {});
+      else if (Object.prototype.hasOwnProperty.call(handlers, method)) value = handlers[method](service, args || {});
+      else return { ok: false, error: 'Unknown action: ' + method };
+      if (value && typeof value.then === 'function') return value.then(v => ({ ok: true, value: v }), e => failed(method, e));
+      syncSoon();
+      return { ok: true, value };
+    } catch (e) {
+      return failed(method, e);
+    }
+  }
+
+  return { call, service, importer, cloud, signedInUserId: () => sessionUserId };
+}
+
+module.exports = { createApi };
