@@ -32,14 +32,20 @@ const TABLES = {
   requests: { pk: ['id'] },
   transfers: { pk: ['id'] },
   transfer_lines: { pk: ['transfer_id', 'line_no'] },
-  expenses: { pk: ['id'] }
+  expenses: { pk: ['id'] },
+  customers: { pk: ['id'] },
+  sale_payments: { pk: ['sale_id', 'line_no'] },
+  customer_payments: { pk: ['id'] },
+  returns: { pk: ['id'] },
+  return_lines: { pk: ['return_id', 'line_no'] },
+  shifts: { pk: ['id'] }
 };
 /* Order used when copying everything up for the first time, parents before children. */
 const ORDER = Object.keys(TABLES);
 
 /* Names that must be unique. If two computers each add "Bamburi" while offline, the row with the
  * larger id gets a short tag added to its name, on every copy, so nothing is lost or refused. */
-const UNIQUE_NAMES = { branches: ['name', 'code'], users: ['name'], suppliers: ['name'] };
+const UNIQUE_NAMES = { branches: ['name', 'code'], users: ['name'], suppliers: ['name'], customers: ['name'] };
 
 const colCache = new WeakMap();
 function columns(db, tbl) {

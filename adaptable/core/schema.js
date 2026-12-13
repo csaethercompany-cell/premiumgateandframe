@@ -11,7 +11,7 @@
  *    the cloud sync arrives in Phase 2. Human numbers (receipt numbers) are separate.
  *  - Money is whole cents. Quantities are REAL rounded to 3 decimals.
  */
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 const SCHEMA = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -178,7 +178,66 @@ const V4 = `ALTER TABLE batches ADD COLUMN expires_on TEXT;`;
 /* V5: each person's own look (mode and animations), and staff who asked for an account themselves. */
 const V5 = `ALTER TABLE users ADD COLUMN ui_prefs TEXT;
 ALTER TABLE users ADD COLUMN signup_pending INTEGER NOT NULL DEFAULT 0;`;
-const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5 };
+/* V6: customers and credit, split payments, returns, held sales, shifts (Z report), wholesale prices.
+ * Three CHECK lists get one more allowed value each. SQLite cannot alter a CHECK in place, so the stored
+ * table definition is edited in one transaction (the documented writable_schema procedure). Only lists
+ * are widened, so every existing row still passes, and no data is rewritten. */
+function widenCheck(db, table, before, after) {
+  const row = db.get("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", [table]);
+  if (row.sql.indexOf(before) < 0) throw new Error('Unexpected definition of ' + table);
+  const v = db.get('PRAGMA schema_version').schema_version;
+  db.run('PRAGMA writable_schema=ON');
+  db.run("UPDATE sqlite_master SET sql=? WHERE type='table' AND name=?", [row.sql.replace(before, after), table]);
+  db.run('PRAGMA schema_version=' + (v + 1));
+  db.run('PRAGMA writable_schema=OFF');
+}
+function V6(db) {
+  widenCheck(db, 'movements', "'transfer_return','import')", "'transfer_return','import','return')");
+  widenCheck(db, 'sales', "payment IN ('cash','mpesa','card','bank','credit')", "payment IN ('cash','mpesa','card','bank','credit','split')");
+  widenCheck(db, 'requests', "kind IN ('adjust','transfer','void')", "kind IN ('adjust','transfer','void','return')");
+  db.sql.exec(`
+ALTER TABLE products ADD COLUMN wholesale_price_cents INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sales ADD COLUMN customer_id TEXT;
+CREATE TABLE customers (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, phone TEXT, email TEXT, note TEXT,
+  price_list TEXT NOT NULL DEFAULT 'retail' CHECK (price_list IN ('retail','wholesale')),
+  credit_limit_cents INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
+);
+CREATE TABLE sale_payments (
+  sale_id TEXT NOT NULL REFERENCES sales(id), line_no INTEGER NOT NULL,
+  method TEXT NOT NULL CHECK (method IN ('cash','mpesa','card','bank','credit')),
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0), ref TEXT,
+  PRIMARY KEY (sale_id, line_no)
+);
+CREATE TABLE customer_payments (
+  id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, at TEXT NOT NULL,
+  customer_id TEXT NOT NULL REFERENCES customers(id), branch_id TEXT NOT NULL REFERENCES branches(id),
+  method TEXT NOT NULL CHECK (method IN ('cash','mpesa','card','bank')), amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  ref TEXT, user_id TEXT
+);
+CREATE TABLE returns (
+  id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, at TEXT NOT NULL,
+  sale_id TEXT NOT NULL REFERENCES sales(id), branch_id TEXT NOT NULL REFERENCES branches(id), request_id TEXT,
+  refund_method TEXT NOT NULL CHECK (refund_method IN ('cash','mpesa','card','bank','credit')),
+  refund_cents INTEGER NOT NULL, vat_cents INTEGER NOT NULL, cost_cents INTEGER NOT NULL, user_id TEXT
+);
+CREATE TABLE return_lines (
+  return_id TEXT NOT NULL REFERENCES returns(id), line_no INTEGER NOT NULL, sale_line_no INTEGER NOT NULL,
+  product_code TEXT NOT NULL, qty REAL NOT NULL CHECK (qty > 0),
+  refund_cents INTEGER NOT NULL, vat_cents INTEGER NOT NULL, cost_cents INTEGER NOT NULL,
+  PRIMARY KEY (return_id, line_no)
+);
+CREATE TABLE held_sales (id TEXT PRIMARY KEY, at TEXT NOT NULL, branch_id TEXT NOT NULL, user_id TEXT, label TEXT, data TEXT NOT NULL);
+CREATE TABLE shifts (
+  id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, branch_id TEXT NOT NULL REFERENCES branches(id),
+  opened_at TEXT NOT NULL, opened_by TEXT, float_cents INTEGER NOT NULL DEFAULT 0,
+  closed_at TEXT, closed_by TEXT, counted_cents INTEGER, expected_cents INTEGER, note TEXT, report TEXT
+);
+CREATE INDEX returns_sale ON returns(sale_id);
+CREATE INDEX sales_customer ON sales(customer_id);
+`);
+}
+const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6 };
 
 /* Runs after every open: (re)creates the triggers that record changes for the cloud. */
 function prepare(db) { require('./sync').installTriggers(db); }

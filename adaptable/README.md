@@ -114,3 +114,13 @@ The product is now shown as **Liquid** (data still lives in the `Adaptable` fold
 | `main.js`, `preload.js` | Desktop app: window, printing, backups, file picking |
 | `ui/` | Screens: setup wizard, sign-in, sell, stock, deliveries, transfers, approvals, reports, settings |
 | `test/` | Tests (`npm test`) |
+
+## Standard till functions (0.7)
+
+- **Customers** (new screen): name, phone, retail or wholesale prices, credit limit (admin only), statement with running balance, receive payment, print statement.
+- **Wholesale prices**: each product can have a wholesale price; wholesale customers get it automatically at the till.
+- **Split payments**: the Split button divides one sale across cash, M-Pesa, card, bank and credit; the parts must equal the total exactly.
+- **Credit needs a saved customer**, and a sale that would pass the credit limit is stopped.
+- **Hold and pick up** a sale (kept on this computer).
+- **Returns and refunds** from Recent sales: choose quantities, refund method and reason. An admin approves (at once if an admin does it, or with an admin PIN at the till). Stock goes back into the batches it came from; profit and the Z report subtract the refund.
+- **Shifts and Z report**: open a shift with the cash float, close it with the counted cash. The Z report shows sales by payment, refunds, credit collected, voids, expected cash and the difference. Old Z reports are under Reports, Shifts.

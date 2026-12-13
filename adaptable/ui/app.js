@@ -6,6 +6,7 @@
 
   const NAV = [
     { id: 'sell', label: 'Sell', icon: 'sell', roles: ['owner', 'admin', 'accountant', 'cashier'] },
+    { id: 'customers', label: 'Customers', icon: 'users', roles: ['owner', 'admin', 'accountant', 'cashier'] },
     { id: 'stock', label: 'Stock', icon: 'stock', roles: ['owner', 'admin', 'accountant', 'cashier'] },
     { id: 'products', label: 'Products', icon: 'products', roles: ['owner', 'admin', 'accountant'] },
     { id: 'purchases', label: 'Deliveries', icon: 'purchases', roles: ['owner', 'admin', 'accountant'] },
@@ -14,7 +15,7 @@
     { id: 'reports', label: 'Reports', icon: 'reports', roles: ['owner', 'admin', 'accountant'] },
     { id: 'settings', label: 'Settings', icon: 'settings', roles: ['owner', 'admin'] }
   ];
-  const TITLES = { sell: 'Sell', stock: 'Stock', products: 'Products', purchases: 'Deliveries and orders', transfers: 'Transfers between branches', approvals: 'Approvals', reports: 'Reports', settings: 'Settings' };
+  const TITLES = { sell: 'Sell', customers: 'Customers', stock: 'Stock', products: 'Products', purchases: 'Deliveries and orders', transfers: 'Transfers between branches', approvals: 'Approvals', reports: 'Reports', settings: 'Settings' };
 
   /* This computer's branch. Kept on the computer, since each shop has its own computer. */
   A.branchId = function () {
@@ -148,6 +149,7 @@
       '<div class="main"><header class="topbar"><div class="ttl"><div class="title" id="title"></div><div class="subtitle" id="subtitle"></div></div><div class="sp"></div>' +
       '<button class="btn search-btn" id="searchBtn" data-tip="Search products, screens and actions from anywhere. Shortcut: Ctrl+K.">' + A.icon('search', 18) + '<span>Search</span><kbd>Ctrl K</kbd></button>' +
       '<button class="chip hidden" id="licChip"></button>' +
+      '<button class="chip shift hidden" id="shiftChip" data-tip="Open a shift with the cash in the drawer. Close it at the end of the day to count the cash and print the Z report."></button>' +
       '<button class="chip cloud hidden" id="cloudChip" title="Sync with the cloud now"></button>' +
       (A.isApprover(u) && A.state.branches.length > 1 && !A.state.device.linked
         ? '<label class="chip">Branch <select id="branchSel" style="border:0;background:transparent;padding:0 4px;font-weight:700;width:auto">' + A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === A.branchId() ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('') + '</select></label>'
@@ -163,6 +165,7 @@
     A.$('#brandBtn').onclick = () => A.openGuide();
     A.$('#guideBtn').onclick = () => A.openGuide();
     A.licenceChip();
+    if (A.shiftChip) A.shiftChip();
     const chip = A.$('#cloudChip');
     chip.onclick = async () => { chip.classList.add('busy'); await A.try('syncNow'); chip.classList.remove('busy'); if (A.cloudTick) A.cloudTick(); };
     const bs = A.$('#branchSel');
@@ -290,9 +293,10 @@
   };
 
   /* ---------- printing ---------- */
-  A.printReceipt = async function (sale, settings, opts) {
+  A.printReceipt = function (sale, settings, opts) { return A.printHtml(window.Receipt.render(sale, settings || A.state.settings, opts), settings); };
+  /* Prints any receipt-sized page (receipts, Z reports, statements) on the receipt printer. */
+  A.printHtml = async function (html, settings) {
     const s = settings || A.state.settings;
-    const html = window.Receipt.render(sale, s, opts);
     if (window.adaptable) {
       const r = await window.adaptable.print(html, { printer: s.receipt.printer, widthMm: s.receipt.width });
       if (!r.ok && r.reason && r.reason !== 'cancelled') A.toast('Printing failed: ' + r.reason, 'err');

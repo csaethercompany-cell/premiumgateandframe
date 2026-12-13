@@ -413,9 +413,12 @@ function createService(db, opts) {
     if (price < 0) fail('Price cannot be negative.');
     const vat = p.vatClass || 'standard';
     if (['standard', 'zero', 'exempt'].indexOf(vat) < 0) fail('Unknown VAT class.');
+    const wholesale = p.wholesalePrice === undefined || p.wholesalePrice === null || p.wholesalePrice === '' ? null : M.toCents(p.wholesalePrice);
+    if (wholesale !== null && wholesale < 0) fail('Wholesale price cannot be negative.');
     return db.tx(() => {
       const old = db.get('SELECT * FROM products WHERE code=?', [code]);
       if (old && old.price_cents !== price && APPROVERS.indexOf(actor.role) < 0) fail('Only an admin can change a selling price.');
+      if (old && wholesale !== null && old.wholesale_price_cents !== wholesale && APPROVERS.indexOf(actor.role) < 0) fail('Only an admin can change a selling price.');
       const vals = [name, clean(p.variant, 60), clean(p.category, 60), clean(p.unit, 20) || 'pcs', clean(p.barcode, 60) || null, price, vat,
         Math.max(0, M.qty(p.reorderLevel || 0)), Math.max(0, M.qty(p.reorderQty || 0)), clean(p.supplier, 80) || null, p.img || null,
         p.active === false ? 0 : 1, now()];
@@ -427,6 +430,7 @@ function createService(db, opts) {
         db.run('INSERT INTO products(name, variant, category, unit, barcode, price_cents, vat_class, reorder_level, reorder_qty, supplier, img, active, updated_at, code, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', vals.concat([code, now()]));
         audit(actor, 'product.add', code, { price });
       }
+      if (wholesale !== null) db.run('UPDATE products SET wholesale_price_cents=? WHERE code=?', [wholesale, code]);
       return code;
     });
   }
@@ -502,7 +506,7 @@ function createService(db, opts) {
     });
     return products.map(p => ({
       code: p.code, name: p.name, variant: p.variant, category: p.category, unit: p.unit, barcode: p.barcode,
-      price: p.price_cents / 100, priceCents: p.price_cents, vatClass: p.vat_class, reorderLevel: p.reorder_level, reorderQty: p.reorder_qty,
+      price: p.price_cents / 100, priceCents: p.price_cents, wholesalePriceCents: p.wholesale_price_cents || 0, vatClass: p.vat_class, reorderLevel: p.reorder_level, reorderQty: p.reorder_qty,
       supplier: p.supplier, img: p.img, active: !!p.active, stock: stock[p.code] || {}, batches: batchCount[p.code] || {}
     }));
   }
@@ -630,33 +634,58 @@ function createService(db, opts) {
   }
 
   /* Works out the totals of a cart exactly as completeSale will. Used by the till to show totals. */
-  function quote(lines) {
+  function quote(lines, opts) {
     const settings = getSettings();
+    const cust = opts && opts.customerId ? customerRow(opts.customerId) : null;
+    const wholesale = !!(cust && cust.price_list === 'wholesale');
     let subtotal = 0, discount = 0, vat = 0;
     const out = (lines || []).map(l => {
       const p = productRow(l.code);
       const q = positiveQty(l.qty);
-      const gross = M.lineCents(p.price_cents, q);
+      // A wholesale customer pays the wholesale price where one is set, otherwise the normal price.
+      const unit = wholesale && p.wholesale_price_cents > 0 ? p.wholesale_price_cents : p.price_cents;
+      const gross = M.lineCents(unit, q);
       const disc = Math.max(0, M.toCents(l.discount || 0));
       if (disc > gross) fail('The discount on ' + p.name + ' is more than the line total.');
       const total = gross - disc;
       const rate = vatRateFor(p, settings);
       const v = M.vatInclusive(total, rate);
       subtotal += gross; discount += disc; vat += v;
-      return { code: p.code, name: p.name, unit: p.unit, qty: q, priceCents: p.price_cents, discountCents: disc, vatRate: rate, vatCents: v, totalCents: total, batchId: l.batchId || null };
+      return { code: p.code, name: p.name, unit: p.unit, qty: q, priceCents: unit, wholesale: unit !== p.price_cents, discountCents: disc, vatRate: rate, vatCents: v, totalCents: total, batchId: l.batchId || null };
     });
-    return { lines: out, subtotalCents: subtotal, discountCents: discount, vatCents: vat, totalCents: subtotal - discount };
+    return { lines: out, subtotalCents: subtotal, discountCents: discount, vatCents: vat, totalCents: subtotal - discount, priceList: wholesale ? 'wholesale' : 'retail' };
   }
 
   function completeSale(actor, input) {
     need(actor, ROLES, 'sell');
     const branch = branchRow(input.branchId);
     if (!input.lines || !input.lines.length) fail('The sale is empty.');
-    const payment = input.payment || 'cash';
-    if (['cash', 'mpesa', 'card', 'bank', 'credit'].indexOf(payment) < 0) fail('Unknown payment type.');
-    if (payment === 'credit' && !clean(input.customer)) fail('A credit sale needs the customer name.');
+    const METHODS = ['cash', 'mpesa', 'card', 'bank', 'credit'];
+    const cust = input.customerId ? customerRow(input.customerId) : null;
+    if (cust && !cust.active) fail(cust.name + ' is switched off.');
     return db.tx(() => {
-      const q = quote(input.lines);
+      const q = quote(input.lines, { customerId: cust && cust.id });
+      // One payment, or several that add up to the total exactly (a split payment).
+      let pays;
+      if (Array.isArray(input.payments) && input.payments.length) {
+        pays = input.payments.map(p => ({ method: p.method, amount: M.toCents(p.amount), ref: clean(p.ref, 60) || null })).filter(p => p.amount !== 0);
+        pays.forEach(p => { if (METHODS.indexOf(p.method) < 0) fail('Unknown payment type.'); if (p.amount < 0) fail('A payment cannot be negative.'); });
+        const sum = pays.reduce((t, p) => t + p.amount, 0);
+        if (sum !== q.totalCents) fail('The payments add up to ' + M.format(sum) + ' but the total is ' + M.format(q.totalCents) + '.');
+      } else {
+        const method = input.payment || 'cash';
+        if (METHODS.indexOf(method) < 0) fail('Unknown payment type.');
+        pays = [{ method, amount: q.totalCents, ref: clean(input.paymentRef, 60) || null }];
+      }
+      if (!pays.length) pays = [{ method: 'cash', amount: 0, ref: null }];
+      const payment = pays.length > 1 ? 'split' : pays[0].method;
+      const creditPart = pays.filter(p => p.method === 'credit').reduce((t, p) => t + p.amount, 0);
+      if (creditPart > 0) {
+        if (!cust && !clean(input.customer)) fail('A credit sale needs the customer.');
+        if (cust && cust.credit_limit_cents > 0 && customerBalance(cust.id) + creditPart > cust.credit_limit_cents)
+          fail(cust.name + ' would owe ' + M.format(customerBalance(cust.id) + creditPart) + ', above their credit limit of ' + M.format(cust.credit_limit_cents) + '.');
+      }
+      const cashPart = pays.filter(p => p.method === 'cash').reduce((t, p) => t + p.amount, 0);
       q.lines.forEach(l => {
         const p = productRow(l.code);
         if (!p.active) fail(p.name + ' is switched off.');
@@ -664,17 +693,19 @@ function createService(db, opts) {
         if (l.batchId && APPROVERS.indexOf(actor.role) < 0) fail('Only an admin can sell from a batch other than the oldest.');
       });
       let tendered = null, change = null;
-      if (payment === 'cash' && input.tendered !== undefined && input.tendered !== null && input.tendered !== '') {
+      if (cashPart > 0 && input.tendered !== undefined && input.tendered !== null && input.tendered !== '') {
         tendered = M.toCents(input.tendered);
-        if (tendered < q.totalCents) fail('Cash given is less than the total.');
-        change = tendered - q.totalCents;
+        if (tendered < cashPart) fail('Cash given is less than the cash to pay.');
+        change = tendered - cashPart;
       }
       const id = uuid();
       const at = now();
       const number = nextNumber('sales', branch.code + '-');
       db.run('INSERT INTO sales(id, number, at, branch_id, user_id, payment, payment_ref, customer, subtotal_cents, discount_cents, vat_cents, total_cents, tendered_cents, change_cents) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        [id, number, at, branch.id, actor.id, payment, clean(input.paymentRef, 60) || null, clean(input.customer, 80) || null,
+        [id, number, at, branch.id, actor.id, payment, pays.length === 1 ? pays[0].ref : null, cust ? cust.name : (clean(input.customer, 80) || null),
           q.subtotalCents, q.discountCents, q.vatCents, q.totalCents, tendered, change]);
+      if (cust) db.run('UPDATE sales SET customer_id=? WHERE id=?', [cust.id, id]);
+      pays.filter(p => p.amount > 0).forEach((p, i) => db.run('INSERT INTO sale_payments(sale_id, line_no, method, amount_cents, ref) VALUES (?,?,?,?,?)', [id, i + 1, p.method, p.amount, p.ref]));
       q.lines.forEach((l, i) => {
         const parts = allocate(l.code, branch.id, l.qty, l.batchId);
         let cost = 0;
@@ -687,8 +718,9 @@ function createService(db, opts) {
       });
       // A sale paid by an M-Pesa prompt uses that payment exactly once, for exactly this total.
       if (input.mpesaCheckoutId) {
-        if (payment !== 'mpesa' || !(opts && opts.useMpesa)) fail('That payment cannot be used here.');
-        opts.useMpesa(input.mpesaCheckoutId, q.totalCents, id);
+        const mp = pays.filter(p => p.method === 'mpesa');
+        if (mp.length !== 1 || !(opts && opts.useMpesa)) fail('That payment cannot be used here.');
+        opts.useMpesa(input.mpesaCheckoutId, mp[0].amount, id);
         if (!clean(input.paymentRef)) db.run('UPDATE sales SET payment_ref=? WHERE id=?', ['STK ' + String(input.mpesaCheckoutId).slice(0, 56), id]);
       }
       audit(actor, 'sale', id, { number, total: q.totalCents, payment });
@@ -702,6 +734,11 @@ function createService(db, opts) {
     s.lines = db.all('SELECT * FROM sale_lines WHERE sale_id=? ORDER BY line_no', [s.id]);
     s.batches = db.all(`SELECT m.product_code, -m.qty AS qty, b.received_at, b.unit_cost_cents FROM movements m JOIN batches b ON b.id=m.batch_id
                         WHERE m.ref_type='sale' AND m.ref_id=? AND m.kind='sale' ORDER BY m.seq`, [s.id]);
+    s.payments = db.all('SELECT method, amount_cents, ref FROM sale_payments WHERE sale_id=? ORDER BY line_no', [s.id]);
+    if (!s.payments.length) s.payments = [{ method: s.payment, amount_cents: s.total_cents, ref: s.payment_ref }];
+    s.returns = db.all('SELECT id, number, at, refund_method, refund_cents FROM returns WHERE sale_id=? ORDER BY at', [s.id]);
+    s.returned = {};
+    db.all('SELECT rl.sale_line_no, SUM(rl.qty) AS q FROM return_lines rl JOIN returns r ON r.id=rl.return_id WHERE r.sale_id=? GROUP BY rl.sale_line_no', [s.id]).forEach(r => { s.returned[r.sale_line_no] = round3(r.q); });
     return s;
   }
   function listSales(filter) {
@@ -818,6 +855,7 @@ function createService(db, opts) {
     if (r.kind === 'adjust') result = applyAdjustment(actor, r, at);
     else if (r.kind === 'transfer') result = sendTransfer(actor, r, at);
     else if (r.kind === 'void') result = applyVoid(actor, r, at);
+    else if (r.kind === 'return') result = applyReturn(actor, r, at);
     db.run('UPDATE requests SET applied_at=?, result_ref=? WHERE id=?', [at, result, r.id]);
   }
   /* Carries out requests that were approved elsewhere (on another computer or the website) and
@@ -1037,10 +1075,246 @@ function createService(db, opts) {
     if (f.from) { ew.push('at>=?'); ea.push(f.from); }
     if (f.to) { ew.push('at<?'); ea.push(f.to); }
     const expenses = db.get('SELECT COALESCE(SUM(amount_cents),0) AS e FROM expenses' + (ew.length ? ' WHERE ' + ew.join(' AND ') : ''), ea).e;
-    const netSales = t.revenue - t.vat;
-    const gross = netSales - t.cost;
-    return { sales: t.sales, revenueCents: t.revenue, vatCents: t.vat, netSalesCents: netSales, costCents: t.cost, grossProfitCents: gross,
-      discountCents: t.discounts, expensesCents: expenses, netProfitCents: gross - expenses };
+    const rw = [], ra = [];
+    if (f.branchId) { rw.push('branch_id=?'); ra.push(f.branchId); }
+    if (f.from) { rw.push('at>=?'); ra.push(f.from); }
+    if (f.to) { rw.push('at<?'); ra.push(f.to); }
+    const ret = db.get('SELECT COUNT(*) AS n, COALESCE(SUM(refund_cents),0) AS refund, COALESCE(SUM(vat_cents),0) AS vat, COALESCE(SUM(cost_cents),0) AS cost FROM returns' + (rw.length ? ' WHERE ' + rw.join(' AND ') : ''), ra);
+    // Returns are counted on the day of the return, like a negative sale.
+    const revenue = t.revenue - ret.refund, vat = t.vat - ret.vat, cost = t.cost - ret.cost;
+    const netSales = revenue - vat;
+    const gross = netSales - cost;
+    return { sales: t.sales, revenueCents: revenue, vatCents: vat, netSalesCents: netSales, costCents: cost, grossProfitCents: gross,
+      discountCents: t.discounts, expensesCents: expenses, netProfitCents: gross - expenses, returns: ret.n, returnsCents: ret.refund };
+  }
+
+  /* ---------- customers and credit ---------- */
+  function customerRow(id) { const c = db.get('SELECT * FROM customers WHERE id=?', [id]); if (!c) fail('Unknown customer.'); return c; }
+  /* What a customer owes: credit taken on sales, less returns credited back, less what they paid. */
+  function customerBalance(id) {
+    const credit = db.get("SELECT COALESCE(SUM(p.amount_cents),0) AS c FROM sale_payments p JOIN sales s ON s.id=p.sale_id WHERE s.customer_id=? AND s.status='complete' AND p.method='credit'", [id]).c;
+    const returned = db.get("SELECT COALESCE(SUM(r.refund_cents),0) AS c FROM returns r JOIN sales s ON s.id=r.sale_id WHERE s.customer_id=? AND r.refund_method='credit'", [id]).c;
+    const paid = db.get('SELECT COALESCE(SUM(amount_cents),0) AS c FROM customer_payments WHERE customer_id=?', [id]).c;
+    return credit - returned - paid;
+  }
+  function publicCustomer(c) {
+    return { id: c.id, name: c.name, phone: c.phone, email: c.email, note: c.note, priceList: c.price_list, creditLimitCents: c.credit_limit_cents, active: !!c.active, balanceCents: customerBalance(c.id) };
+  }
+  function listCustomers(filter) {
+    const f = filter || {};
+    return db.all('SELECT * FROM customers' + (f.includeInactive ? '' : ' WHERE active=1') + ' ORDER BY name').map(publicCustomer);
+  }
+  function saveCustomer(actor, input) {
+    need(actor, ROLES, 'add customers');
+    const name = clean(input.name, 80);
+    if (!name) fail('Type the customer name.');
+    const list = input.priceList || 'retail';
+    if (['retail', 'wholesale'].indexOf(list) < 0) fail('Unknown price list.');
+    const limit = input.creditLimit === undefined || input.creditLimit === '' ? 0 : M.toCents(input.creditLimit);
+    if (limit < 0) fail('Credit limit cannot be negative.');
+    return db.tx(() => {
+      const clash = db.get('SELECT id FROM customers WHERE name=?', [name]);
+      if (clash && clash.id !== input.id) fail('There is already a customer called ' + name + '.');
+      if (input.id) {
+        const old = customerRow(input.id);
+        if (APPROVERS.indexOf(actor.role) < 0 && (old.price_list !== list || old.credit_limit_cents !== limit)) fail('Only an admin can change price lists and credit limits.');
+        db.run('UPDATE customers SET name=?, phone=?, email=?, note=?, price_list=?, credit_limit_cents=?, active=? WHERE id=?',
+          [name, clean(input.phone, 30) || null, clean(input.email, 120) || null, clean(input.note, 300) || null, list, limit, input.active === false ? 0 : 1, old.id]);
+        audit(actor, 'customer.update', old.id, { name });
+        return publicCustomer(customerRow(old.id));
+      }
+      if (APPROVERS.indexOf(actor.role) < 0 && (list !== 'retail' || limit !== 0)) fail('Only an admin can give wholesale prices or a credit limit.');
+      const id = uuid();
+      db.run('INSERT INTO customers(id, name, phone, email, note, price_list, credit_limit_cents, active, created_at) VALUES (?,?,?,?,?,?,?,1,?)',
+        [id, name, clean(input.phone, 30) || null, clean(input.email, 120) || null, clean(input.note, 300) || null, list, limit, now()]);
+      audit(actor, 'customer.add', id, { name });
+      return publicCustomer(customerRow(id));
+    });
+  }
+  /* Everything that moved a customer's balance, oldest first, with the running balance. */
+  function customerStatement(id) {
+    const c = customerRow(id);
+    const rows = [];
+    db.all("SELECT s.number, s.at, p.amount_cents FROM sale_payments p JOIN sales s ON s.id=p.sale_id WHERE s.customer_id=? AND s.status='complete' AND p.method='credit'", [id])
+      .forEach(r => rows.push({ at: r.at, what: 'Sale ' + r.number + ' on credit', cents: r.amount_cents }));
+    db.all("SELECT r.number, r.at, r.refund_cents FROM returns r JOIN sales s ON s.id=r.sale_id WHERE s.customer_id=? AND r.refund_method='credit'", [id])
+      .forEach(r => rows.push({ at: r.at, what: 'Return ' + r.number, cents: -r.refund_cents }));
+    db.all('SELECT number, at, amount_cents, method FROM customer_payments WHERE customer_id=?', [id])
+      .forEach(r => rows.push({ at: r.at, what: 'Paid ' + r.number + ' (' + r.method + ')', cents: -r.amount_cents }));
+    rows.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+    let bal = 0; rows.forEach(r => { bal += r.cents; r.balanceCents = bal; });
+    return { customer: publicCustomer(c), rows };
+  }
+  function receiveCustomerPayment(actor, input) {
+    need(actor, ROLES, 'take customer payments');
+    const c = customerRow(input.customerId);
+    const branch = branchRow(input.branchId);
+    const amount = M.toCents(input.amount);
+    if (!(amount > 0)) fail('Type the amount paid.');
+    if (['cash', 'mpesa', 'card', 'bank'].indexOf(input.method) < 0) fail('Choose how they paid.');
+    const owed = customerBalance(c.id);
+    if (amount > owed) fail(c.name + ' owes ' + M.format(owed) + '. The payment cannot be more than that.');
+    return db.tx(() => {
+      const id = uuid(), number = nextNumber('customer_payments', branch.code + '-PAY-');
+      db.run('INSERT INTO customer_payments(id, number, at, customer_id, branch_id, method, amount_cents, ref, user_id) VALUES (?,?,?,?,?,?,?,?,?)',
+        [id, number, now(), c.id, branch.id, input.method, amount, clean(input.ref, 60) || null, actor.id]);
+      audit(actor, 'customer.payment', id, { number, customer: c.name, amount });
+      return { id, number, balanceCents: customerBalance(c.id) };
+    });
+  }
+
+  /* ---------- held sales: park a sale and pick it up later, on this computer ---------- */
+  function holdSale(actor, input) {
+    need(actor, ROLES, 'hold sales');
+    const branch = branchRow(input.branchId);
+    if (!input.cart || !input.cart.length) fail('There is nothing to hold.');
+    const id = uuid();
+    db.tx(() => db.run('INSERT INTO held_sales(id, at, branch_id, user_id, label, data) VALUES (?,?,?,?,?,?)',
+      [id, now(), branch.id, actor.id, clean(input.label, 60) || null, JSON.stringify({ cart: input.cart, customerId: input.customerId || null })]));
+    return { id };
+  }
+  function listHeld(branchId) {
+    return db.all('SELECT h.id, h.at, h.label, h.data, u.name AS user FROM held_sales h LEFT JOIN users u ON u.id=h.user_id WHERE h.branch_id=? ORDER BY h.at', [branchId])
+      .map(h => { const d = JSON.parse(h.data); return { id: h.id, at: h.at, label: h.label, user: h.user, items: d.cart.length, cart: d.cart, customerId: d.customerId }; });
+  }
+  function takeHeld(actor, id) {
+    need(actor, ROLES, 'take held sales');
+    const h = db.get('SELECT * FROM held_sales WHERE id=?', [id]);
+    if (!h) fail('That held sale was already taken.');
+    db.tx(() => db.run('DELETE FROM held_sales WHERE id=?', [id]));
+    return JSON.parse(h.data);
+  }
+
+  /* ---------- returns and refunds (an admin approves, like every stock change) ---------- */
+  function requestReturn(actor, input) {
+    need(actor, ROLES, 'ask for a return');
+    const sale = getSale(input.saleId);
+    if (sale.status !== 'complete') fail('This sale was voided.');
+    const method = input.refundMethod || 'cash';
+    if (['cash', 'mpesa', 'card', 'bank', 'credit'].indexOf(method) < 0) fail('Choose how the money goes back.');
+    if (method === 'credit' && !sale.customer_id) fail('Only a sale to a saved customer can be refunded to their account.');
+    const reason = clean(input.reason, 300);
+    if (!reason) fail('Please say why the items are coming back.');
+    const pending = {};
+    db.all("SELECT lines FROM requests WHERE kind='return' AND status='pending'").forEach(r => JSON.parse(r.lines).forEach(l => {
+      if (l.saleId === sale.id) pending[l.lineNo] = (pending[l.lineNo] || 0) + l.qty;
+    }));
+    const items = (input.lines || []).filter(l => Number(l.qty) > 0).map(l => {
+      const sl = sale.lines.find(x => x.line_no === Number(l.lineNo));
+      if (!sl) fail('That item is not on the sale.');
+      const qty = positiveQty(l.qty);
+      const left = round3(sl.qty - (sale.returned[sl.line_no] || 0) - (pending[sl.line_no] || 0));
+      if (qty > left + EPS) fail('Only ' + left + ' of ' + sl.name + ' can still come back on this sale.');
+      return { saleId: sale.id, number: sale.number, lineNo: sl.line_no, code: sl.product_code, name: sl.name, qty, refundCents: refundFor(sale, sl, qty).refund, refundMethod: method };
+    });
+    if (!items.length) fail('Choose what is coming back.');
+    return db.tx(() => {
+      const r = createRequest(actor, 'return', sale.branch_id, null, reason, items);
+      if (APPROVERS.indexOf(actor.role) >= 0) decide(actor, { requestId: r.id, approve: true, note: 'Made by an admin' });
+      return getRequest(r.id);
+    });
+  }
+  /* Money, VAT and cost for part of a sale line. The last units back take whatever is left, so
+   * returning everything always gives back exactly what was paid, to the cent. */
+  function refundFor(sale, sl, qty) {
+    const done = db.get('SELECT COALESCE(SUM(rl.qty),0) AS q, COALESCE(SUM(rl.refund_cents),0) AS m, COALESCE(SUM(rl.vat_cents),0) AS v, COALESCE(SUM(rl.cost_cents),0) AS c FROM return_lines rl JOIN returns r ON r.id=rl.return_id WHERE r.sale_id=? AND rl.sale_line_no=?', [sale.id, sl.line_no]);
+    const all = round3(done.q + qty) >= sl.qty - EPS;
+    const part = v => Math.round(v * qty / sl.qty);
+    return all ? { refund: sl.total_cents - done.m, vat: sl.vat_cents - done.v, cost: sl.cost_cents - done.c }
+      : { refund: part(sl.total_cents), vat: part(sl.vat_cents), cost: part(sl.cost_cents) };
+  }
+  function applyReturn(actor, r, at) {
+    const sale = getSale(r.lines[0].saleId);
+    if (sale.status !== 'complete') fail('This sale was voided.');
+    const id = uuid(), number = nextNumber('returns', devicePrefix() + 'RET-');
+    let refund = 0, vat = 0, cost = 0;
+    const lines = r.lines.map((l, i) => {
+      const sl = sale.lines.find(x => x.line_no === l.lineNo);
+      const left = round3(sl.qty - (sale.returned[sl.line_no] || 0));
+      if (l.qty > left + EPS) fail('Only ' + left + ' of ' + sl.name + ' can still come back on this sale.');
+      const m = refundFor(sale, sl, l.qty);
+      refund += m.refund; vat += m.vat; cost += m.cost;
+      return { n: i + 1, sl, qty: l.qty, m };
+    });
+    db.run('INSERT INTO returns(id, number, at, sale_id, branch_id, request_id, refund_method, refund_cents, vat_cents, cost_cents, user_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      [id, number, at, sale.id, sale.branch_id, r.id, r.lines[0].refundMethod || 'cash', refund, vat, cost, actor.id]);
+    lines.forEach(x => {
+      db.run('INSERT INTO return_lines(return_id, line_no, sale_line_no, product_code, qty, refund_cents, vat_cents, cost_cents) VALUES (?,?,?,?,?,?,?,?)',
+        [id, x.n, x.sl.line_no, x.sl.product_code, x.qty, x.m.refund, x.m.vat, x.m.cost]);
+      // Stock goes back into the batches the sale took it from, newest first.
+      let need = x.qty;
+      db.all(`SELECT m.batch_id, -SUM(m.qty) AS out FROM movements m WHERE m.ref_type='sale' AND m.ref_id=? AND m.product_code=? AND m.kind IN ('sale','return')
+              GROUP BY m.batch_id HAVING -SUM(m.qty) > ${EPS} ORDER BY MAX(m.seq) DESC`, [sale.id, x.sl.product_code]).forEach(b => {
+        if (need <= EPS) return;
+        const q = round3(Math.min(need, b.out));
+        addMovement({ at, branch_id: sale.branch_id, product_code: x.sl.product_code, batch_id: b.batch_id, qty: q, kind: 'return', ref_type: 'sale', ref_id: sale.id, user_id: actor.id });
+        need = round3(need - q);
+      });
+      if (need > EPS) fail('Could not find where ' + x.sl.name + ' came from.');
+    });
+    return id;
+  }
+
+  /* ---------- shifts and the end-of-day (Z) report ---------- */
+  function currentShift(branchId) { return db.get('SELECT * FROM shifts WHERE branch_id=? AND closed_at IS NULL ORDER BY opened_at DESC', [branchId]); }
+  function openShift(actor, input) {
+    need(actor, ROLES, 'open a shift');
+    const branch = branchRow(input.branchId);
+    mustOwn(branch.id);
+    if (currentShift(branch.id)) fail('A shift is already open at ' + branch.name + '.');
+    const float = input.float === undefined || input.float === '' ? 0 : M.toCents(input.float);
+    if (float < 0) fail('The float cannot be negative.');
+    return db.tx(() => {
+      const id = uuid(), number = nextNumber('shifts', branch.code + '-SHIFT-');
+      db.run('INSERT INTO shifts(id, number, branch_id, opened_at, opened_by, float_cents) VALUES (?,?,?,?,?,?)', [id, number, branch.id, now(), actor.id, float]);
+      audit(actor, 'shift.open', id, { number, float });
+      return db.get('SELECT * FROM shifts WHERE id=?', [id]);
+    });
+  }
+  /* The figures for a branch between two moments. Used live and frozen when the shift closes. */
+  function shiftFigures(branchId, from, to, floatCents) {
+    const by = { cash: 0, mpesa: 0, card: 0, bank: 0, credit: 0 };
+    const sales = db.all("SELECT id, payment, total_cents FROM sales WHERE branch_id=? AND status='complete' AND at>=? AND at<?", [branchId, from, to]);
+    sales.forEach(s => {
+      const ps = db.all('SELECT method, amount_cents FROM sale_payments WHERE sale_id=?', [s.id]);
+      if (ps.length) ps.forEach(p => { by[p.method] += p.amount_cents; }); else by[s.payment] += s.total_cents;
+    });
+    const refunds = { cash: 0, mpesa: 0, card: 0, bank: 0, credit: 0 };
+    db.all('SELECT refund_method, refund_cents FROM returns WHERE branch_id=? AND at>=? AND at<?', [branchId, from, to]).forEach(r => { refunds[r.refund_method] += r.refund_cents; });
+    const collected = { cash: 0, mpesa: 0, card: 0, bank: 0 };
+    db.all('SELECT method, amount_cents FROM customer_payments WHERE branch_id=? AND at>=? AND at<?', [branchId, from, to]).forEach(p => { collected[p.method] += p.amount_cents; });
+    const voided = db.get("SELECT COUNT(*) AS n, COALESCE(SUM(total_cents),0) AS c FROM sales WHERE branch_id=? AND status='voided' AND at>=? AND at<?", [branchId, from, to]);
+    const total = Object.values(by).reduce((a, b) => a + b, 0);
+    const expectedCash = floatCents + by.cash + collected.cash - refunds.cash;
+    return { from, to, sales: sales.length, totalCents: total, byMethod: by, refunds, refundsCents: Object.values(refunds).reduce((a, b) => a + b, 0), collected, voided: voided.n, voidedCents: voided.c, floatCents, expectedCashCents: expectedCash };
+  }
+  function shiftStatus(branchId) {
+    const s = currentShift(branchId);
+    if (!s) return null;
+    return Object.assign({ id: s.id, number: s.number, openedAt: s.opened_at, openedBy: (userById(s.opened_by) || {}).name }, shiftFigures(branchId, s.opened_at, '9999', s.float_cents));
+  }
+  function closeShift(actor, input) {
+    need(actor, ROLES, 'close a shift');
+    const s = db.get('SELECT * FROM shifts WHERE id=?', [input.shiftId]);
+    if (!s || s.closed_at) fail('That shift is already closed.');
+    mustOwn(s.branch_id);
+    if (input.counted === undefined || input.counted === null || String(input.counted).trim() === '') fail('Count the cash in the drawer and type the amount.');
+    const counted = M.toCents(input.counted);
+    if (counted < 0) fail('Counted cash cannot be negative.');
+    return db.tx(() => {
+      const at = now();
+      const fig = shiftFigures(s.branch_id, s.opened_at, at, s.float_cents);
+      const report = Object.assign({ number: s.number, branch: branchRow(s.branch_id).name, openedBy: (userById(s.opened_by) || {}).name, closedBy: actor.name, countedCashCents: counted, varianceCents: counted - fig.expectedCashCents, note: clean(input.note, 300) || null }, fig);
+      db.run('UPDATE shifts SET closed_at=?, closed_by=?, counted_cents=?, expected_cents=?, note=?, report=? WHERE id=?',
+        [at, actor.id, counted, fig.expectedCashCents, report.note, JSON.stringify(report), s.id]);
+      audit(actor, 'shift.close', s.id, { number: s.number, counted, expected: fig.expectedCashCents });
+      return report;
+    });
+  }
+  function listShifts(filter) {
+    const f = filter || {};
+    return db.all('SELECT id, number, branch_id, opened_at, closed_at, report FROM shifts' + (f.branchId ? ' WHERE branch_id=?' : '') + ' ORDER BY opened_at DESC LIMIT 100', f.branchId ? [f.branchId] : [])
+      .map(s => Object.assign({ id: s.id, number: s.number, openedAt: s.opened_at, closedAt: s.closed_at }, s.report ? { report: JSON.parse(s.report) } : {}));
   }
 
   function auditLog(actor, limit) {
@@ -1057,6 +1331,8 @@ function createService(db, opts) {
     openBatches, onHand, addOpeningStock,
     createPO, listPOs, cancelPO, receiveGoods,
     quote, completeSale, getSale, listSales,
+    listCustomers, saveCustomer, customerStatement, receiveCustomerPayment, customerBalance,
+    holdSale, listHeld, takeHeld, requestReturn, openShift, closeShift, shiftStatus, listShifts,
     requestAdjustment, requestTransfer, requestVoid, listRequests, getRequest, decide, cancelRequest,
     listTransfers, getTransfer, receiveTransfer, resolveShortfall, applyPending, ownsBranch, setWebPassword, webLogin,
     addExpense, listExpenses, stockValuation, websiteFeed, getSettings, expiryReport,

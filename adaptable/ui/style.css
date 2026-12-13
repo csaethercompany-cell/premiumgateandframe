@@ -478,3 +478,14 @@ body { font-variant-numeric: tabular-nums; }
 
 .side .co .co-mark { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; flex: none; font-weight: 800; background: var(--primary); color: #fff; }
 [data-mode="liquid"] .side .co .co-mark { background: linear-gradient(135deg, var(--lq-left), var(--lq-right)); }
+
+/* ---------- 0.7: customers, split, held, shifts ---------- */
+.pays { grid-template-columns: repeat(6, 1fr); }
+.cust-row { padding: 0 18px 8px; }
+.chip, .search-btn, .guide-btn { white-space: nowrap; }
+.drawer td.num { white-space: nowrap; }
+.chip.cust { cursor: pointer; font-weight: 600; gap: 6px; }
+.split-sum { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0 0 10px; padding: 8px 10px; border-radius: 10px; background: var(--primary-soft); }
+.chip.shift { cursor: pointer; gap: 6px; }
+.chip.shift.on { border-color: var(--good, #16a34a); color: var(--good, #16a34a); }
+.pays button { white-space: nowrap; font-size: 12px; }

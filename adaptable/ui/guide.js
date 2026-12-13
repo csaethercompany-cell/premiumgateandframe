@@ -23,6 +23,7 @@
   /* ---------- what each control does ---------- */
   const NAV_TIPS = {
     sell: 'The till. Find products, build the sale, take payment and print the receipt.',
+    customers: 'People and businesses who buy from you: who owes what on credit, wholesale prices and statements.',
     stock: 'How much of each product is at every branch. Count stock here if the shelf and the system disagree.',
     products: 'Your product list: names, codes, selling prices, categories and VAT. Add one or bring in a whole list.',
     purchases: 'Orders to suppliers and deliveries received. Each delivery is kept as its own batch with its own buying price.',
@@ -36,7 +37,8 @@
     mpesa: 'The customer pays with M-Pesa. If M-Pesa prompts are set up, their phone gets a payment request.',
     card: 'The customer pays with a bank card on your card machine. You can type the machine’s reference.',
     bank: 'The customer paid straight into your bank account. Type the bank reference so it can be traced.',
-    credit: 'The customer will pay later. The sale is recorded now and shows as owed.'
+    credit: 'The customer will pay later. Choose the customer first; the amount is added to what they owe.',
+    split: 'The customer pays part one way and part another, for example some cash and the rest by M-Pesa.'
   };
   const SETTINGS_TIPS = {
     business: 'Business name, phone, address and KRA PIN. These print on receipts.',
@@ -226,6 +228,13 @@
 
   /* ---------- 3. the Guide panel ---------- */
   const GUIDE = {
+    customers: {
+      what: 'Your saved customers. A customer is needed to sell on credit, and wholesale customers automatically get wholesale prices at the till.',
+      steps: ['Press New customer and type their name and phone. You can also add one from the till with Add customer.', 'Click a customer to see their statement: every credit sale, return and payment, with the running balance.', 'When they pay what they owe, open them and press Receive payment.'],
+      good: ['Only an admin can give wholesale prices or set a credit limit.', 'A sale that would take a customer above their credit limit is stopped.', 'Payments received are counted in the shift, so the cash drawer still balances.'],
+      nudge: 'Click a customer to see what they owe, or press New customer to add one.',
+      nudgeTarget: '#cadd'
+    },
     sell: {
       what: 'This is the till. Everything sold here takes stock off this branch straight away and shows in the reports.',
       steps: ['Find the product: type part of its name or code in the search box, scan its barcode, or click a category. From any screen, Ctrl+K searches everything.', 'Click a product to add one. Click again to add more, or type the quantity in the sale on the right.', 'Pick how the customer pays: Cash, M-Pesa, Card, Bank or Credit.', 'For cash, type what the customer gave you. The change is worked out for you.', 'Press Complete sale. The receipt opens, ready to print.'],
@@ -306,6 +315,7 @@
 
   /* One sentence under each screen's title. */
   A.SCREEN_HINTS = {
+    customers: 'Who owes you, who gets wholesale prices, and their statements.',
     sell: 'Find a product, add it to the sale, pick how the customer pays, then Complete sale.',
     stock: 'What you have at each branch. Click a product to see its deliveries.',
     products: 'What you sell and for how much.',

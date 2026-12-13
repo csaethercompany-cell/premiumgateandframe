@@ -1,0 +1,177 @@
+/* Liquid: customers (accounts, credit, wholesale) and till shifts with the end-of-day Z report. */
+(function () {
+  const A = window.A;
+  const METHODS = [['cash', 'Cash'], ['mpesa', 'M-Pesa'], ['card', 'Card'], ['bank', 'Bank']];
+  const NAME = { cash: 'Cash', mpesa: 'M-Pesa', card: 'Card', bank: 'Bank', credit: 'Credit' };
+
+  /* ================= CUSTOMERS ================= */
+  let custQ = '';
+  A.views.customers = async function (el) {
+    const list = await A.call('listCustomers', { includeInactive: true });
+    const owed = list.reduce((t, c) => t + Math.max(0, c.balanceCents), 0);
+    el.innerHTML = '<div class="kpis"><div class="kpi pop"><div class="l">Customers</div><div class="v">' + list.filter(c => c.active).length + '</div></div>' +
+      '<div class="kpi pop"><div class="l">Owed to you on credit</div><div class="v ' + (owed ? 'warn' : '') + '">' + A.money(owed) + '</div></div>' +
+      '<div class="kpi pop"><div class="l">Wholesale customers</div><div class="v">' + list.filter(c => c.active && c.priceList === 'wholesale').length + '</div></div></div>' +
+      '<div class="row" style="margin:14px 0"><div class="search grow">' + A.icon('search') + '<input id="cuq" type="search" placeholder="Search by name or phone" value="' + A.esc(custQ) + '"></div>' +
+      '<button class="btn primary" id="cadd" data-tip="Save a customer so you can sell on credit, give wholesale prices and print their statement.">' + A.icon('plus', 18) + ' New customer</button></div>' +
+      '<div class="card" style="padding:6px 8px"><table class="t" id="ctab"></table></div>';
+    const draw = () => {
+      const t = custQ.toLowerCase();
+      const rows = list.filter(c => !t || (c.name + ' ' + (c.phone || '')).toLowerCase().indexOf(t) >= 0);
+      A.$('#ctab').innerHTML = '<tr><th>Name</th><th>Phone</th><th>Prices</th><th class="num">Credit limit</th><th class="num">Owes</th><th></th></tr>' +
+        (rows.map(c => '<tr class="click" data-c="' + c.id + '"><td><b>' + A.esc(c.name) + '</b>' + (c.active ? '' : ' <span class="pill">Off</span>') + '</td><td>' + A.esc(c.phone || '') + '</td>' +
+          '<td>' + (c.priceList === 'wholesale' ? '<span class="pill info">Wholesale</span>' : 'Retail') + '</td><td class="num">' + (c.creditLimitCents ? A.money(c.creditLimitCents) : '<span class="muted">No limit</span>') + '</td>' +
+          '<td class="num ' + (c.balanceCents > 0 ? 'warn' : '') + '">' + A.money(c.balanceCents) + '</td><td class="num"><button class="btn small" data-edit="' + c.id + '">Edit</button></td></tr>').join('') ||
+          '<tr><td colspan="6" class="empty">' + (list.length ? 'No customer matches.' : 'No customers yet. Press New customer, or add one from the till.') + '</td></tr>');
+      A.$$('[data-c]').forEach(r => r.onclick = e => { if (e.target.closest('[data-edit]')) return; statement(r.dataset.c); });
+      A.$$('[data-edit]').forEach(b => b.onclick = () => A.customerForm(list.find(c => c.id === b.dataset.edit), () => A.go('customers')));
+    };
+    A.$('#cuq').oninput = e => { custQ = e.target.value; draw(); };
+    A.$('#cadd').onclick = () => A.customerForm(null, () => A.go('customers'));
+    draw();
+  };
+
+  /* Add or edit a customer. Price list and credit limit are for admins only. */
+  A.customerForm = function (c, done) {
+    const admin = A.isApprover(A.state.user);
+    const v = c || { name: '', phone: '', email: '', note: '', priceList: 'retail', creditLimitCents: 0, active: true };
+    const m = A.modal('<div class="mh"><h2>' + (c ? 'Edit customer' : 'New customer') + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<label class="field"><span>Name</span><input id="cu-name" type="text" value="' + A.esc(v.name) + '" autofocus></label>' +
+      '<div class="cols-2"><label class="field"><span>Phone</span><input id="cu-phone" type="text" inputmode="tel" value="' + A.esc(v.phone || '') + '"></label>' +
+      '<label class="field"><span>Email (optional)</span><input id="cu-email" type="text" value="' + A.esc(v.email || '') + '"></label></div>' +
+      '<div class="cols-2"><label class="field"><span>Prices</span><select id="cu-list"' + (admin ? '' : ' disabled') + '><option value="retail">Retail (normal prices)</option><option value="wholesale"' + (v.priceList === 'wholesale' ? ' selected' : '') + '>Wholesale prices</option></select></label>' +
+      '<label class="field"><span>Credit limit KSh (0 = no limit)</span><input id="cu-limit" type="text" inputmode="decimal" value="' + (v.creditLimitCents / 100) + '"' + (admin ? '' : ' disabled') + '></label></div>' +
+      (admin ? '' : '<p class="small muted">Only an admin can give wholesale prices or set a credit limit.</p>') +
+      '<label class="field"><span>Note</span><input id="cu-note" type="text" value="' + A.esc(v.note || '') + '" placeholder="e.g. Contractor, pays every Friday"></label>' +
+      (c ? '<label class="switch"><input type="checkbox" id="cu-active"' + (v.active ? ' checked' : '') + '><i></i> Active</label>' : '') +
+      '<div class="row end" style="margin-top:16px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="cu-save">Save</button></div>');
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    A.$('#cu-save').onclick = async () => {
+      const g = id => A.$('#cu-' + id).value;
+      const r = await A.try('saveCustomer', { id: c ? c.id : undefined, name: g('name'), phone: g('phone'), email: g('email'), note: g('note'), priceList: g('list'), creditLimit: g('limit'), active: c ? A.$('#cu-active').checked : true });
+      if (!r) return;
+      A.closeModal(); A.toast('Customer saved.', 'ok');
+      if (done) done(r);
+    };
+  };
+
+  async function statement(id) {
+    const st = await A.call('customerStatement', { id });
+    const c = st.customer;
+    const d = A.drawer('<div class="row"><h2 class="grow" style="margin:0">' + A.esc(c.name) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="muted">' + A.esc([c.phone, c.priceList === 'wholesale' ? 'Wholesale prices' : 'Retail prices', c.creditLimitCents ? 'Limit ' + A.money(c.creditLimitCents) : ''].filter(Boolean).join(' · ')) + '</p>' +
+      '<div class="kpis"><div class="kpi"><div class="l">Owes now</div><div class="v ' + (c.balanceCents > 0 ? 'warn' : 'good') + '">' + A.money(c.balanceCents) + '</div></div></div>' +
+      '<div class="row" style="margin:12px 0">' + (c.balanceCents > 0 ? '<button class="btn primary" id="cpay">' + A.icon('cash', 18) + ' Receive payment</button>' : '') + '<button class="btn" id="cprint">' + A.icon('print', 18) + ' Print statement</button></div>' +
+      '<table class="t"><tr><th>Date</th><th>What</th><th class="num">Amount</th><th class="num">Balance</th></tr>' +
+      (st.rows.map(r => '<tr><td class="small">' + A.date(r.at) + '</td><td>' + A.esc(r.what) + '</td><td class="num">' + A.money(r.cents) + '</td><td class="num">' + A.money(r.balanceCents) + '</td></tr>').join('') || '<tr><td colspan="4" class="empty">Nothing on credit yet.</td></tr>') + '</table>');
+    A.$$('[data-close]', d).forEach(b => b.onclick = A.closeDrawer);
+    const p = A.$('#cpay'); if (p) p.onclick = () => receivePayment(c);
+    A.$('#cprint').onclick = () => A.printHtml(statementHtml(st));
+  }
+
+  function receivePayment(c) {
+    A.closeDrawer();
+    const m = A.modal('<div class="mh"><h2>Payment from ' + A.esc(c.name) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="muted">They owe ' + A.money(c.balanceCents) + '. The money is counted in this shift at ' + A.esc(A.branchName()) + '.</p>' +
+      '<div class="cols-2"><label class="field"><span>Amount KSh</span><input id="rp-amt" inputmode="decimal" value="' + (c.balanceCents / 100) + '" autofocus></label>' +
+      '<label class="field"><span>Paid by</span><select id="rp-m">' + METHODS.map(x => '<option value="' + x[0] + '">' + x[1] + '</option>').join('') + '</select></label></div>' +
+      '<label class="field"><span>Reference (M-Pesa code, cheque no.)</span><input id="rp-ref" type="text"></label>' +
+      '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="rp-go">Save payment</button></div>');
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    A.$('#rp-go').onclick = async () => {
+      const r = await A.try('receiveCustomerPayment', { customerId: c.id, branchId: A.branchId(), amount: A.$('#rp-amt').value, method: A.$('#rp-m').value, ref: A.$('#rp-ref').value });
+      if (!r) return;
+      A.closeModal();
+      A.toast('Payment ' + r.number + ' saved. ' + (r.balanceCents > 0 ? 'Still owes ' + A.money(r.balanceCents) + '.' : 'Fully paid.'), 'ok');
+      if (A.motion) A.motion.success();
+      if (A.state.view === 'customers') A.go('customers');
+    };
+  }
+
+  /* ================= SHIFTS ================= */
+  /* A small chip in the top bar: open a shift with a float, close it with the counted cash. */
+  A.shiftChip = async function () {
+    const chip = A.$('#shiftChip');
+    if (!chip) return;
+    let s = null;
+    try { s = await A.call('shiftStatus', { branchId: A.branchId() }); } catch (e) { chip.classList.add('hidden'); return; }
+    chip.classList.remove('hidden');
+    chip.innerHTML = A.icon('cash', 16) + (s ? 'Shift open' : 'Open shift');
+    chip.classList.toggle('on', !!s);
+    chip.onclick = () => s ? closeShift(s) : openShift();
+  };
+
+  function openShift() {
+    const m = A.modal('<div class="mh"><h2>Open a shift</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="muted">Count the cash in the drawer before you start selling. This is the float. At closing time Liquid tells you how much cash should be there.</p>' +
+      '<label class="field"><span>Cash in the drawer now (KSh)</span><input id="sh-float" inputmode="decimal" placeholder="0" autofocus></label>' +
+      '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="sh-go">Open shift</button></div>');
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    A.$('#sh-go').onclick = async () => {
+      const r = await A.try('openShift', { branchId: A.branchId(), float: A.$('#sh-float').value });
+      if (!r) return;
+      A.closeModal(); A.toast('Shift ' + r.number + ' is open.', 'ok'); A.shiftChip();
+    };
+  }
+
+  function closeShift(s) {
+    const line = (l, v, cls) => '<tr><td>' + l + '</td><td class="num ' + (cls || '') + '">' + v + '</td></tr>';
+    const m = A.modal('<div class="mh"><h2>Close shift ' + A.esc(s.number) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="muted">Opened ' + A.time(s.openedAt) + ' by ' + A.esc(s.openedBy || '') + '. ' + s.sales + ' sale' + (s.sales === 1 ? '' : 's') + ' so far.</p>' +
+      '<table class="t">' + Object.keys(NAME).filter(k => s.byMethod[k]).map(k => line(NAME[k] + ' sales', A.money(s.byMethod[k]))).join('') +
+      (s.refundsCents ? line('Refunds', '-' + A.money(s.refundsCents)) : '') + '</table>' +
+      '<p class="small muted" style="margin-top:12px">Count the cash in the drawer and type it below. Liquid will compare it with what should be there.</p>' +
+      '<label class="field"><span>Cash counted (KSh)</span><input id="sh-count" inputmode="decimal" autofocus></label>' +
+      '<label class="field"><span>Note (optional)</span><input id="sh-note" type="text" placeholder="e.g. 200 paid for transport"></label>' +
+      '<div class="row end"><button class="btn" data-close>Not yet</button><button class="btn primary" id="sh-close">Close and print Z report</button></div>');
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    A.$('#sh-close').onclick = async () => {
+      const r = await A.try('closeShift', { shiftId: s.id, counted: A.$('#sh-count').value, note: A.$('#sh-note').value });
+      if (!r) return;
+      A.closeModal(); A.shiftChip();
+      A.showZ(r, true);
+    };
+  }
+
+  /* The Z report: what was sold, how it was paid, and whether the cash drawer is right. */
+  A.showZ = function (r, fresh) {
+    const v = r.varianceCents;
+    const m = A.modal('<div class="mh"><h2>Z report ' + A.esc(r.number) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      (fresh ? '<p class="' + (v === 0 ? 'good' : 'bad') + '" style="font-weight:700">' + (v === 0 ? 'The cash is exactly right.' : v > 0 ? 'There is ' + A.money(v) + ' more cash than expected.' : 'There is ' + A.money(-v) + ' less cash than expected.') + '</p>' : '') +
+      '<div class="receipt-frame"><iframe style="width:' + (Number(A.state.settings.receipt.width) === 58 ? 220 : 302) + 'px;height:440px" srcdoc="' + A.esc(zHtml(r)) + '"></iframe></div>' +
+      '<div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button><button class="btn primary" id="zprint">' + A.icon('print', 18) + ' Print</button></div>');
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    A.$('#zprint').onclick = () => A.printHtml(zHtml(r));
+  };
+
+  const esc = s => A.esc(s);
+  const mo = c => window.Receipt.money(c);
+  function paper(title, body) {
+    const w = Number(A.state.settings.receipt.width) === 58 ? 58 : 80, fs = w === 58 ? 11 : 12;
+    return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>@page{size:' + w + 'mm auto;margin:0}body{width:' + (w - 6) + 'mm;margin:3mm;font:' + fs + 'px/1.35 "Courier New",monospace;color:#000}' +
+      'table{width:100%;border-collapse:collapse}td{padding:0;vertical-align:top}.r{text-align:right}.b{font-weight:700}.c{text-align:center}hr{border:0;border-top:1px dashed #000;margin:2mm 0}</style></head><body>' + body + '</body></html>';
+  }
+  function zHtml(r) {
+    const row = (l, v, b) => '<tr' + (b ? ' class="b"' : '') + '><td>' + l + '</td><td class="r">' + v + '</td></tr>';
+    const co = A.state.settings.company;
+    return paper('Z report ' + r.number,
+      '<div class="c b">' + esc(co.name) + '</div><div class="c b">Z REPORT</div><hr><table>' +
+      row('Shift', esc(r.number)) + row('Branch', esc(r.branch)) + row('Opened', esc(new Date(r.from).toLocaleString('en-KE'))) + row('Closed', esc(new Date(r.to).toLocaleString('en-KE'))) +
+      row('Opened by', esc(r.openedBy || '')) + row('Closed by', esc(r.closedBy || '')) + '</table><hr><table>' +
+      row('Sales', r.sales) + Object.keys(NAME).filter(k => r.byMethod[k]).map(k => row(NAME[k], mo(r.byMethod[k]))).join('') + row('TOTAL SALES', mo(r.totalCents), true) + '</table>' +
+      (r.refundsCents ? '<hr><table>' + Object.keys(NAME).filter(k => r.refunds[k]).map(k => row('Refund ' + NAME[k], '-' + mo(r.refunds[k]))).join('') + '</table>' : '') +
+      (Object.values(r.collected).some(Boolean) ? '<hr><table>' + Object.keys(r.collected).filter(k => r.collected[k]).map(k => row('Credit paid ' + NAME[k], mo(r.collected[k]))).join('') + '</table>' : '') +
+      (r.voided ? '<hr><table>' + row('Voided sales', r.voided + ' (' + mo(r.voidedCents) + ')') + '</table>' : '') +
+      '<hr><table>' + row('Float', mo(r.floatCents)) + row('Cash expected', mo(r.expectedCashCents), true) + row('Cash counted', mo(r.countedCashCents), true) +
+      row('Difference', (r.varianceCents > 0 ? '+' : '') + mo(r.varianceCents), true) + '</table>' +
+      (r.note ? '<hr><div>' + esc(r.note) + '</div>' : '') + '<hr><div class="c">Powered by Liquid</div>');
+  }
+  function statementHtml(st) {
+    const c = st.customer, co = A.state.settings.company;
+    return paper('Statement ' + c.name,
+      '<div class="c b">' + esc(co.name) + '</div><div class="c b">CUSTOMER STATEMENT</div><hr><div class="b">' + esc(c.name) + '</div>' + (c.phone ? '<div>' + esc(c.phone) + '</div>' : '') +
+      '<div>' + esc(new Date().toLocaleDateString('en-KE')) + '</div><hr><table>' +
+      st.rows.map(r => '<tr><td colspan="2">' + esc(new Date(r.at).toLocaleDateString('en-KE')) + ' ' + esc(r.what) + '</td></tr><tr><td class="r">' + mo(r.cents) + '</td><td class="r">' + mo(r.balanceCents) + '</td></tr>').join('') +
+      '</table><hr><table><tr class="b"><td>BALANCE KSh</td><td class="r">' + mo(c.balanceCents) + '</td></tr></table><hr><div class="c">Powered by Liquid</div>');
+  }
+})();

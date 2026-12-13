@@ -137,6 +137,7 @@
       '<div class="cols-3"><label class="field"><span>Category</span><input id="f-category" type="text" value="' + A.esc(v.category || '') + '"></label>' +
       '<label class="field"><span>Unit</span><input id="f-unit" type="text" value="' + A.esc(v.unit) + '" placeholder="pcs, m, kg"></label>' +
       '<label class="field"><span>Selling price KSh</span><input id="f-price" type="text" inputmode="decimal" value="' + A.esc(p ? v.price : '') + '"' + (p && !admin ? ' disabled title="Only an admin can change a price"' : '') + '></label></div>' +
+      '<label class="field"><span>Wholesale price KSh (optional, for wholesale customers; type 0 to remove)</span><input id="f-wprice" type="text" inputmode="decimal" value="' + (p && v.wholesalePriceCents ? v.wholesalePriceCents / 100 : '') + '"' + (!admin ? ' disabled title="Only an admin can change a price"' : '') + '></label>' +
       '<div class="cols-3"><label class="field"><span>VAT</span><select id="f-vat">' + [['standard', 'Standard (16%)'], ['zero', 'Zero-rated'], ['exempt', 'Exempt']].map(o => '<option value="' + o[0] + '"' + (o[0] === v.vatClass ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label>' +
       '<label class="field"><span>Reorder when at</span><input id="f-rl" type="text" inputmode="decimal" value="' + A.esc(v.reorderLevel) + '"></label>' +
       '<label class="field"><span>Usual supplier</span><input id="f-sup" type="text" value="' + A.esc(v.supplier || '') + '"></label></div>' +
@@ -145,7 +146,7 @@
     m.querySelector('[data-save]').onclick = async () => {
       const g = id => A.$('#f-' + id).value;
       const r = await A.try('upsertProduct', { code: p ? p.code : g('code').trim(), name: g('name'), barcode: g('barcode'), category: g('category'), unit: g('unit'),
-        price: A.$('#f-price').disabled ? v.price : g('price'), vatClass: A.$('#f-vat').value, reorderLevel: A.num(g('rl')), reorderQty: v.reorderQty, supplier: g('sup'), img: v.img, variant: v.variant, active: A.$('#f-active').checked });
+        price: A.$('#f-price').disabled ? v.price : g('price'), wholesalePrice: A.$('#f-wprice').disabled ? undefined : g('wprice'), vatClass: A.$('#f-vat').value, reorderLevel: A.num(g('rl')), reorderQty: v.reorderQty, supplier: g('sup'), img: v.img, variant: v.variant, active: A.$('#f-active').checked });
       if (r) { A.closeModal(); A.toast('Saved.', 'ok'); A.go('products'); }
     };
   }

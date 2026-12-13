@@ -1,8 +1,9 @@
 /* The till. */
 (function () {
   const A = window.A;
-  const sell = { cart: [], payment: 'cash', tendered: '', customer: '', ref: '', q: '', cat: '', products: [], quote: null, batches: {}, phone: '', mpesaReady: false, mpesaManual: false, paid: null };
-  const PAYS = [['cash', 'Cash', 'cash'], ['mpesa', 'M-Pesa', 'phone'], ['card', 'Card', 'card'], ['bank', 'Bank', 'bank'], ['credit', 'Credit', 'credit']];
+  const sell = { customerId: '', customerName: '', split: null, held: 0, cart: [], payment: 'cash', tendered: '', customer: '', ref: '', q: '', cat: '', products: [], quote: null, batches: {}, phone: '', mpesaReady: false, mpesaManual: false, paid: null };
+  const PAYS = [['cash', 'Cash', 'cash'], ['mpesa', 'M-Pesa', 'phone'], ['card', 'Card', 'card'], ['bank', 'Bank', 'bank'], ['credit', 'Credit', 'credit'], ['split', 'Split', 'split']];
+  const PAY_NAME = { cash: 'Cash', mpesa: 'M-Pesa', card: 'Card', bank: 'Bank', credit: 'Credit' };
 
   /* Search from anywhere (Ctrl+K) lands here with the product already found. */
   A.sellSearch = function (q) { sell.q = q || ''; sell.cat = ''; return A.go('sell'); };
@@ -15,7 +16,11 @@
       '<div class="search" data-tour="search">' + A.icon('search') + '<input id="sq" type="search" placeholder="Search by name or code, or scan a barcode" value="' + A.esc(sell.q) + '" autofocus></div>' +
       '<div class="cats"><button data-cat="" class="' + (sell.cat ? '' : 'on') + '">All</button>' + cats.map(c => '<button data-cat="' + A.esc(c) + '" class="' + (c === sell.cat ? 'on' : '') + '">' + A.esc(c) + '</button>').join('') + '</div>' +
       '<div class="tiles" id="tiles" data-tour="tiles"></div></div>' +
-      '<div class="card cart" data-tour="cart"><div class="head"><h2 style="margin:0">Sale</h2><span class="grow"></span><button class="btn ghost small" id="recent">Recent sales</button></div>' +
+      '<div class="card cart" data-tour="cart"><div class="head"><h2 style="margin:0">Sale</h2><span class="grow"></span>' +
+        '<button class="btn ghost small" id="holdBtn" data-tip="Park this sale and serve the next customer. Pick it up later from Held.">Hold</button>' +
+        '<button class="btn ghost small" id="heldBtn" data-tip="Sales parked on this computer.">Held' + (sell.held ? ' (' + sell.held + ')' : '') + '</button>' +
+        '<button class="btn ghost small" id="recent">Recent sales</button></div>' +
+        '<div class="cust-row"><button class="chip cust" id="custBtn" data-tip="Who is buying. Needed for credit; wholesale customers get wholesale prices.">' + A.icon('user', 16) + '<span id="custName">' + (sell.customerName ? A.esc(sell.customerName) : 'Add customer') + '</span></button></div>' +
       '<div class="lines" id="lines"></div><div class="totals" id="totals"></div></div></div>';
     const sq = A.$('#sq');
     sq.oninput = () => { sell.q = sq.value; tiles(); };
@@ -28,8 +33,89 @@
     };
     A.$$('[data-cat]').forEach(b => b.onclick = () => { sell.cat = b.dataset.cat; A.$$('[data-cat]').forEach(x => x.classList.toggle('on', x === b)); tiles(); });
     A.$('#recent').onclick = recent;
+    A.$('#holdBtn').onclick = hold;
+    A.$('#heldBtn').onclick = heldList;
+    A.$('#custBtn').onclick = pickCustomer;
+    A.call('listHeld', { branchId: A.branchId() }).then(h => { sell.held = h.length; const b = A.$('#heldBtn'); if (b) b.textContent = 'Held' + (h.length ? ' (' + h.length + ')' : ''); }).catch(() => {});
     tiles(); cart();
   };
+
+  /* ---------- customer on the sale ---------- */
+  async function pickCustomer() {
+    const list = await A.call('listCustomers', {});
+    const m = A.modal('<div class="mh"><h2>Customer</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<div class="search">' + A.icon('search') + '<input id="cq" type="search" placeholder="Search by name or phone" autofocus></div><div id="clist" class="pal-list" style="max-height:46vh;margin-top:8px"></div>' +
+      '<div class="row end" style="margin-top:12px">' + (sell.customerId ? '<button class="btn ghost" id="cnone">No customer</button><span class="grow"></span>' : '') + '<button class="btn" id="cnew">' + A.icon('plus', 16) + ' New customer</button></div>');
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    const draw = () => {
+      const t = A.$('#cq').value.trim().toLowerCase();
+      const hits = list.filter(c => !t || (c.name + ' ' + (c.phone || '')).toLowerCase().indexOf(t) >= 0).slice(0, 40);
+      A.$('#clist').innerHTML = hits.map(c => '<button class="pal-item" data-cid="' + c.id + '">' + A.icon('user', 18) + '<span class="grow"><b>' + A.esc(c.name) + '</b> <span class="small muted">' + A.esc(c.phone || '') + '</span></span>' +
+        (c.priceList === 'wholesale' ? '<span class="pill info">Wholesale</span>' : '') + (c.balanceCents > 0 ? '<span class="pill low">Owes ' + A.money(c.balanceCents) + '</span>' : '') + '</button>').join('') || '<div class="empty small">No customer found. Add a new one.</div>';
+      A.$$('[data-cid]', m).forEach(b => b.onclick = () => { const c = list.find(x => x.id === b.dataset.cid); setCustomer(c); A.closeModal(); });
+    };
+    A.$('#cq').oninput = draw; draw();
+    const none = A.$('#cnone'); if (none) none.onclick = () => { setCustomer(null); A.closeModal(); };
+    A.$('#cnew').onclick = () => A.customerForm(null, c => setCustomer(c));
+  }
+  function setCustomer(c) {
+    sell.customerId = c ? c.id : ''; sell.customerName = c ? c.name + (c.priceList === 'wholesale' ? ' · wholesale' : '') : '';
+    const n = A.$('#custName'); if (n) n.textContent = sell.customerName || 'Add customer';
+    cart();
+  }
+
+  /* ---------- held sales ---------- */
+  async function hold() {
+    if (!sell.cart.length) { A.toast('There is nothing to hold yet.', 'err'); return; }
+    const label = sell.customerName || '';
+    const r = await A.try('holdSale', { branchId: A.branchId(), label, customerId: sell.customerId || null, cart: sell.cart.map(l => ({ code: l.code, qty: l.qty, discount: l.discount || '', batchId: l.batchId || '' })) });
+    if (!r) return;
+    Object.assign(sell, { cart: [], tendered: '', ref: '', payment: 'cash', split: null, customerId: '', customerName: '' });
+    A.toast('Sale held. Serve the next customer.', 'ok');
+    A.go('sell');
+  }
+  async function heldList() {
+    const list = await A.call('listHeld', { branchId: A.branchId() });
+    const m = A.modal('<div class="mh"><h2>Held sales</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      (list.length ? list.map(h => '<button class="pal-item" data-hid="' + h.id + '">' + A.icon('sell', 18) + '<span class="grow"><b>' + A.esc(h.label || 'Sale held at ' + A.time(h.at)) + '</b> <span class="small muted">' + h.items + ' item' + (h.items === 1 ? '' : 's') + ' · by ' + A.esc(h.user || '') + ' · ' + A.time(h.at) + '</span></span><span class="pal-kind small">Pick up</span></button>').join('')
+        : '<div class="empty">' + A.icon('sell', 36) + '<p>No held sales. Press Hold to park a sale.</p></div>'));
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    A.$$('[data-hid]', m).forEach(b => b.onclick = async () => {
+      if (sell.cart.length && !await A.confirm('Replace the current sale?', 'The sale on screen now will be cleared. Hold it first if you need it.', 'Replace')) return;
+      const d = await A.try('takeHeld', { id: b.dataset.hid });
+      if (!d) return;
+      A.closeModal();
+      sell.cart = d.cart; sell.split = null; sell.payment = 'cash';
+      sell.customerId = ''; sell.customerName = '';
+      if (d.customerId) { const c = (await A.call('listCustomers', {})).find(x => x.id === d.customerId); if (c) { sell.customerId = c.id; sell.customerName = c.name + (c.priceList === 'wholesale' ? ' · wholesale' : ''); } }
+      for (const l of sell.cart) await loadBatches(l.code);
+      A.go('sell');
+    });
+  }
+
+  /* ---------- split payment ---------- */
+  function splitPay() {
+    const total = sell.quote && sell.quote.totalCents;
+    if (!total) return;
+    const prev = sell.split || [];
+    const val = k => { const p = prev.find(x => x.method === k); return p ? p.amount : ''; };
+    const refv = k => { const p = prev.find(x => x.method === k); return p ? p.ref || '' : ''; };
+    const rows = [['cash', 'Cash', false], ['mpesa', 'M-Pesa', true], ['card', 'Card', true], ['bank', 'Bank', true]].concat(sell.customerId ? [['credit', 'Credit (on account)', false]] : []);
+    const m = A.modal('<div class="mh"><h2>Split ' + A.money(total) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="muted small">Type how much is paid each way. The parts must add up to the total.' + (sell.customerId ? '' : ' To put part on credit, add the customer first.') + '</p>' +
+      rows.map(r => '<div class="row" style="margin-bottom:8px"><span style="width:140px;font-weight:600">' + r[1] + '</span><input data-amt="' + r[0] + '" inputmode="decimal" style="width:130px" value="' + A.esc(val(r[0])) + '" placeholder="0">' +
+        (r[2] ? '<input data-sref="' + r[0] + '" class="grow" placeholder="Reference (optional)" value="' + A.esc(refv(r[0])) + '">' : '<span class="grow"></span>') + '</div>').join('') +
+      '<div class="row" style="margin:10px 0"><b>Still to cover</b><span class="grow"></span><b id="left"></b></div>' +
+      '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="splitOk">Use these amounts</button></div>');
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    const left = () => { const sum = A.$$('[data-amt]', m).reduce((t, i) => t + Math.round(A.num(i.value) * 100), 0); const l = total - sum; A.$('#left').textContent = l === 0 ? 'Nothing. Ready.' : (l > 0 ? A.money(l) : 'Too much by ' + A.money(-l)); A.$('#left').className = l === 0 ? 'good' : 'bad'; A.$('#splitOk').disabled = l !== 0; return l; };
+    A.$$('[data-amt]', m).forEach(i => i.oninput = left); left();
+    A.$('#splitOk').onclick = () => {
+      if (left() !== 0) return;
+      sell.split = A.$$('[data-amt]', m).filter(i => A.num(i.value) > 0).map(i => ({ method: i.dataset.amt, amount: i.value.trim(), ref: (A.$('[data-sref="' + i.dataset.amt + '"]', m) || { value: '' }).value.trim() }));
+      sell.payment = 'split'; A.closeModal(); totals();
+    };
+  }
 
   function filtered() {
     const q = sell.q.trim().toLowerCase();
@@ -80,7 +166,7 @@
     el.innerHTML = sell.cart.length ? sell.cart.map((l, i) => {
       const p = sell.products.find(x => x.code === l.code) || { name: l.code, unit: '' };
       const bs = sell.batches[l.code] || [];
-      return '<div class="cline"><div><div class="nm">' + A.esc(p.name) + '</div><div class="small muted">' + A.money(p.priceCents) + ' / ' + A.esc(p.unit) + '</div></div>' +
+      return '<div class="cline"><div><div class="nm">' + A.esc(p.name) + '</div><div class="small muted"><span data-unit="' + i + '">' + A.money(p.priceCents) + '</span> / ' + A.esc(p.unit) + '</div></div>' +
         '<div class="row" style="gap:6px"><span class="qty"><button data-dec="' + i + '">−</button><input data-q="' + i + '" value="' + l.qty + '" inputmode="decimal"><button data-inc="' + i + '">+</button></span>' +
         '<button class="icon-btn" data-rm="' + i + '" title="Remove">' + A.icon('trash', 18) + '</button></div>' +
         '<div class="meta"><span>' + batchNote(l) + '</span>' +
@@ -101,30 +187,37 @@
     const el = A.$('#totals'); if (!el) return;
     sell.quote = null; let err = '';
     if (sell.cart.length) {
-      try { sell.quote = await A.call('quote', { lines: sell.cart.map(l => ({ code: l.code, qty: l.qty, discount: l.discount || 0 })) }); }
+      try { sell.quote = await A.call('quote', { customerId: sell.customerId || undefined, lines: sell.cart.map(l => ({ code: l.code, qty: l.qty, discount: l.discount || 0 })) }); }
       catch (e) { err = e.message; }
     }
+    // The unit price on each line is the one charged (wholesale customers may pay less).
+    if (sell.quote) sell.quote.lines.forEach((l, i) => { const s = A.$('[data-unit="' + i + '"]'); if (s) s.innerHTML = A.money(l.priceCents) + (l.wholesale ? ' <span class="pill info">Wholesale</span>' : ''); });
+    if (sell.payment === 'split' && sell.split && sell.quote && sell.split.reduce((t, p) => t + Math.round(A.num(p.amount) * 100), 0) !== sell.quote.totalCents) { sell.split = null; sell.payment = 'cash'; }
+    if (sell.payment === 'split' && !sell.split) sell.payment = 'cash';
     const q = sell.quote || { subtotalCents: 0, discountCents: 0, vatCents: 0, totalCents: 0 };
     const vatOn = A.state.settings.tax.vatRegistered;
-    const change = sell.payment === 'cash' && sell.tendered !== '' ? Math.round(A.num(sell.tendered) * 100) - q.totalCents : null;
+    const cashDue = sell.payment === 'split' ? (sell.split || []).filter(p => p.method === 'cash').reduce((t, p) => t + Math.round(A.num(p.amount) * 100), 0) : q.totalCents;
+    const change = (sell.payment === 'cash' || (sell.payment === 'split' && cashDue > 0)) && sell.tendered !== '' ? Math.round(A.num(sell.tendered) * 100) - cashDue : null;
     el.innerHTML = (err ? '<div class="bad small" style="margin-bottom:6px">' + A.esc(err) + '</div>' : '') +
       (q.discountCents ? '<div class="r"><span>Discounts</span><span>−' + A.money(q.discountCents) + '</span></div>' : '') +
       (vatOn ? '<div class="r"><span>VAT included</span><span>' + A.money(q.vatCents) + '</span></div>' : '') +
       '<div class="grand"><span style="font-size:16px;color:var(--muted)">Total</span><span>' + A.money(q.totalCents) + '</span></div>' +
       '<div class="pays" data-tour="pay">' + PAYS.map(p => '<button data-pay="' + p[0] + '" class="' + (p[0] === sell.payment ? 'on' : '') + '">' + A.icon(p[2], 18) + p[1] + '</button>').join('') + '</div>' +
-      (sell.payment === 'cash' ? '<div class="row" style="margin-bottom:10px"><label class="grow small">Cash given<input id="tend" inputmode="decimal" value="' + A.esc(sell.tendered) + '" placeholder="Optional"></label>' +
+      (sell.payment === 'split' && sell.split ? '<div class="split-sum small">' + sell.split.map(p => '<span>' + A.esc(PAY_NAME[p.method]) + ' <b>' + A.money(Math.round(A.num(p.amount) * 100)) + '</b></span>').join('') + ' <a href="#" id="resplit">Change</a></div>' : '') +
+      (sell.payment === 'cash' || (sell.payment === 'split' && cashDue > 0) ? '<div class="row" style="margin-bottom:10px"><label class="grow small">Cash given<input id="tend" inputmode="decimal" value="' + A.esc(sell.tendered) + '" placeholder="Optional"></label>' +
         '<div class="right" style="min-width:120px"><div class="small muted">Change</div><b style="font-size:20px" class="' + (change !== null && change < 0 ? 'bad' : '') + '">' + (change === null ? '—' : A.money(change)) + '</b></div></div>' : '') +
       (sell.payment === 'mpesa' && sell.mpesaReady && !sell.mpesaManual ? '<label class="small" style="display:block;margin-bottom:6px">Customer\'s M-Pesa number<input id="phone" inputmode="tel" value="' + A.esc(sell.phone) + '" placeholder="07XX XXX XXX"></label>' +
         (sell.unused || []).filter(u => u.amountCents === q.totalCents).map(u => '<button class="btn small" style="width:100%;margin-bottom:6px" data-useq="' + A.esc(u.checkoutId) + '">Use payment already made from ' + A.esc(u.phone) + ' (' + A.time(u.at) + ')</button>').join('') +
         '<p class="small" style="margin:0 0 10px"><a href="#" id="manual">Customer already paid? Type the M-Pesa code instead</a></p>' : '') +
       ((sell.payment === 'mpesa' && (!sell.mpesaReady || sell.mpesaManual)) || sell.payment === 'card' || sell.payment === 'bank' ? '<label class="small" style="display:block;margin-bottom:10px">' + (sell.payment === 'mpesa' ? 'M-Pesa code' : 'Reference') + '<input id="ref" value="' + A.esc(sell.ref) + '" placeholder="e.g. SKL3XXXXXX"></label>' : '') +
-      (sell.payment === 'credit' ? '<label class="small" style="display:block;margin-bottom:10px">Customer name<input id="cust" value="' + A.esc(sell.customer) + '"></label>' : '') +
+      (sell.payment === 'credit' ? (sell.customerId ? '<p class="small muted" style="margin:0 0 10px">On ' + A.esc(sell.customerName) + '\'s account.</p>' : '<p class="small bad" style="margin:0 0 10px">A credit sale needs a customer. <a href="#" id="needCust">Add the customer</a>.</p>') : '') +
       '<button class="btn primary big" style="width:100%" id="complete" data-tour="complete"' + (!sell.quote ? ' disabled' : '') + '>' + A.icon('check') +
         (sell.payment === 'mpesa' && sell.mpesaReady && !sell.mpesaManual ? (sell.paid && sell.quote && sell.paid.amountCents === sell.quote.totalCents ? ' Finish paid sale' : sell.waiting && sell.quote && sell.waiting.amountCents === sell.quote.totalCents ? ' Check payment' : ' Send M-Pesa prompt') : ' Complete sale') + '</button>';
-    A.$$('[data-pay]', el).forEach(b => b.onclick = () => { sell.payment = b.dataset.pay; totals(); });
+    A.$$('[data-pay]', el).forEach(b => b.onclick = () => { if (b.dataset.pay === 'split') { splitPay(); return; } sell.payment = b.dataset.pay; sell.split = null; totals(); });
+    const rs = A.$('#resplit'); if (rs) rs.onclick = e => { e.preventDefault(); splitPay(); };
+    const nc = A.$('#needCust'); if (nc) nc.onclick = e => { e.preventDefault(); pickCustomer(); };
     const t = A.$('#tend'); if (t) { t.oninput = () => { sell.tendered = t.value; }; t.onchange = totals; t.onkeydown = e => { if (e.key === 'Enter') { sell.tendered = t.value; complete(); } }; }
     const r = A.$('#ref'); if (r) r.oninput = () => { sell.ref = r.value; };
-    const c = A.$('#cust'); if (c) c.oninput = () => { sell.customer = c.value; };
     const ph = A.$('#phone'); if (ph) { ph.oninput = () => { sell.phone = ph.value; }; ph.onkeydown = e => { if (e.key === 'Enter') { sell.phone = ph.value; complete(); } }; }
     A.$$('[data-useq]', el).forEach(b => b.onclick = () => finish(b.dataset.useq));
     const mn = A.$('#manual'); if (mn) mn.onclick = e => { e.preventDefault(); sell.mpesaManual = true; totals(); };
@@ -169,12 +262,15 @@
   async function finish(checkoutId) {
     const btn = A.$('#complete'); if (btn) btn.disabled = true;
     const sale = await A.try('completeSale', {
-      branchId: A.branchId(), payment: sell.payment, tendered: sell.payment === 'cash' ? sell.tendered : '', paymentRef: checkoutId ? '' : sell.ref, customer: sell.customer,
+      branchId: A.branchId(), customerId: sell.customerId || undefined,
+      payment: sell.payment === 'split' ? undefined : sell.payment, payments: sell.payment === 'split' ? sell.split : undefined,
+      tendered: sell.payment === 'cash' || sell.payment === 'split' ? sell.tendered : '', paymentRef: checkoutId ? '' : sell.ref,
       mpesaCheckoutId: checkoutId || undefined,
       lines: sell.cart.map(l => ({ code: l.code, qty: l.qty, discount: l.discount || 0, batchId: l.batchId || undefined }))
     });
     if (!sale) { if (btn) btn.disabled = false; if (sell.mpesaReady) sell.unused = await A.call('mpesaUnused'); totals(); return; }
-    Object.assign(sell, { cart: [], tendered: '', ref: '', customer: '', payment: 'cash', batches: {}, phone: '', mpesaManual: false, paid: null, waiting: null });
+    Object.assign(sell, { cart: [], tendered: '', ref: '', customer: '', customerId: '', customerName: '', split: null, payment: 'cash', batches: {}, phone: '', mpesaManual: false, paid: null, waiting: null });
+    const cn = A.$('#custName'); if (cn) cn.textContent = 'Add customer';
     if (A.motion) A.motion.success();
     showReceipt(sale, true);
     sell.products = await A.call('listProducts', {});
@@ -185,10 +281,42 @@
     const m = A.modal('<div class="mh"><h2>' + (fresh ? '<span class="good">' + A.icon('check', 22) + '</span> Sale ' : 'Receipt ') + A.esc(sale.number) + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
       (fresh && sale.change_cents ? '<div class="kpi pop" style="margin-bottom:12px"><div class="l">Change to give</div><div class="v">' + A.money(sale.change_cents) + '</div></div>' : '') +
       A.receiptFrame(sale) +
-      '<div class="row end" style="margin-top:14px">' + (!fresh && sale.status !== 'voided' ? '<button class="btn danger" data-void>Ask to void</button><span class="grow"></span>' : '') +
+      (sale.returns && sale.returns.length ? '<p class="small muted" style="margin-top:8px">Returned: ' + sale.returns.map(r => A.esc(r.number) + ' (' + A.money(r.refund_cents) + ')').join(', ') + '</p>' : '') +
+      '<div class="row end" style="margin-top:14px">' + (!fresh && sale.status !== 'voided' ? '<button class="btn danger" data-void>Ask to void</button><button class="btn" data-return>Return items</button><span class="grow"></span>' : '') +
       '<button class="btn" data-close>' + (fresh ? 'New sale' : 'Close') + '</button><button class="btn primary" data-print>' + A.icon('print') + ' Print</button></div>');
     m.querySelector('[data-print]').onclick = () => A.printReceipt(sale, null, fresh ? null : { copy: true });
     const v = m.querySelector('[data-void]'); if (v) v.onclick = () => askVoid(sale);
+    const rt = m.querySelector('[data-return]'); if (rt) rt.onclick = () => askReturn(sale);
+  }
+
+  /* Items coming back: an admin approves, then the stock goes back and the money is refunded. */
+  function askReturn(sale) {
+    const admin = A.isApprover(A.state.user);
+    const rows = sale.lines.map(l => ({ l, left: Math.round((l.qty - (sale.returned[l.line_no] || 0)) * 1000) / 1000 })).filter(x => x.left > 0);
+    if (!rows.length) { A.toast('Everything on this sale has already come back.', 'err'); return; }
+    const methods = [['cash', 'Cash'], ['mpesa', 'M-Pesa'], ['card', 'Card'], ['bank', 'Bank']].concat(sale.customer_id ? [['credit', 'Back to the customer\'s account']] : []);
+    const m = A.modal('<div class="mh"><h2>Return from ' + A.esc(sale.number) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="muted small">Type how many of each item came back. ' + (admin ? 'As an admin this happens at once.' : 'An admin approves before stock or money moves.') + '</p>' +
+      '<table class="t"><tr><th>Item</th><th class="num">Sold</th><th class="num">Can return</th><th class="num">Coming back</th></tr>' +
+      rows.map(x => '<tr><td>' + A.esc(x.l.name) + '</td><td class="num">' + A.qty(x.l.qty) + '</td><td class="num">' + A.qty(x.left) + '</td><td class="num"><input data-rq="' + x.l.line_no + '" data-max="' + x.left + '" inputmode="decimal" style="width:90px;text-align:right" placeholder="0"></td></tr>').join('') + '</table>' +
+      '<div class="cols-2" style="margin-top:12px"><label class="field"><span>Money goes back by</span><select id="rm">' + methods.map(x => '<option value="' + x[0] + '"' + (x[0] === (sale.payment === 'split' ? 'cash' : sale.payment) ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select></label>' +
+      '<label class="field"><span>Why is it coming back?</span><input id="rwhy" type="text" placeholder="e.g. Wrong size"></label></div>' +
+      '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="rgo">' + (admin ? 'Return and refund' : 'Send for approval') + '</button></div>');
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    m.querySelector('#rgo').onclick = async () => {
+      const lines = A.$$('[data-rq]', m).map(i => ({ lineNo: +i.dataset.rq, qty: A.num(i.value) })).filter(x => x.qty > 0);
+      const r = await A.try('requestReturn', { saleId: sale.id, lines, refundMethod: A.$('#rm').value, reason: A.$('#rwhy').value });
+      if (!r) return;
+      A.closeModal();
+      if (r.status === 'approved') { A.toast('Returned. Refund ' + A.money(r.lines.reduce((t, l) => t + l.refundCents, 0)) + '. Stock is back.', 'ok'); }
+      else {
+        if (await A.confirm('Sent for approval', 'An admin standing next to you can approve it now with their PIN.', 'Admin approves here')) {
+          const pin = await A.pinPad('Admin approval', 'An owner or admin types their PIN');
+          if (pin !== null) { const d = await A.try('approveWithPin', { requestId: r.id, pin }); if (d) A.toast('Approved. Refund ' + A.money(r.lines.reduce((t, l) => t + l.refundCents, 0)) + '.', 'ok'); }
+        }
+      }
+      A.refreshBadge();
+    };
   }
   A.showReceipt = showReceipt;
 

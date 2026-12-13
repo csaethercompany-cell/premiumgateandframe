@@ -52,7 +52,9 @@
       <table>
         ${sale.discount_cents ? `<tr><td>Discounts</td><td class="r">-${money(sale.discount_cents)}</td></tr>` : ''}
         <tr class="tot"><td>TOTAL KSh</td><td class="r">${money(sale.total_cents)}</td></tr>
-        <tr><td>Paid by</td><td class="r">${PAY[sale.payment] || esc(sale.payment)}${sale.payment_ref ? ' ' + esc(sale.payment_ref) : ''}</td></tr>
+        ${sale.payments && sale.payments.length > 1
+          ? sale.payments.map(p => `<tr><td>Paid ${PAY[p.method] || esc(p.method)}${p.ref ? ' ' + esc(p.ref) : ''}</td><td class="r">${money(p.amount_cents)}</td></tr>`).join('')
+          : `<tr><td>Paid by</td><td class="r">${PAY[sale.payment] || esc(sale.payment)}${sale.payment_ref ? ' ' + esc(sale.payment_ref) : ''}</td></tr>`}
         ${sale.tendered_cents != null ? `<tr><td>Cash given</td><td class="r">${money(sale.tendered_cents)}</td></tr><tr><td>Change</td><td class="r">${money(sale.change_cents)}</td></tr>` : ''}
       </table>
       ${tax.vatRegistered && r.showVatSummary !== false ? `<hr><table><tr><td>VAT</td><td class="r">Net</td><td class="r">Tax</td></tr>
