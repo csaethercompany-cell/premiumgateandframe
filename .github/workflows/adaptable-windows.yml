@@ -22,6 +22,27 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npx electron-builder --win nsis zip --x64 --publish never
+      # Prove the build starts on real Windows: first the unpacked app, then a silent install of Setup.exe.
+      - name: Start-up check (unpacked)
+        shell: pwsh
+        run: |
+          $out = "$env:RUNNER_TEMP\smoke-unpacked.txt"
+          Start-Process -FilePath "dist\win-unpacked\Adaptable.exe" -ArgumentList "--smoke-test=$out" -Wait
+          Get-Content $out
+          if (-not (Get-Content $out | Select-String '^PASS')) { exit 1 }
+      - name: Install Setup.exe silently and start the installed app
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\Adaptable-Setup-*.exe | Select-Object -First 1
+          Start-Process -FilePath $setup.FullName -ArgumentList "/S" -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter Adaptable.exe | Select-Object -First 1
+          if (-not $exe) { Write-Error "Adaptable.exe was not installed"; exit 1 }
+          Write-Host "Installed at $($exe.FullName)"
+          Get-ChildItem "$env:USERPROFILE\Desktop\Adaptable.lnk", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Adaptable*.lnk"
+          $out = "$env:RUNNER_TEMP\smoke-installed.txt"
+          Start-Process -FilePath $exe.FullName -ArgumentList "--smoke-test=$out" -Wait
+          Get-Content $out
+          if (-not (Get-Content $out | Select-String '^PASS')) { exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: Adaptable-Windows

@@ -19,10 +19,31 @@ const argValue = name => {
 };
 const profile = (argValue('profile') || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 30);
 const cloudMode = argValue('cloud') !== null;
+// --smoke-test=FILE: start with empty data in a temporary folder, check the screens load, write PASS or FAIL to FILE, quit.
+// Used by the Windows build check so every installer is proven to start on a real Windows machine.
+const smokeFile = argValue('smoke-test');
 // Must happen before anything reads userData; the single-instance lock is per folder too.
-if (cloudMode) app.setPath('userData', path.join(app.getPath('appData'), 'Adaptable-Cloud'));
+if (smokeFile) app.setPath('userData', path.join(app.getPath('temp'), 'Adaptable-smoke-' + process.pid));
+else if (cloudMode) app.setPath('userData', path.join(app.getPath('appData'), 'Adaptable-Cloud'));
 else if (profile) app.setPath('userData', path.join(app.getPath('appData'), 'Adaptable-' + profile));
 app.setAppUserModelId('com.csaethervision.adaptable');
+
+/* If anything goes wrong while starting, say so in a window and keep a log, instead of closing silently. */
+function logError(where, e) {
+  const msg = new Date().toISOString() + ' ' + where + ': ' + (e && e.stack || e) + '\n';
+  try { fs.mkdirSync(app.getPath('userData'), { recursive: true }); fs.appendFileSync(path.join(app.getPath('userData'), 'adaptable-errors.log'), msg); } catch (x) { /* nothing more to do */ }
+  return msg;
+}
+function startupFailed(e) {
+  logError('startup', e);
+  if (smokeFile) { try { fs.writeFileSync(smokeFile, 'FAIL ' + (e && e.stack || e)); } catch (x) { /* ignore */ } app.exit(1); return; }
+  dialog.showErrorBox('Adaptable could not start',
+    'Something stopped Adaptable from starting:\n\n' + (e && e.message || e) +
+    '\n\nA note of this was saved in:\n' + path.join(app.getPath('userData'), 'adaptable-errors.log') +
+    '\n\nPlease send that file, or a photo of this message, to Csaether Vision.');
+  app.exit(1);
+}
+process.on('uncaughtException', e => logError('uncaught', e));
 
 function dataDir() { return path.join(app.getPath('userData'), 'data'); }
 function backupDir() { return path.join(app.getPath('userData'), 'backups'); }
@@ -52,6 +73,18 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.loadFile(path.join(__dirname, 'ui', 'index.html'));
+  if (smokeFile) {
+    const finish = (ok, detail) => { try { fs.writeFileSync(smokeFile, (ok ? 'PASS ' : 'FAIL ') + detail); } catch (x) { /* ignore */ } app.exit(ok ? 0 : 1); };
+    win.webContents.on('did-fail-load', (e, code, desc) => finish(false, 'load ' + code + ' ' + desc));
+    win.webContents.once('did-finish-load', () => setTimeout(async () => {
+      try {
+        const r = await win.webContents.executeJavaScript("(async () => JSON.stringify({ shell: typeof A === 'object', setup: !!document.querySelector('.wizard'), info: await A.call('deviceInfo') }))()");
+        const o = JSON.parse(r);
+        finish(o.shell && o.setup, r);
+      } catch (e) { finish(false, String(e && e.stack || e)); }
+    }, 4000));
+    setTimeout(() => finish(false, 'timed out'), 60000);
+  }
 }
 
 ipcMain.handle('api', (e, method, args) => api.call(String(method), args));
@@ -133,17 +166,17 @@ async function startCloud() {
 if (!app.requestSingleInstanceLock()) app.quit();
 else if (cloudMode) {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-  app.whenReady().then(() => { Menu.setApplicationMenu(null); return startCloud(); });
+  app.whenReady().then(() => { Menu.setApplicationMenu(null); return startCloud(); }).catch(startupFailed);
   app.on('window-all-closed', () => app.quit());
 } else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
     db = await openDb(path.join(dataDir(), 'adaptable.sqlite'));
-    api = createApi(db, { autoSync: true, onEvents: notify });
+    api = createApi(db, { autoSync: !smokeFile, onEvents: notify });
     dailyBackup();
     setInterval(dailyBackup, 60 * 60 * 1000);
     createWindow();
-  });
+  }).catch(startupFailed);
   app.on('window-all-closed', () => { if (db) db.close(); app.quit(); });
 }

@@ -1,7 +1,7 @@
 {
   "name": "adaptable",
   "productName": "Adaptable",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Adaptable point of sale by Csaether Vision",
   "author": "Csaether Vision",
   "license": "UNLICENSED",
@@ -36,9 +36,15 @@
       "icon": "ui/liquid.png"
     },
     "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "shortcutName": "Adaptable"
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Adaptable",
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh",
+      "artifactName": "Adaptable-Setup-${version}.exe"
     },
     "extraFiles": [
       {
