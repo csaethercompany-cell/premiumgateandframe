@@ -11,6 +11,8 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: adaptable
@@ -43,6 +45,18 @@ jobs:
           Start-Process -FilePath $exe.FullName -ArgumentList "--smoke-test=$out" -Wait
           Get-Content $out
           if (-not (Get-Content $out | Select-String '^PASS')) { exit 1 }
+      # A draft release is only visible to the repository's owners, so this is a private download link for testing.
+      - name: Put Setup.exe on a draft release for the owner
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          $v = (Get-Content package.json | ConvertFrom-Json).version
+          $tag = "adaptable-v$v"
+          $setup = (Get-ChildItem dist\Adaptable-Setup-*.exe | Select-Object -First 1).FullName
+          gh release create $tag $setup -R $env:GITHUB_REPOSITORY --draft --prerelease --target $env:TARGET --title "Adaptable $v (test build)" --notes "Test installer for Adaptable $v. Draft: only the repository owner can see it."
+          if ($LASTEXITCODE -ne 0) { gh release upload $tag $setup -R $env:GITHUB_REPOSITORY --clobber; if ($LASTEXITCODE -ne 0) { exit 1 } }
       - uses: actions/upload-artifact@v4
         with:
           name: Adaptable-Windows
