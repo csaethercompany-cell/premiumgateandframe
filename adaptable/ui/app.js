@@ -1,4 +1,4 @@
-/* Adaptable app shell: start-up, sign-in, navigation, guided tour, printing and imports. */
+/* Liquid app shell: start-up, sign-in, navigation, guided tour, printing and imports. */
 (function () {
   const A = window.A;
   const root = document.getElementById('root');
@@ -45,11 +45,13 @@
     const s = A.state.settings, users = await A.call('listUsersForLogin');
     A.applyLook(s.look);
     root.innerHTML = '<div class="login"><div class="box enter">' +
-      (s.company.logo ? '<img class="logo" src="' + A.esc(s.company.logo) + '" alt="">' : '<div>' + A.liquid(84) + '</div>') +
+      (s.company.logo ? '<img class="logo" src="' + A.esc(s.company.logo) + '" alt="">' : '<div class="hero-logo">' + A.liquid(132) + '</div>') +
       '<h1 style="margin-top:16px">' + A.esc(s.company.name) + '</h1><p class="muted">Who is signing in?</p>' +
       '<div class="users">' + users.map((u, i) => '<button class="user-tile pop" style="animation-delay:' + (i * 50) + 'ms" data-user="' + u.id + '"><div class="avatar">' + A.esc(A.initials(u.name)) + '</div>' +
         '<div class="nm">' + A.esc(u.name) + '</div><div class="rl">' + A.esc(u.role) + '</div></button>').join('') + '</div>' +
-      '<div class="powered-by">' + A.liquid(18) + ' Powered by <b>Adaptable</b></div></div></div>';
+      '<p><button class="btn ghost" id="newAcct">' + A.icon('user', 18) + ' New here? Create my account</button></p>' +
+      '<div class="powered-by">' + A.liquid(s.company.logo ? 40 : 22) + ' Powered by <b>Liquid</b></div></div></div>';
+    A.$('#newAcct').onclick = createAccount;
     A.$$('[data-user]').forEach(b => b.onclick = async () => {
       const u = users.find(x => x.id === b.dataset.user);
       for (;;) {
@@ -57,10 +59,28 @@
         if (pin === null) return;
         const r = await A.try('login', { userId: u.id, pin });
         if (!r) return;
-        if (r.ok) { A.state.user = r.user; enterApp(); return; }
+        if (r.ok) { A.state.user = r.user; if (A.motion) A.motion.success(); enterApp(); return; }
         A.toast(r.message, 'err');
       }
     });
+  }
+
+  /* A new member of staff asks for their own account. An owner or admin approves it and picks the role. */
+  function createAccount() {
+    const m = A.modal('<div class="mh"><h2>Create my account</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="muted">Type your name and choose a PIN of 4 to 8 numbers. Your account opens once an owner or admin approves it.</p>' +
+      '<label class="field"><span>Your name</span><input id="na-name" type="text" autofocus maxlength="60" placeholder="e.g. Achieng Otieno"></label>' +
+      '<div class="cols-2"><label class="field"><span>Choose a PIN</span><input id="na-pin" type="password" inputmode="numeric" maxlength="8"></label>' +
+      '<label class="field"><span>Type the PIN again</span><input id="na-pin2" type="password" inputmode="numeric" maxlength="8"></label></div>' +
+      '<label class="field"><span>Email (optional)</span><input id="na-email" type="email"></label>' +
+      '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="na-go">Send to my admin</button></div>');
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    m.querySelector('#na-go').onclick = async () => {
+      const pin = A.$('#na-pin').value;
+      if (pin !== A.$('#na-pin2').value) { A.toast('The two PINs are not the same.', 'err'); return; }
+      const r = await A.try('requestAccount', { name: A.$('#na-name').value, pin, email: A.$('#na-email').value });
+      if (r) { A.closeModal(); A.toast('Sent. You can sign in once an admin approves your account.', 'ok'); }
+    };
   }
 
   /* ---------- news from the cloud ---------- */
@@ -122,31 +142,128 @@
     const s = A.state.settings, u = A.state.user;
     const items = NAV.filter(n => n.roles.indexOf(u.role) >= 0);
     root.innerHTML = '<div class="app"><nav class="side">' +
-      '<div class="co">' + (s.company.logo ? '<img src="' + A.esc(s.company.logo) + '" alt="">' : A.liquid(36)) + '<div class="nm">' + A.esc(s.company.name) + '</div></div>' +
+      '<div class="co">' + (s.company.logo ? '<img src="' + A.esc(s.company.logo) + '" alt="">' : '<span class="co-mark">' + A.esc(A.initials(s.company.name)) + '</span>') + '<div class="nm">' + A.esc(s.company.name) + '</div></div>' +
       items.map(n => '<button class="nav" data-nav="' + n.id + '">' + A.icon(n.icon) + '<span>' + (n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '</span>' + (n.id === 'approvals' ? '<span class="badge hidden" id="pendingBadge"></span>' : '') + '</button>').join('') +
-      '<div class="grow"></div><div class="powered">' + A.liquid(16) + ' Adaptable</div></nav>' +
+      '<div class="grow"></div><button class="brand" id="brandBtn" title="Liquid. Click for the guide.">' + A.liquid(38) + '<span class="wm">Liquid</span></button></nav>' +
       '<div class="main"><header class="topbar"><div class="ttl"><div class="title" id="title"></div><div class="subtitle" id="subtitle"></div></div><div class="sp"></div>' +
+      '<button class="btn search-btn" id="searchBtn" data-tip="Search products, screens and actions from anywhere. Shortcut: Ctrl+K.">' + A.icon('search', 18) + '<span>Search</span><kbd>Ctrl K</kbd></button>' +
       '<button class="chip hidden" id="licChip"></button>' +
       '<button class="chip cloud hidden" id="cloudChip" title="Sync with the cloud now"></button>' +
       (A.isApprover(u) && A.state.branches.length > 1 && !A.state.device.linked
         ? '<label class="chip">Branch <select id="branchSel" style="border:0;background:transparent;padding:0 4px;font-weight:700;width:auto">' + A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === A.branchId() ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('') + '</select></label>'
         : '<span class="chip">' + A.icon('box', 16) + A.esc(A.branchName()) + '</span>') +
       '<button class="btn guide-btn" id="guideBtn" data-tour="help">' + A.icon('help', 18) + ' Guide</button>' +
-      '<span class="chip"><span class="avatar">' + A.esc(A.initials(u.name)) + '</span>' + A.esc(u.name) + '<span class="muted small" style="text-transform:capitalize">' + A.esc(u.role) + '</span></span>' +
+      '<button class="chip me" id="meBtn" data-tip="Your look, animations and sign out."><span class="avatar">' + A.esc(A.initials(u.name)) + '</span>' + A.esc(u.name) + '<span class="muted small" style="text-transform:capitalize">' + A.esc(u.role) + '</span></button>' +
       '<button class="icon-btn" title="Sign out" id="signout">' + A.icon('out', 22) + '</button></header>' +
       '<section class="view" id="view"></section></div></div>';
     A.$$('[data-nav]').forEach(b => b.onclick = () => A.go(b.dataset.nav));
     A.$('#signout').onclick = A.logout;
+    A.$('#meBtn').onclick = userMenu;
+    A.$('#searchBtn').onclick = () => A.openSearch();
+    A.$('#brandBtn').onclick = () => A.openGuide();
     A.$('#guideBtn').onclick = () => A.openGuide();
     A.licenceChip();
     const chip = A.$('#cloudChip');
     chip.onclick = async () => { chip.classList.add('busy'); await A.try('syncNow'); chip.classList.remove('busy'); if (A.cloudTick) A.cloudTick(); };
     const bs = A.$('#branchSel');
-    if (bs) bs.onchange = () => { localStorage.setItem('adaptable.branch', bs.value); A.go(A.state.view); };
+    if (bs) bs.onchange = () => { localStorage.setItem('adaptable.branch', bs.value); if (A.motion) A.motion.navigate(1, true); A.go(A.state.view); };
     A.go(A.state.view);
   }
 
+  /* ---------- your look: mode and animations, per person ---------- */
+  const MODE_INFO = [
+    ['professional', 'Professional', 'Calm and sharp. Nothing moves. For factories, offices and wholesalers.'],
+    ['normal', 'Normal', 'Clean, with small quiet movement. For most shops.'],
+    ['liquid', 'Liquid', 'Glass and light, and a logo that is alive. For clubs, lounges and fashion.']
+  ];
+  A.MODE_INFO = MODE_INFO;
+  async function savePrefs(patch) {
+    const p = await A.try('setMyPrefs', patch);
+    if (!p) return;
+    A.state.user.prefs = p;
+    A.applyLook(A.state.settings.look, A.state.user);
+    renderShell();
+  }
+  function userMenu() {
+    const l = A.state.settings.look, u = A.state.user, eff = A.effectiveLook(l, u);
+    const locked = l.lockMode && !A.isApprover(u);
+    const m = A.modal('<div class="mh"><h2>' + A.icon('user', 22) + ' ' + A.esc(u.name) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<h3>My look</h3>' + (locked ? '<p class="muted small">Your admin has set one look for everyone.</p>' : '') +
+      '<div class="modes">' + MODE_INFO.map(x => '<button class="mode-card' + (eff.mode === x[0] ? ' on' : '') + '" data-mode="' + x[0] + '"' + (locked ? ' disabled' : '') + '>' +
+        '<span class="mode-prev on-dark-' + (x[0] === 'liquid' ? 'yes' : 'no') + '" data-prev="' + x[0] + '"></span><b>' + x[1] + '</b><span class="small muted">' + x[2] + '</span></button>').join('') + '</div>' +
+      (u.prefs && u.prefs.mode && !locked ? '<p class="small"><button class="btn ghost small" data-mode="">Use the company look (' + A.esc((MODE_INFO.find(x => x[0] === (l.mode || 'normal')) || MODE_INFO[1])[1]) + ')</button></p>' : '') +
+      '<div class="g-pref" style="border-top:1px solid var(--line);margin-top:10px"><div><b>Animations</b><div class="small muted">Off freezes everything at once. Colours and looks stay.' + (A.lookState.osReduced ? ' Windows has asked for less motion, so animations stay off.' : '') + '</div></div>' +
+      '<div class="seg" id="motSeg"><button data-v="1" class="' + (eff.motion ? 'on' : '') + '">On</button><button data-v="0" class="' + (eff.motion ? '' : 'on') + '">Off</button></div></div>' +
+      '<div class="row end" style="margin-top:16px"><button class="btn" id="mmGuide">' + A.icon('help', 18) + ' Guide</button><button class="btn danger" id="mmOut">' + A.icon('out', 18) + ' Sign out</button></div>');
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    A.$$('[data-prev]', m).forEach(p => { p.innerHTML = miniLogo(p.dataset.prev); });
+    A.$$('[data-mode]', m).forEach(b => b.onclick = async () => { await savePrefs({ mode: b.dataset.mode || null }); userMenu(); });
+    A.$$('#motSeg button', m).forEach(b => b.onclick = async () => { await savePrefs({ motion: b.dataset.v === '1' }); userMenu(); });
+    m.querySelector('#mmGuide').onclick = () => { A.closeModal(); A.openGuide(); };
+    m.querySelector('#mmOut').onclick = A.logout;
+  }
+  /* A small preview of any mode's logo, whatever mode is showing now. */
+  function miniLogo(mode) {
+    const saved = A.lookState.mode; A.lookState.mode = mode;
+    const h = A.liquid(44, { onDark: mode === 'liquid' }); A.lookState.mode = saved; return h;
+  }
+  A.miniLogo = miniLogo;
+  A.userMenu = userMenu;
+
+  /* ---------- search everything (Ctrl+K) ---------- */
+  A.openSearch = async function () {
+    if (!A.state.user || A.$('#palette')) return;
+    const u = A.state.user;
+    const screens = NAV.filter(n => n.roles.indexOf(u.role) >= 0).map(n => ({ kind: 'Screen', label: n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label, hint: (A.SCREEN_HINTS || {})[n.id] || '', icon: n.icon, run: () => A.go(n.id) }));
+    const click = (view, sel) => async () => { await A.go(view); const b = A.$(sel); if (b) b.click(); };
+    const actions = [
+      { label: 'New sale', hint: 'Open the till', icon: 'sell', run: () => A.go('sell') },
+      { label: 'Count stock', hint: 'Send a stock count', icon: 'check', run: click('stock', '#count') },
+      A.isManager(u) && { label: 'Receive a delivery', hint: 'Goods from a supplier', icon: 'box', run: click('purchases', '#direct') },
+      A.isManager(u) && { label: 'New product', hint: 'Add one product', icon: 'plus', run: click('products', '#addp') },
+      { label: 'Open the guide', hint: 'Help for this screen (F1)', icon: 'help', run: () => A.openGuide() },
+      { label: 'My look and animations', hint: 'Professional, Normal or Liquid', icon: 'user', run: userMenu },
+      { label: 'Sign out', hint: '', icon: 'out', run: A.logout }
+    ].filter(Boolean).map(a => Object.assign({ kind: 'Action' }, a));
+    let products = [];
+    try { products = await A.call('listProducts', {}); } catch (e) { products = []; }
+    const back = document.createElement('div'); back.className = 'overlay palette-back'; back.id = 'palette';
+    back.innerHTML = '<div class="palette" role="dialog" aria-label="Search"><div class="search">' + A.icon('search') + '<input id="palQ" type="search" placeholder="Search products, screens and actions" autocomplete="off"></div><div class="pal-list" id="palList"></div>' +
+      '<div class="pal-foot small muted">Up and down to move, Enter to open, Esc to close</div></div>';
+    document.body.appendChild(back);
+    const q = back.querySelector('#palQ'), list = back.querySelector('#palList');
+    let items = [], at = 0;
+    const close = () => { back.parentNode && back.parentNode.removeChild(back); document.removeEventListener('keydown', keys, true); };
+    const draw = () => {
+      const t = q.value.trim().toLowerCase(), words = t.split(/\s+/).filter(Boolean);
+      const hit = s => words.every(w => s.indexOf(w) >= 0);
+      const prods = (t ? products.filter(p => hit((p.name + ' ' + p.code + ' ' + (p.category || '')).toLowerCase())) : []).slice(0, 8).map(p => ({
+        kind: 'Product', label: p.name, hint: p.code + ' · ' + A.money(p.priceCents) + ' · ' + A.qty((p.stock || {})[A.branchId()] || 0) + ' here', icon: 'products', run: () => A.sellSearch(p.code) }));
+      items = prods.concat(screens.concat(actions).filter(x => !t || hit((x.label + ' ' + x.hint).toLowerCase())));
+      at = Math.min(at, Math.max(0, items.length - 1));
+      list.innerHTML = items.length ? items.map((x, i) => '<button class="pal-item' + (i === at ? ' on' : '') + '" data-i="' + i + '">' + A.icon(x.icon, 18) + '<span class="grow"><b>' + A.esc(x.label) + '</b><span class="small muted"> ' + A.esc(x.hint) + '</span></span><span class="pal-kind small">' + x.kind + '</span></button>').join('')
+        : '<div class="empty small">Nothing matches "' + A.esc(q.value) + '". Try part of a name or a product code.</div>';
+      A.$$('[data-i]', list).forEach(b => b.onclick = () => go(+b.dataset.i));
+    };
+    const go = i => { const x = items[i]; if (!x) return; close(); x.run(); };
+    const keys = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); at = Math.min(items.length - 1, at + 1); draw(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); at = Math.max(0, at - 1); draw(); }
+      else if (e.key === 'Enter') { e.preventDefault(); go(at); }
+    };
+    document.addEventListener('keydown', keys, true);
+    back.addEventListener('mousedown', e => { if (e.target === back) close(); });
+    q.oninput = () => { at = 0; draw(); };
+    draw(); q.focus();
+  };
+  document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K') && A.state.user && A.$('#view')) { e.preventDefault(); A.openSearch(); }
+  });
+
   A.go = async function (view) {
+    const order = NAV.map(n => n.id), from = order.indexOf(A.state.view), to = order.indexOf(view);
+    if (A.motion && from >= 0 && to >= 0 && from !== to) A.motion.navigate(to > from ? 1 : -1);
     A.state.view = view;
     A.$$('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === view));
     A.$('#title').textContent = TITLES[view] || '';
@@ -163,7 +280,8 @@
     const b = A.$('#pendingBadge'); if (!b) return;
     try {
       const pending = await A.call('listRequests', { status: 'pending' });
-      const n = A.isApprover(A.state.user) ? pending.length : pending.filter(r => r.requested_by === A.state.user.id).length;
+      const accounts = A.isApprover(A.state.user) ? (await A.call('listAccountRequests')).length : 0;
+      const n = (A.isApprover(A.state.user) ? pending.length : pending.filter(r => r.requested_by === A.state.user.id).length) + accounts;
       const incoming = (await A.call('listTransfers', { status: 'in_transit' })).filter(t => t.to_branch === A.branchId()).length;
       b.textContent = n; b.classList.toggle('hidden', !n);
       const tb = A.$('[data-nav=transfers]');
@@ -246,7 +364,7 @@
       ['[data-tour=search]', 'Find a product', 'Type part of a name or code, or scan a barcode. Press Enter to add an exact code.'],
       ['[data-tour=tiles]', 'Tap to add', 'Each tap adds one to the sale. Faded products have no stock at this branch.'],
       ['[data-tour=cart]', 'The sale', 'Change quantities here. The note under each item shows which delivery the stock comes from.'],
-      ['[data-tour=pay]', 'How the customer pays', 'Pick cash, M-Pesa, card, bank or credit. For cash, type what they gave and Adaptable works out the change.'],
+      ['[data-tour=pay]', 'How the customer pays', 'Pick cash, M-Pesa, card, bank or credit. For cash, type what they gave and Liquid works out the change.'],
       ['[data-tour=complete]', 'Finish and print', 'Completes the sale and opens the receipt so you can print it.'],
       ['[data-nav=stock]', 'Stock and counts', 'See what is in stock. If a count is different, send it from here. An admin approves before anything changes.'],
       ['[data-nav=transfers]', 'Transfers', 'When stock arrives from another branch, count it and confirm here.'],
@@ -304,5 +422,5 @@
   };
 
   A.views = {};
-  window.addEventListener('DOMContentLoaded', () => start().catch(e => { root.innerHTML = '<div class="empty">Adaptable could not start: ' + A.esc(e.message) + '</div>'; }));
+  window.addEventListener('DOMContentLoaded', () => start().catch(e => { root.innerHTML = '<div class="empty">Liquid could not start: ' + A.esc(e.message) + '</div>'; }));
 })();

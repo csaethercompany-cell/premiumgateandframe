@@ -1,8 +1,8 @@
 {
   "name": "adaptable",
-  "productName": "Adaptable",
-  "version": "0.5.1",
-  "description": "Adaptable point of sale by Csaether Vision",
+  "productName": "Liquid",
+  "version": "0.6.0",
+  "description": "Liquid point of sale by Csaether Vision",
   "author": "Csaether Vision",
   "license": "UNLICENSED",
   "private": true,
@@ -22,7 +22,6 @@
   },
   "build": {
     "appId": "com.csaethervision.adaptable",
-    "productName": "Adaptable",
     "files": [
       "main.js",
       "preload.js",
@@ -33,7 +32,7 @@
     ],
     "win": {
       "target": "nsis",
-      "icon": "ui/liquid.png"
+      "icon": "ui/brand/liquid-app-icon.png"
     },
     "nsis": {
       "oneClick": true,
@@ -41,10 +40,10 @@
       "runAfterFinish": true,
       "createDesktopShortcut": "always",
       "createStartMenuShortcut": true,
-      "shortcutName": "Adaptable",
+      "shortcutName": "Liquid",
       "deleteAppDataOnUninstall": false,
       "include": "build/installer.nsh",
-      "artifactName": "Adaptable-Setup-${version}.exe"
+      "artifactName": "Liquid-Setup-${version}.exe"
     },
     "extraFiles": [
       {

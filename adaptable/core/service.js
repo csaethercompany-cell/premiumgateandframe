@@ -30,7 +30,7 @@ const BUSINESS_TYPES = {
 
 const DEFAULT_SETTINGS = {
   company: { name: '', tagline: '', logo: '', kraPin: '', phone: '', email: '', address: '' },
-  look: { primary: '#0f766e', accent: '#f59e0b', theme: 'light', animation: 'full' },
+  look: { primary: '#0f766e', accent: '#f59e0b', theme: 'light', animation: 'full', mode: 'normal', lockMode: false, glowLeft: '#FF3D9A', glowRight: '#2F7BFF' },
   businessType: 'hardware',
   features: BUSINESS_TYPES.hardware.features.slice(),
   tax: { vatRegistered: false, vatRate: 16, pricesIncludeVat: true },
@@ -261,7 +261,58 @@ function createService(db, opts) {
       [id, name, u.role, clean(u.email, 120) || null, salt, hashPin(u.pin, salt), now()]);
     return id;
   }
-  function publicUser(u) { return u && { id: u.id, name: u.name, role: u.role, email: u.email, active: !!u.active, tourDone: !!u.tour_done, webPassword: !!u.web_hash }; }
+  function publicUser(u) { return u && { id: u.id, name: u.name, role: u.role, email: u.email, active: !!u.active, tourDone: !!u.tour_done, webPassword: !!u.web_hash, pending: !!u.signup_pending, prefs: userPrefs(u) }; }
+  const MODES = ['professional', 'normal', 'liquid'];
+  function userPrefs(u) {
+    let p = {}; try { p = JSON.parse(u.ui_prefs || '{}') || {}; } catch (e) { p = {}; }
+    return { mode: MODES.indexOf(p.mode) >= 0 ? p.mode : null, motion: p.motion === false ? false : true };
+  }
+  /* Each person may pick their own mode (unless the admin locked it) and switch animations off. */
+  function setMyPrefs(actor, input) {
+    const cur = userPrefs(userById(actor.id));
+    const next = { mode: cur.mode, motion: cur.motion };
+    if (input.mode !== undefined) {
+      if (input.mode !== null && MODES.indexOf(input.mode) < 0) fail('Unknown mode.');
+      if (input.mode !== null && getSettings().look.lockMode && actor.role !== 'owner' && actor.role !== 'admin') fail('Your admin has set one look for everyone.');
+      next.mode = input.mode;
+    }
+    if (input.motion !== undefined) next.motion = !!input.motion;
+    db.tx(() => db.run('UPDATE users SET ui_prefs=? WHERE id=?', [JSON.stringify(next), actor.id]));
+    return next;
+  }
+  /* A new member of staff asks for their own account at the sign-in screen. It stays switched off
+   * until an owner or admin approves it and chooses their role. */
+  function requestAccount(input) {
+    const name = clean(input && input.name, 60);
+    if (!name) fail('Type your name.');
+    if (db.get('SELECT COUNT(*) AS n FROM users WHERE signup_pending=1').n >= 20) fail('Too many accounts are waiting. Ask your admin to look at them first.');
+    if (db.get('SELECT 1 AS x FROM users WHERE name=?', [name])) fail('There is already someone called ' + name + '. Add your surname or initial.');
+    checkPin(input.pin);
+    const salt = crypto.randomBytes(16).toString('hex');
+    const id = uuid();
+    db.tx(() => {
+      db.run("INSERT INTO users(id, name, role, email, pin_salt, pin_hash, active, signup_pending, created_at) VALUES (?,?,'cashier',?,?,?,0,1,?)",
+        [id, name, clean(input.email, 120) || null, salt, hashPin(input.pin, salt), now()]);
+      audit(null, 'user.requested', id, { name });
+    });
+    return { id, name };
+  }
+  function meInfo(actor) { return publicUser(userById(actor.id)); }
+  function listAccountRequests(actor) { need(actor, APPROVERS, 'see account requests'); return db.all('SELECT * FROM users WHERE signup_pending=1 ORDER BY created_at').map(publicUser); }
+  function decideAccount(actor, input) {
+    need(actor, APPROVERS, 'approve accounts');
+    const u = userById(input.id);
+    if (!u || !u.signup_pending) fail('That request has already been answered.');
+    const role = input.role || 'cashier';
+    if (ROLES.indexOf(role) < 0) fail('Unknown role.');
+    if (role === 'owner' && actor.role !== 'owner') fail('Only the owner can make someone an owner.');
+    return db.tx(() => {
+      if (input.approve) db.run('UPDATE users SET active=1, signup_pending=0, role=? WHERE id=?', [role, u.id]);
+      else db.run('UPDATE users SET active=0, signup_pending=0 WHERE id=?', [u.id]);
+      audit(actor, input.approve ? 'user.approved' : 'user.refused', u.id, { name: u.name, role: input.approve ? role : null });
+      return publicUser(userById(u.id));
+    });
+  }
   function userById(id) { return db.get('SELECT * FROM users WHERE id=?', [id]); }
   function listUsersForLogin() { return db.all('SELECT id, name, role FROM users WHERE active=1 ORDER BY name'); }
   function listUsers(actor) { need(actor, APPROVERS, 'manage users'); return db.all('SELECT * FROM users ORDER BY active DESC, name').map(publicUser); }
@@ -1001,7 +1052,7 @@ function createService(db, opts) {
     BUSINESS_TYPES, UserError,
     isSetUp, setup, publicSettings, updateSettings,
     listBranches, addBranch,
-    listUsersForLogin, listUsers, addUser, updateUser, login, approverByPin, userById, markTourDone, resetTour,
+    listUsersForLogin, listUsers, addUser, updateUser, login, setMyPrefs, meInfo, requestAccount, listAccountRequests, decideAccount, approverByPin, userById, markTourDone, resetTour,
     upsertProduct, listProducts, productDetail, addSupplier, listSuppliers,
     openBatches, onHand, addOpeningStock,
     createPO, listPOs, cancelPO, receiveGoods,

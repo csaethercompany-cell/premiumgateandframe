@@ -23,7 +23,7 @@
     services: { t: 'Services', d: 'Sell services with the staff member who did them.', later: true },
     appointments: { t: 'Appointments', d: 'Book customers in.', later: true }
   };
-  const TYPE_ICON = { hardware: '🔩', shop: '🛒', restaurant: '🍽️', bar: '🍸', pharmacy: '💊', salon: '💇', other: '✨' };
+  const TYPE_ICON = { hardware: 'wrench', shop: 'sell', restaurant: 'utensils', bar: 'glass', pharmacy: 'pill', salon: 'scissors', other: 'products' };
   const PALETTES = [['#0f766e', '#f59e0b'], ['#1d4ed8', '#f97316'], ['#7c3aed', '#22c55e'], ['#b91c1c', '#facc15'], ['#0f172a', '#38bdf8'], ['#166534', '#eab308'], ['#9d174d', '#fb7185'], ['#334155', '#f59e0b']];
 
   A.startSetup = function (settings, onDone) {
@@ -52,7 +52,7 @@
       const key = STEPS[st.step];
       const pct = Math.round(st.step / (STEPS.length - 1) * 100);
       root.innerHTML = '<div class="wizard"><div class="pane">' +
-        '<div class="row">' + A.liquid(28) + '<b>Adaptable</b><span class="grow"></span><span class="muted small">Step ' + (st.step + 1) + ' of ' + STEPS.length + '</span></div>' +
+        '<div class="row">' + A.liquid(28) + '<b>Liquid</b><span class="grow"></span><span class="muted small">Step ' + (st.step + 1) + ' of ' + STEPS.length + '</span></div>' +
         '<div class="progress"><i style="width:' + Math.max(4, pct) + '%"></i></div>' +
         '<div class="step enter">' + body(key) + '</div>' +
         '<div class="nav">' + nav(key) + '</div></div>' + preview() + '</div>';
@@ -78,7 +78,7 @@
 
     function nav(key) {
       const back = st.step > 0 && !st.created ? '<button class="btn" data-back>Back</button>' : '';
-      if (key === 'welcome') return '<button class="btn ghost" data-join>Already using Adaptable at another branch? Join with a code</button><span class="grow"></span><button class="btn primary big" data-next>Let’s begin</button>';
+      if (key === 'welcome') return '<button class="btn ghost" data-join>Already using Liquid at another branch? Join with a code</button><span class="grow"></span><button class="btn primary big" data-next>Let’s begin</button>';
       if (key === 'owner') return back + '<span class="grow"></span><button class="btn primary big" data-create>Create my business</button>';
       if (key === 'printer') return '<span class="grow"></span><button class="btn ghost" data-next>Skip for now</button><button class="btn primary big" data-next>Next</button>';
       if (key === 'products') return '<span class="grow"></span><button class="btn primary big" data-finish>Start selling</button>';
@@ -86,12 +86,12 @@
     }
 
     function body(key) {
-      if (key === 'welcome') return '<div style="margin-top:40px">' + A.liquid(84) + '<h1 style="margin-top:20px">Welcome to Adaptable</h1>' +
+      if (key === 'welcome') return '<div style="margin-top:40px">' + A.liquid(84) + '<h1 style="margin-top:20px">Welcome to Liquid</h1>' +
         '<p class="lead">Let’s set up your business. It takes about five minutes, and you can change every answer later in Settings.</p></div>';
       if (key === 'name') return '<h1>What’s your business called?</h1><p class="lead">This name goes on your screens and receipts.</p>' +
         '<input id="nm" class="huge" type="text" maxlength="80" placeholder="e.g. Premium Gate & Frame" value="' + A.esc(st.name) + '" autofocus>' +
         '<label class="field" style="margin-top:18px"><span>Short line under the name (optional)</span><input id="tg" type="text" maxlength="120" placeholder="e.g. Gates, frames and hardware" value="' + A.esc(st.tagline) + '"></label>';
-      if (key === 'look') return '<h1>Make it look like you</h1><p class="lead">Add your logo and Adaptable picks colours from it. Or choose your own.</p>' +
+      if (key === 'look') return '<h1>Make it look like you</h1><p class="lead">Add your logo and Liquid picks colours from it. Or choose your own.</p>' +
         '<div class="dropzone" data-logo>' + (st.logo ? '<img src="' + A.esc(st.logo) + '" alt="Logo">' : A.icon('upload', 28) + '<div><b>Add your logo</b></div><div class="muted small">PNG, JPG or SVG</div>') + '</div>' +
         '<input type="file" id="logofile" accept="image/*" class="hidden">' +
         (st.suggested.length ? '<p class="small muted" style="margin:14px 0 6px">Colours from your logo</p><div class="swatches">' + st.suggested.map(c => '<div class="swatch" data-sug="' + c + '" style="background:' + c + '" title="' + c + '"></div>').join('') + '</div>' : '') +
@@ -99,9 +99,9 @@
         '<div class="row" style="margin-top:16px"><label class="row small"><input type="color" id="c1" value="' + st.look.primary + '"> Main colour</label><label class="row small"><input type="color" id="c2" value="' + st.look.accent + '"> Highlight colour</label></div>' +
         '<div class="row" style="margin-top:16px"><div><div class="small muted">Theme</div><div class="seg" data-seg="theme">' + seg([['light', 'Light'], ['dark', 'Dark']], st.look.theme) + '</div></div>' +
         '<div><div class="small muted">Animations</div><div class="seg" data-seg="animation">' + seg([['liquid', 'Liquid'], ['snappy', 'Snappy'], ['calm', 'Calm'], ['off', 'Off']], st.look.animation) + '</div></div></div>';
-      if (key === 'type') return '<h1>What kind of business is it?</h1><p class="lead">Adaptable sets itself up with what this kind of business needs.</p><div class="types">' +
+      if (key === 'type') return '<h1>What kind of business is it?</h1><p class="lead">Liquid sets itself up with what this kind of business needs.</p><div class="types">' +
         Object.keys(types).map(k => '<button class="type' + (k === st.type ? ' on' : '') + (types[k].ready ? '' : ' locked') + '" data-type="' + k + '">' +
-          (types[k].ready ? '' : '<span class="soon">Coming soon</span>') + '<div class="em">' + TYPE_ICON[k] + '</div><div class="nm">' + A.esc(types[k].label) + '</div></button>').join('') + '</div>';
+          (types[k].ready ? '' : '<span class="soon">Coming soon</span>') + '<div class="em">' + A.icon(TYPE_ICON[k] || 'products', 30) + '</div><div class="nm">' + A.esc(types[k].label) + '</div></button>').join('') + '</div>';
       if (key === 'features') {
         const shown = Object.keys(A.FEATURES).filter(f => !A.FEATURES[f].later || types[st.type].features.indexOf(f) >= 0 || f === 'mpesa');
         return '<h1>What do you want to start with?</h1><p class="lead">We ticked what a ' + A.esc(types[st.type].label.toLowerCase()) + ' usually needs. Untick anything you don’t.</p>' +
@@ -124,7 +124,7 @@
         '<button class="btn" data-test>' + A.icon('print') + ' Print a test receipt</button>';
       if (key === 'products') return '<h1>Your products</h1><p class="lead">Bring in your product list so nobody has to type it.</p>' +
         '<div class="stack"><button class="feat" data-imp="csv" style="width:100%;text-align:left">' + A.icon('upload', 22) + '<div><b>From a spreadsheet</b><div class="d">A CSV file with columns code, name, category, unit, price.</div></div></button>' +
-        '<button class="feat" data-imp="zip" style="width:100%;text-align:left">' + A.icon('products', 22) + '<div><b>From an Adaptable catalogue</b><div class="d">A catalogue zip exported from another Adaptable shop. Brings products, prices and suppliers.</div></div></button>' +
+        '<button class="feat" data-imp="zip" style="width:100%;text-align:left">' + A.icon('products', 22) + '<div><b>From an Liquid catalogue</b><div class="d">A catalogue zip exported from another Liquid shop. Brings products, prices and suppliers.</div></div></button>' +
         '<button class="feat" data-imp="json" style="width:100%;text-align:left">' + A.icon('box', 22) + '<div><b>From the earlier PGF POS</b><div class="d">The backup file downloaded from the first version. Brings products, prices and stock.</div></div></button>' +
         '<div class="muted small">Or skip this and add products later from the Products screen.</div><div id="impres"></div></div>';
       return '';

@@ -1,4 +1,4 @@
-/* Adaptable's built-in guide. Three parts, all plain language:
+/* Liquid's built-in guide. Three parts, all plain language:
  *  1. Hover tips: rest the pointer on any button, tab or box and a short explanation appears.
  *  2. Nudges: if someone stops part-way through something, a friendly card suggests the next step.
  *  3. The Guide panel (Guide button or F1): what this screen is for, step by step, and good-to-know notes.
@@ -32,7 +32,7 @@
     settings: 'Your business details, colours, receipt, VAT, payments, staff, branches, cloud and backups.'
   };
   const PAY_TIPS = {
-    cash: 'The customer pays with notes and coins. Type what they hand you and Adaptable shows the change.',
+    cash: 'The customer pays with notes and coins. Type what they hand you and Liquid shows the change.',
     mpesa: 'The customer pays with M-Pesa. If M-Pesa prompts are set up, their phone gets a payment request.',
     card: 'The customer pays with a bank card on your card machine. You can type the machine’s reference.',
     bank: 'The customer paid straight into your bank account. Type the bank reference so it can be traced.',
@@ -40,13 +40,13 @@
   };
   const SETTINGS_TIPS = {
     business: 'Business name, phone, address and KRA PIN. These print on receipts.',
-    look: 'Logo, colours, light or dark, and how lively the animations are.',
+    look: 'Logo, colours, the look for everyone (Professional, Normal or Liquid) and the edge light colours.',
     receipt: 'Design the receipt: paper width, top and bottom messages, printer, and a test print.',
     tax: 'Turn VAT on or off, and set the rate.',
     pay: 'Set up M-Pesa payment prompts with your Daraja keys. The keys stay on this computer.',
     users: 'Add staff, give each person a role (cashier, accountant, admin) and their own PIN.',
     branches: 'Your shops and stores. Add another branch here.',
-    cloud: 'Link this computer to the Adaptable cloud so branches share stock, sales and approvals.',
+    cloud: 'Link this computer to the Liquid cloud so branches share stock, sales and approvals.',
     backup: 'Save a full copy of everything to a file you can keep safe.',
     licence: 'See your plan and trial days, and enter a licence code.',
     log: 'Who did what, and when. Nothing here can be edited.'
@@ -62,6 +62,10 @@
   /* Matched on the start of a button's words, ignoring case. */
   const TEXT_TIPS = [
     ['cancel', 'Close this without saving anything.'],
+    ['new here', 'New member of staff? Make your own account with your own PIN. An admin approves it before you can sign in.'],
+    ['send to my admin', 'Sends your account request. You can sign in once an owner or admin approves it.'],
+    ['approve account', 'Lets this person sign in with the role you chose.'],
+    ['refuse', 'This person will not be able to sign in.'],
     ['save a backup', 'Saves a complete copy of your data to a file. Keep it on a flash disk or in your email.'],
     ['save', 'Keep these changes.'],
     ['reject', 'Say no. Nothing changes, and the person who asked can see why.'],
@@ -81,7 +85,7 @@
     ['receive a delivery', 'Record goods a supplier delivered. Each delivery keeps its own buying price.'],
     ['receive', 'Record what arrived.'],
     ['put back at', 'The missing items were never sent. They go back into stock at the sending branch.'],
-    ['opening stock', 'Enter what you already have on the shelves before you start using Adaptable.'],
+    ['opening stock', 'Enter what you already have on the shelves before you start using Liquid.'],
     ['make join code', 'Makes a one-time code that links another branch’s computer to your business.'],
     ['link this computer', 'Connects this computer to your business in the cloud.'],
     ['join', 'Use a join code from the owner to link this computer to an existing business.'],
@@ -224,8 +228,8 @@
   const GUIDE = {
     sell: {
       what: 'This is the till. Everything sold here takes stock off this branch straight away and shows in the reports.',
-      steps: ['Find the product: type part of its name or code in the search box, scan its barcode, or click a category.', 'Click a product to add one. Click again to add more, or type the quantity in the sale on the right.', 'Pick how the customer pays: Cash, M-Pesa, Card, Bank or Credit.', 'For cash, type what the customer gave you. The change is worked out for you.', 'Press Complete sale. The receipt opens, ready to print.'],
-      good: ['Faded products have no stock at this branch.', 'Stock is sold oldest delivery first, so the profit uses the real buying price.', 'Made a mistake after finishing? Open Recent sales and ask to void it. An admin approves.', 'With M-Pesa prompts set up, the customer gets a request on their phone and Adaptable shows you the moment they have paid.']
+      steps: ['Find the product: type part of its name or code in the search box, scan its barcode, or click a category. From any screen, Ctrl+K searches everything.', 'Click a product to add one. Click again to add more, or type the quantity in the sale on the right.', 'Pick how the customer pays: Cash, M-Pesa, Card, Bank or Credit.', 'For cash, type what the customer gave you. The change is worked out for you.', 'Press Complete sale. The receipt opens, ready to print.'],
+      good: ['Faded products have no stock at this branch.', 'Stock is sold oldest delivery first, so the profit uses the real buying price.', 'Made a mistake after finishing? Open Recent sales and ask to void it. An admin approves.', 'With M-Pesa prompts set up, the customer gets a request on their phone and Liquid shows you the moment they have paid.']
     },
     stock: {
       what: 'How much of every product is at each branch, worked out from every sale, delivery, transfer and approved count.',
@@ -255,7 +259,7 @@
     },
     approvals: {
       what: 'Every stock change that is not a sale or a delivery waits here until an admin says yes or no: counts, transfers and voided sales.',
-      steps: ['Read each request: what product, the number before and after, the reason, and who asked.', 'Press Approve to make the change, or Reject to refuse it.', 'Staff see their own requests here and can withdraw one before it is answered.'],
+      steps: ['New staff accounts appear at the top: choose their role, then Approve account.', 'Read each request: what product, the number before and after, the reason, and who asked.', 'Press Approve to make the change, or Reject to refuse it.', 'Staff see their own requests here and can withdraw one before it is answered.'],
       good: ['Admins can also approve from the owner website or from the email link.', 'Approved changes from another branch are made by that branch’s computer at its next sync.'],
       nudge: 'Each card is one request. Press Approve to make the change, or Reject to refuse it.'
     },
@@ -268,7 +272,7 @@
     settings: {
       what: 'Everything about your business: details, look, receipt, VAT, payments, staff, branches, cloud, backups and licence.',
       steps: ['Choose a tab along the top.', 'Change what you need, then press Save on that tab.'],
-      good: ['Only owners and admins can open Settings.', 'The Activity tab keeps a record of every important action and cannot be edited.', 'Make a backup now and then and keep it somewhere safe.'],
+      good: ['Each person can pick their own look (Professional, Normal or Liquid) and switch animations off from their name at the top right, unless you lock one look for everyone in Settings, Look.', 'Only owners and admins can open Settings.', 'The Activity tab keeps a record of every important action and cannot be edited.', 'Make a backup now and then and keep it somewhere safe.'],
       nudge: 'Pick a tab at the top. Each tab has its own Save button.'
     }
   };
@@ -276,7 +280,7 @@
   A.openGuide = function () {
     hideNudge();
     const v = A.state && A.state.view, g = GUIDE[v] || GUIDE.sell;
-    const title = (A.$('#title') || {}).textContent || 'Adaptable';
+    const title = (A.$('#title') || {}).textContent || 'Liquid';
     const p = A.guidePrefs();
     const seg = (k, opts, cur) => '<div class="seg" data-gk="' + k + '">' + opts.map(o => '<button data-v="' + o[0] + '" class="' + (String(cur) === String(o[0]) ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>';
     const d = A.drawer('<div class="mh row"><h2 class="grow" style="margin:0">' + A.icon('help', 22) + ' Guide: ' + A.esc(title) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +

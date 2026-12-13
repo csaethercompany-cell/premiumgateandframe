@@ -23,9 +23,11 @@ const cloudMode = argValue('cloud') !== null;
 // Used by the Windows build check so every installer is proven to start on a real Windows machine.
 const smokeFile = argValue('smoke-test');
 // Must happen before anything reads userData; the single-instance lock is per folder too.
+// The product is now called Liquid, but its data stays in the Adaptable folder so nothing is lost on upgrade.
 if (smokeFile) app.setPath('userData', path.join(app.getPath('temp'), 'Adaptable-smoke-' + process.pid));
 else if (cloudMode) app.setPath('userData', path.join(app.getPath('appData'), 'Adaptable-Cloud'));
 else if (profile) app.setPath('userData', path.join(app.getPath('appData'), 'Adaptable-' + profile));
+else app.setPath('userData', path.join(app.getPath('appData'), 'Adaptable'));
 app.setAppUserModelId('com.csaethervision.adaptable');
 
 /* If anything goes wrong while starting, say so in a window and keep a log, instead of closing silently. */
@@ -37,8 +39,8 @@ function logError(where, e) {
 function startupFailed(e) {
   logError('startup', e);
   if (smokeFile) { try { fs.writeFileSync(smokeFile, 'FAIL ' + (e && e.stack || e)); } catch (x) { /* ignore */ } app.exit(1); return; }
-  dialog.showErrorBox('Adaptable could not start',
-    'Something stopped Adaptable from starting:\n\n' + (e && e.message || e) +
+  dialog.showErrorBox('Liquid could not start',
+    'Something stopped Liquid from starting:\n\n' + (e && e.message || e) +
     '\n\nA note of this was saved in:\n' + path.join(app.getPath('userData'), 'adaptable-errors.log') +
     '\n\nPlease send that file, or a photo of this message, to Csaether Vision.');
   app.exit(1);
@@ -62,7 +64,7 @@ function dailyBackup() {
 function createWindow() {
   win = new BrowserWindow({
     width: 1366, height: 820, minWidth: 1024, minHeight: 640, show: false, backgroundColor: '#f6f7f9',
-    title: 'Adaptable' + (profile ? ' - ' + profile : ''), icon: path.join(__dirname, 'ui', 'liquid.png'),
+    title: 'Liquid' + (profile ? ' - ' + profile : ''), icon: path.join(__dirname, 'ui', 'brand', 'liquid-app-icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false }
   });
   win.removeMenu();
@@ -143,7 +145,7 @@ ipcMain.handle('save-file', async (e, name, base64) => {
 
 function notify(events) {
   if (!Notification.isSupported()) return;
-  events.slice(0, 3).forEach(e => new Notification({ title: e.title, body: e.body, icon: path.join(__dirname, 'ui', 'liquid.png') }).show());
+  events.slice(0, 3).forEach(e => new Notification({ title: e.title, body: e.body, icon: path.join(__dirname, 'ui', 'brand', 'liquid-app-icon.png') }).show());
 }
 
 async function startCloud() {
@@ -151,10 +153,10 @@ async function startCloud() {
   const cloud = await createCloud({ port: 8787, host: '127.0.0.1', dataDir: path.join(app.getPath('userData'), 'cloud-data') });
   let base;
   try { base = await cloud.start(); } catch (e) {
-    dialog.showErrorBox('Adaptable Cloud', 'Could not start on port 8787. Is Adaptable Cloud already running?\n\n' + e.message);
+    dialog.showErrorBox('Liquid Cloud', 'Could not start on port 8787. Is Liquid Cloud already running?\n\n' + e.message);
     app.quit(); return;
   }
-  win = new BrowserWindow({ width: 1100, height: 800, title: 'Adaptable Cloud', icon: path.join(__dirname, 'ui', 'liquid.png'),
+  win = new BrowserWindow({ width: 1100, height: 800, title: 'Liquid Cloud', icon: path.join(__dirname, 'ui', 'brand', 'liquid-app-icon.png'),
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
   win.removeMenu();
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

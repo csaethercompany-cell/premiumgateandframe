@@ -11,7 +11,7 @@
  *    the cloud sync arrives in Phase 2. Human numbers (receipt numbers) are separate.
  *  - Money is whole cents. Quantities are REAL rounded to 3 decimals.
  */
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 const SCHEMA = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -175,7 +175,10 @@ CREATE TABLE mpesa_requests (checkout_id TEXT PRIMARY KEY, amount_cents INTEGER 
 `;
 /* Version 4 (Phase 5): expiry date per batch (YYYY-MM-DD), for pharmacies and food. */
 const V4 = `ALTER TABLE batches ADD COLUMN expires_on TEXT;`;
-const MIGRATIONS = { 2: V2, 3: V3, 4: V4 };
+/* V5: each person's own look (mode and animations), and staff who asked for an account themselves. */
+const V5 = `ALTER TABLE users ADD COLUMN ui_prefs TEXT;
+ALTER TABLE users ADD COLUMN signup_pending INTEGER NOT NULL DEFAULT 0;`;
+const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5 };
 
 /* Runs after every open: (re)creates the triggers that record changes for the cloud. */
 function prepare(db) { require('./sync').installTriggers(db); }

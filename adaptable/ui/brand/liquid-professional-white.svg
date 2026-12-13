@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="120 120 784 784" width="1024" height="1024" role="img" aria-label="Liquid"><title>Liquid</title>
+<defs><clipPath id="pcav"><rect x="174" y="174" width="676" height="676" rx="22"/></clipPath></defs>
+<rect x="158" y="158" width="708" height="708" rx="36" fill="none" stroke="#FFFFFF" stroke-width="12"/>
+<g clip-path="url(#pcav)">
+  <path d="M 150 900 L 150 580 C 230 566 310 604 400 612 C 490 620 548 584 596 520 C 632 472 672 402 730 382 C 768 370 808 388 816 420 C 788 420 762 432 754 458 C 780 484 836 488 880 476 L 880 900 Z" fill="#FFFFFF"/>
+  <path d="M 150 614 C 230 600 310 638 400 646 C 490 654 548 618 596 554 C 632 506 672 436 724 418" fill="none" stroke="#0B0D12" stroke-width="7" stroke-linecap="round"/>
+</g>
+<circle cx="668" cy="292" r="26" fill="#FFFFFF"/>
+</svg>

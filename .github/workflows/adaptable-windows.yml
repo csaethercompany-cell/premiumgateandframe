@@ -29,18 +29,18 @@ jobs:
         shell: pwsh
         run: |
           $out = "$env:RUNNER_TEMP\smoke-unpacked.txt"
-          Start-Process -FilePath "dist\win-unpacked\Adaptable.exe" -ArgumentList "--smoke-test=$out" -Wait
+          Start-Process -FilePath "dist\win-unpacked\Liquid.exe" -ArgumentList "--smoke-test=$out" -Wait
           Get-Content $out
           if (-not (Get-Content $out | Select-String '^PASS')) { exit 1 }
       - name: Install Setup.exe silently and start the installed app
         shell: pwsh
         run: |
-          $setup = Get-ChildItem dist\Adaptable-Setup-*.exe | Select-Object -First 1
+          $setup = Get-ChildItem dist\Liquid-Setup-*.exe | Select-Object -First 1
           Start-Process -FilePath $setup.FullName -ArgumentList "/S" -Wait
-          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter Adaptable.exe | Select-Object -First 1
-          if (-not $exe) { Write-Error "Adaptable.exe was not installed"; exit 1 }
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter Liquid.exe | Select-Object -First 1
+          if (-not $exe) { Write-Error "Liquid.exe was not installed"; exit 1 }
           Write-Host "Installed at $($exe.FullName)"
-          Get-ChildItem "$env:USERPROFILE\Desktop\Adaptable.lnk", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Adaptable*.lnk"
+          Get-ChildItem "$env:USERPROFILE\Desktop\Liquid.lnk", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Liquid*.lnk"
           $out = "$env:RUNNER_TEMP\smoke-installed.txt"
           Start-Process -FilePath $exe.FullName -ArgumentList "--smoke-test=$out" -Wait
           Get-Content $out
@@ -53,9 +53,9 @@ jobs:
           TARGET: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           $v = (Get-Content package.json | ConvertFrom-Json).version
-          $tag = "adaptable-v$v"
-          $setup = (Get-ChildItem dist\Adaptable-Setup-*.exe | Select-Object -First 1).FullName
-          gh release create $tag $setup -R $env:GITHUB_REPOSITORY --draft --prerelease --target $env:TARGET --title "Adaptable $v (test build)" --notes "Test installer for Adaptable $v. Draft: only the repository owner can see it."
+          $tag = "liquid-v$v"
+          $setup = (Get-ChildItem dist\Liquid-Setup-*.exe | Select-Object -First 1).FullName
+          gh release create $tag $setup -R $env:GITHUB_REPOSITORY --draft --prerelease --target $env:TARGET --title "Liquid $v (test build)" --notes "Test installer for Liquid $v. Draft: only the repository owner can see it."
           if ($LASTEXITCODE -ne 0) { gh release upload $tag $setup -R $env:GITHUB_REPOSITORY --clobber; if ($LASTEXITCODE -ne 0) { exit 1 } }
       - uses: actions/upload-artifact@v4
         with:

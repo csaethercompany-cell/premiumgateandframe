@@ -28,15 +28,7 @@
   A.isApprover = u => u && (u.role === 'owner' || u.role === 'admin');
   A.isManager = u => u && (u.role === 'owner' || u.role === 'admin' || u.role === 'accountant');
 
-  /* ---------- look ---------- */
-  A.applyLook = function (look) {
-    const l = look || {};
-    const root = document.documentElement;
-    if (l.primary) root.style.setProperty('--primary', l.primary);
-    if (l.accent) root.style.setProperty('--accent', l.accent);
-    root.dataset.theme = l.theme === 'dark' ? 'dark' : 'light';
-    root.dataset.anim = ['liquid', 'snappy', 'calm', 'off'].indexOf(l.animation) >= 0 ? l.animation : 'liquid';
-  };
+  /* ---------- look: A.applyLook lives in logo.js ---------- */
 
   /* Picks the main colours out of a logo, so the company's look matches its brand. */
   A.coloursFromImage = function (dataUrl) {
@@ -71,6 +63,7 @@
     let box = A.$('.toasts');
     if (!box) { box = document.createElement('div'); box.className = 'toasts'; document.body.appendChild(box); }
     const t = document.createElement('div'); t.className = 'toast ' + (kind || ''); t.textContent = msg; box.appendChild(t);
+    if (kind === 'err' && A.motion) A.motion.error();
     setTimeout(() => t.remove(), kind === 'err' ? 6000 : 3200);
   };
   A.modal = function (html, opts) {
@@ -115,7 +108,7 @@
       const m = A.modal('<div class="c" style="text-align:center"><h2>' + A.esc(title) + '</h2><p class="muted">' + A.esc(subtitle || '') + '</p>' +
         '<div class="pin-dots">' + '<i></i>'.repeat(4) + '</div><div class="pad">' +
         [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => '<button data-d="' + n + '">' + n + '</button>').join('') +
-        '<button data-back>⌫</button><button data-d="0">0</button><button data-ok class="ok" style="background:var(--primary);color:#fff">✓</button></div>' +
+        '<button data-back aria-label="Delete">' + A.icon('backspace', 24) + '</button><button data-d="0">0</button><button data-ok class="ok" aria-label="Done" style="background:var(--primary);color:#fff">' + A.icon('check', 24) + '</button></div>' +
         '<p><button class="btn ghost" data-cancel>Cancel</button></p></div>', { sticky: true });
       let pin = '';
       if (document.activeElement) document.activeElement.blur();
@@ -155,11 +148,16 @@
     bank: 'M3 10h18L12 4zM5 10v8M9 10v8M15 10v8M19 10v8M3 20h18',
     credit: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM19 8v6M22 11h-6',
     check: 'M20 6L9 17l-5-5',
-    upload: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12'
+    upload: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12',
+    wrench: 'M14.7 6.3a4 4 0 0 0 5 5L22 13.6l-8.4 8.4-2.3-2.3a4 4 0 0 0-5-5L2 10.4 10.4 2l2.3 2.3a4 4 0 0 0 2 2zM7 17l-4 4',
+    utensils: 'M4 2v7a3 3 0 0 0 3 3v10M10 2v7a3 3 0 0 1-3 3M7 2v6M18 22V2c-2.2 0-4 2.5-4 6v5h4',
+    glass: 'M6 3h12l-1 7a5 5 0 0 1-10 0L6 3zM12 15v6M8 21h8M6.5 7h11',
+    pill: 'M10.5 20.5a5 5 0 0 1-7-7l10-10a5 5 0 0 1 7 7zM8.5 8.5l7 7',
+    scissors: 'M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12',
+    backspace: 'M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM18 9l-6 6M12 9l6 6',
+    user: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
+    command: 'M18 3a3 3 0 0 0-3 3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 0 0 0-6z'
   };
   A.icon = (name, size) => '<svg width="' + (size || 20) + '" height="' + (size || 20) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + (P[name] || '') + '"/></svg>';
 
-  /* The Liquid mark: Adaptable's logo. */
-  A.liquid = size => '<svg width="' + (size || 24) + '" height="' + (size || 24) + '" viewBox="0 0 64 64" aria-label="Liquid"><defs><linearGradient id="lq" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#6366f1"/></linearGradient></defs>' +
-    '<path d="M32 4C32 4 12 27 12 40a20 20 0 0 0 40 0C52 27 32 4 32 4z" fill="url(#lq)"/><path d="M22 41c2 6 7 9 12 9" stroke="#fff" stroke-width="4" stroke-linecap="round" fill="none" opacity=".75"/></svg>';
 })();

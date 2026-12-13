@@ -11,6 +11,7 @@ const { createMpesa } = require('./mpesa');
 const PUBLIC = {
   publicSettings: s => s.publicSettings(),
   listUsersForLogin: s => s.listUsersForLogin(),
+  requestAccount: (s, x) => s.requestAccount(x || {}),
   listBranches: s => s.listBranches()
 };
 const APPROVER_ROLES = ['owner', 'admin'];
@@ -18,7 +19,10 @@ function needRole(a, roles, what) { if (roles.indexOf(a.role) < 0) { const e = n
 
 /* Methods that need a signed-in user: fn(service, actor, args). */
 const SIGNED_IN = {
-  me: (s, a) => ({ id: a.id, name: a.name, role: a.role, tourDone: !!a.tour_done }),
+  me: (s, a) => s.meInfo(a),
+  setMyPrefs: (s, a, x) => s.setMyPrefs(a, x || {}),
+  listAccountRequests: (s, a) => s.listAccountRequests(a),
+  decideAccount: (s, a, x) => s.decideAccount(a, x || {}),
   updateSettings: (s, a, x) => s.updateSettings(a, x),
   addBranch: (s, a, x) => s.addBranch(a, x),
   listUsers: (s, a) => s.listUsers(a),

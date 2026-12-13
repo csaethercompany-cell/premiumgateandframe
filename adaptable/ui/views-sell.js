@@ -4,6 +4,8 @@
   const sell = { cart: [], payment: 'cash', tendered: '', customer: '', ref: '', q: '', cat: '', products: [], quote: null, batches: {}, phone: '', mpesaReady: false, mpesaManual: false, paid: null };
   const PAYS = [['cash', 'Cash', 'cash'], ['mpesa', 'M-Pesa', 'phone'], ['card', 'Card', 'card'], ['bank', 'Bank', 'bank'], ['credit', 'Credit', 'credit']];
 
+  /* Search from anywhere (Ctrl+K) lands here with the product already found. */
+  A.sellSearch = function (q) { sell.q = q || ''; sell.cat = ''; return A.go('sell'); };
   A.views.sell = async function (el) {
     sell.products = await A.call('listProducts', {});
     sell.mpesaReady = await A.call('mpesaReady');
@@ -173,6 +175,7 @@
     });
     if (!sale) { if (btn) btn.disabled = false; if (sell.mpesaReady) sell.unused = await A.call('mpesaUnused'); totals(); return; }
     Object.assign(sell, { cart: [], tendered: '', ref: '', customer: '', payment: 'cash', batches: {}, phone: '', mpesaManual: false, paid: null, waiting: null });
+    if (A.motion) A.motion.success();
     showReceipt(sale, true);
     sell.products = await A.call('listProducts', {});
     tiles(); cart();

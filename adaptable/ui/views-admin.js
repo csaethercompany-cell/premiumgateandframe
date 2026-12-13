@@ -99,14 +99,18 @@
       A.$('#f-save').onclick = () => saveSettings({ businessType: A.$('#b-type').value, features: A.$$('[data-f]').filter(x => x.checked).map(x => x.dataset.f) });
     },
     look(el, s) {
+      const GLOWS = [['Pink and blue (Liquid)', '#FF3D9A', '#2F7BFF'], ['Amber and teal', '#F59E0B', '#14B8A6'], ['Violet and cyan', '#8B5CF6', '#06B6D4'], ['Red and gold', '#EF4444', '#EAB308'], ['Silver (no colour)', '#C8CEDA', '#C8CEDA']];
       const l = Object.assign({}, s.look); let logo = s.company.logo;
       const draw = async () => {
         el.innerHTML = '<div class="cols-2"><div class="card stack"><h3>Logo</h3><div class="dropzone" id="lg">' + (logo ? '<img src="' + A.esc(logo) + '" alt="Logo">' : A.icon('upload', 28) + '<div><b>Add your logo</b></div>') + '</div><input type="file" id="lgf" accept="image/*" class="hidden">' +
           (logo ? '<button class="btn ghost small" id="lgx">Remove logo</button>' : '') +
           '<h3>Colours</h3><div id="sugg" class="swatches"></div><div class="row"><label class="row small"><input type="color" id="c1" value="' + l.primary + '"> Main colour</label><label class="row small"><input type="color" id="c2" value="' + l.accent + '"> Highlight colour</label></div>' +
           '<h3>Theme</h3><div class="seg" data-k="theme">' + [['light', 'Light'], ['dark', 'Dark']].map(o => '<button data-v="' + o[0] + '" class="' + (l.theme === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>' +
-          '<h3>Animations</h3><div class="seg" data-k="animation">' + [['liquid', 'Liquid'], ['snappy', 'Snappy'], ['calm', 'Calm'], ['off', 'Off']].map(o => '<button data-v="' + o[0] + '" class="' + (l.animation === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>' +
-          '<p class="small muted">Liquid is smooth and bouncy, Snappy is quick, Calm is slow and gentle, Off has no movement (best for slow computers).</p>' +
+          '<h3>Look for everyone</h3><div class="modes">' + A.MODE_INFO.map(x => '<button class="mode-card' + ((l.mode || 'normal') === x[0] ? ' on' : '') + '" data-lmode="' + x[0] + '"><span class="mode-prev" data-prev="' + x[0] + '"></span><b>' + x[1] + '</b><span class="small muted">' + x[2] + '</span></button>').join('') + '</div>' +
+          '<label class="switch" style="margin:4px 0 12px"><input type="checkbox" id="lk-lock"' + (l.lockMode ? ' checked' : '') + '><i></i> Same look for everyone (staff cannot change it)</label>' +
+          '<h3>Edge light</h3><p class="small muted" style="margin-top:0">The two colours of light on the logo and, in Liquid mode, on the glass. Pick a pair or your own.</p><div class="swatches" id="glows">' +
+            GLOWS.map(g => '<button class="glow-pair' + (l.glowLeft === g[1] && l.glowRight === g[2] ? ' on' : '') + '" data-gl="' + g[1] + '" data-gr="' + g[2] + '" data-tip="' + g[0] + '" style="background:linear-gradient(90deg,' + g[1] + ' 0 50%,' + g[2] + ' 50% 100%)"></button>').join('') + '</div>' +
+          '<div class="row"><label class="row small"><input type="color" id="g1" value="' + (l.glowLeft || '#FF3D9A') + '"> Left light</label><label class="row small"><input type="color" id="g2" value="' + (l.glowRight || '#2F7BFF') + '"> Right light</label></div>' +
           '<button class="btn primary" id="lk-save">Save look</button></div>' +
           '<div class="card"><h3>Preview</h3><div class="mini" style="box-shadow:var(--shadow)"><div class="bar">' + (logo ? '<img src="' + A.esc(logo) + '" alt="">' : A.liquid(26)) + '<span>' + A.esc(s.company.name) + '</span></div><div class="body">' + '<div></div>'.repeat(6) + '</div><div class="pay">Pay KSh 2,450</div></div>' +
           '<div class="row" style="margin-top:16px"><button class="btn primary">Main button</button><button class="btn accent">Highlight</button><span class="pill info">Label</span></div></div></div>';
@@ -118,6 +122,14 @@
         A.$('#c1').oninput = e => { l.primary = e.target.value; A.applyLook(l); };
         A.$('#c2').oninput = e => { l.accent = e.target.value; A.applyLook(l); };
         A.$$('.seg[data-k] button').forEach(b => b.onclick = () => { l[b.parentNode.dataset.k] = b.dataset.v; A.applyLook(l); draw(); });
+        // The preview shows the company look as staff will see it: this person's own choice is set aside here.
+        const preview = () => A.applyLook(l, { prefs: {} });
+        A.$$('[data-prev]', el).forEach(p => { p.innerHTML = A.miniLogo(p.dataset.prev); });
+        A.$$('[data-lmode]').forEach(b => b.onclick = () => { l.mode = b.dataset.lmode; preview(); draw(); });
+        A.$('#lk-lock').onchange = e => { l.lockMode = e.target.checked; };
+        A.$$('[data-gl]').forEach(b => b.onclick = () => { l.glowLeft = b.dataset.gl; l.glowRight = b.dataset.gr; preview(); draw(); });
+        A.$('#g1').onchange = e => { l.glowLeft = e.target.value.toUpperCase(); preview(); draw(); };
+        A.$('#g2').onchange = e => { l.glowRight = e.target.value.toUpperCase(); preview(); draw(); };
         A.$('#lk-save').onclick = async () => { if (await saveSettings({ look: l, company: { logo } }, 'Your new look is saved.')) A.go('settings'); };
       };
       draw();
@@ -153,7 +165,7 @@
       draw();
     },
     tax(el, s) {
-      el.innerHTML = '<div class="card" style="max-width:620px"><h3>VAT</h3><p class="muted">Prices are entered including VAT. When VAT is on, Adaptable works out the VAT inside each sale and shows it on receipts and reports.</p>' +
+      el.innerHTML = '<div class="card" style="max-width:620px"><h3>VAT</h3><p class="muted">Prices are entered including VAT. When VAT is on, Liquid works out the VAT inside each sale and shows it on receipts and reports.</p>' +
         '<label class="switch"><input type="checkbox" id="v-on"' + (s.tax.vatRegistered ? ' checked' : '') + '><i></i> This business is registered for VAT</label>' +
         '<label class="field" style="margin-top:14px;max-width:200px"><span>Standard rate %</span><input id="v-rate" type="text" value="' + s.tax.vatRate + '"></label>' +
         '<p class="small muted">Products marked zero-rated or exempt never carry VAT. Change that per product on the Products screen. KRA eTIMS comes in a later update.</p>' +
@@ -202,8 +214,8 @@
         expired: ['out', 'Licence ended', 'The licence for <b>' + A.esc(l.company) + '</b> ended on ' + A.esc(l.expires) + '. Everything keeps working; please renew.']
       }[l.state] || ['', '', ''];
       el.innerHTML = '<div class="card" style="max-width:620px"><h3>Licence</h3><p><span class="pill ' + head[0] + '">' + head[1] + '</span></p><p>' + head[2] + '</p>' +
-        '<p class="small muted">Adaptable never stops your tills because of the licence. It only reminds you.</p>' +
-        (A.state.user.role === 'owner' ? '<label class="field"><span>Licence code from your Adaptable seller</span><textarea id="lic" rows="3" style="width:100%;font-family:monospace" placeholder="ADL1...."></textarea></label><button class="btn primary" id="lic-save">Add licence</button>'
+        '<p class="small muted">Liquid never stops your tills because of the licence. It only reminds you.</p>' +
+        (A.state.user.role === 'owner' ? '<label class="field"><span>Licence code from your Liquid seller</span><textarea id="lic" rows="3" style="width:100%;font-family:monospace" placeholder="ADL1...."></textarea></label><button class="btn primary" id="lic-save">Add licence</button>'
           : '<p class="muted">Only the owner can add a licence.</p>') + '</div>';
       const b = A.$('#lic-save');
       if (b) b.onclick = async () => { if (await A.try('setLicence', { code: A.$('#lic').value })) { A.toast('Licence added.', 'ok'); A.state.settings = await A.call('publicSettings'); A.licenceChip(); A.go('settings'); } };
@@ -249,11 +261,11 @@
         '<div class="row"><input id="wp" type="password" placeholder="' + (meRow.webPassword ? 'New password (8 or more characters)' : 'Password (8 or more characters)') + '" class="grow" style="width:auto" autocomplete="new-password"><button class="btn primary" id="wp-save">' + (meRow.webPassword ? 'Change password' : 'Set password') + '</button></div>' +
         (st.linked ? '<p class="small muted">Website: <b>' + A.esc(st.cloudUrl) + '</b></p>' : '') + '</div>';
       if (!st.linked) {
-        el.innerHTML = '<div class="card" style="max-width:620px"><h3>Link to the Adaptable cloud</h3>' +
+        el.innerHTML = '<div class="card" style="max-width:620px"><h3>Link to the Liquid cloud</h3>' +
           '<p class="muted">Linking lets each branch run on its own computer: stock moves between branches with confirmation, and you approve requests from anywhere. This computer keeps working when the internet is down and catches up later.</p>' +
           (me.role !== 'owner' ? '<p class="warn">Only the owner can link the business.</p>' :
             '<label class="field"><span>Cloud address</span><input id="c-url" type="text" value="http://127.0.0.1:8787"></label>' +
-            '<label class="field"><span>Company key (from your Adaptable seller)</span><input id="c-key" type="text" placeholder="ADP-XXXX-XXXX-XXXX-XXXX" autocomplete="off"></label>' +
+            '<label class="field"><span>Company key (from your Liquid seller)</span><input id="c-key" type="text" placeholder="ADP-XXXX-XXXX-XXXX-XXXX" autocomplete="off"></label>' +
             '<label class="field"><span>Which branch is this computer at?</span><select id="c-br">' + A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === A.branchId() ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('') + '</select></label>' +
             '<label class="field"><span>Name for this computer (optional)</span><input id="c-name" type="text" maxlength="60" placeholder="e.g. Kamakis till"></label>' +
             '<p class="small muted">After linking, this computer sells and moves stock only for that branch. Each other branch gets its own computer with a join code.</p>' +
@@ -274,7 +286,7 @@
           (st.lastError ? '<tr><td>Problem</td><td class="warn">' + A.esc(st.lastError) + '</td></tr>' : '') + '</table>' +
           '<div class="row" style="margin-top:12px"><button class="btn" id="c-sync">' + A.icon('check') + ' Sync now</button></div></div>' +
           (A.isApprover(me) ? '<div class="card" style="max-width:620px;margin-top:16px"><h3>Add a computer for another branch</h3>' +
-            '<p class="muted">Make a code here, then on the new computer install Adaptable and choose "Join with a code" on the first screen. A code works once, for 48 hours. Making a code for a branch that already has a computer replaces that computer when the new one joins.</p>' +
+            '<p class="muted">Make a code here, then on the new computer install Liquid and choose "Join with a code" on the first screen. A code works once, for 48 hours. Making a code for a branch that already has a computer replaces that computer when the new one joins.</p>' +
             (others.length ? others.map(b => '<div class="row" style="margin-bottom:8px"><span class="grow"><b>' + A.esc(b.name) + '</b></span><button class="btn" data-jc="' + b.id + '">Make join code</button></div>').join('') : '<p class="muted">Add the branch first in the Branches tab.</p>') +
             '<div id="jc-out"></div></div>' + webPw : '');
         A.$('#c-sync').onclick = async () => { const r = await A.try('syncNow'); if (r) { A.toast(r.lastError ? r.lastError : 'Up to date.', r.lastError ? 'err' : 'ok'); A.go('settings'); } };
@@ -301,10 +313,10 @@
       if (wp) wp.onclick = async () => { if (await A.try('setWebPassword', { password: A.$('#wp').value }) !== null) { A.toast('Website password saved.', 'ok'); A.go('settings'); } };
     },
     backup(el) {
-      el.innerHTML = '<div class="card" style="max-width:620px"><h3>Backups</h3><p class="muted">Adaptable saves every sale to this computer the moment it happens, and keeps an automatic copy each day for the last 30 days.</p>' +
+      el.innerHTML = '<div class="card" style="max-width:620px"><h3>Backups</h3><p class="muted">Liquid saves every sale to this computer the moment it happens, and keeps an automatic copy each day for the last 30 days.</p>' +
         '<p>Save an extra copy to a USB drive or another folder at least once a week.</p>' +
         (window.adaptable ? '<button class="btn primary" id="bk">Save a backup copy</button>' : '<p class="warn">Backups work in the desktop app.</p>') +
-        '<p class="small muted" style="margin-top:14px">Online backup to the Adaptable cloud comes in a later update.</p></div>';
+        '<p class="small muted" style="margin-top:14px">Online backup to the Liquid cloud comes in a later update.</p></div>';
       const b = A.$('#bk'); if (b) b.onclick = async () => { const r = await window.adaptable.backupNow(); if (r && r.ok) A.toast('Backup saved to ' + r.path, 'ok'); };
     },
     async log(el) {

@@ -117,7 +117,7 @@
     A.$('#imp').onclick = () => {
       const opt = (k, t, d) => '<button class="feat" data-k="' + k + '" style="width:100%;text-align:left;margin-bottom:8px"><div><b>' + t + '</b><div class="d">' + d + '</div></div></button>';
       const m = A.modal('<div class="mh"><h2>Import products</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
-        opt('zip', 'Adaptable catalogue (zip)', 'Exported from another Adaptable shop or branch: products, prices, suppliers, and optionally its look.') +
+        opt('zip', 'Liquid catalogue (zip)', 'Exported from another Liquid shop or branch: products, prices, suppliers, and optionally its look.') +
         opt('csv', 'Spreadsheet (CSV)', 'Columns code, name, category, unit, price. Save from Excel as CSV.') +
         opt('json', 'Earlier PGF POS backup', 'The backup file from the first version. Brings products, prices and stock.'));
       A.$$('[data-k]', m).forEach(b => b.onclick = () => { A.closeModal(); A.importFlow(b.dataset.k, () => A.go('products')); });
@@ -291,9 +291,15 @@
   A.views.approvals = async function (el) {
     const all = await A.call('listRequests', {});
     const me = A.state.user, admin = A.isApprover(me);
+    const accounts = admin ? await A.call('listAccountRequests') : [];
     const pending = all.filter(r => r.status === 'pending' && (admin || r.requested_by === me.id));
     const done = all.filter(r => r.status !== 'pending' && (admin || r.requested_by === me.id)).slice(0, 40);
-    el.innerHTML = '<p class="muted">' + (admin ? 'Nothing below changes stock until you approve it.' : 'Your requests wait here until an admin approves them. An admin standing next to you can approve with their PIN.') + '</p>' +
+    const ROLES = [['cashier', 'Cashier'], ['accountant', 'Accountant'], ['admin', 'Admin']].concat(me.role === 'owner' ? [['owner', 'Owner']] : []);
+    const accountHtml = accounts.map(u => '<div class="req"><div class="top"><span class="pill low">New account</span><b>' + A.esc(u.name) + '</b><span class="muted">' + (u.email ? A.esc(u.email) + ' · ' : '') + 'asked at this computer</span></div>' +
+      '<p style="margin:0 0 8px">' + A.esc(u.name) + ' wants to sign in to Liquid with their own PIN. Choose what they may do, then approve.</p>' +
+      '<div class="row end"><label class="row small">Role <select data-role="' + u.id + '" style="width:auto">' + ROLES.map(r => '<option value="' + r[0] + '">' + r[1] + '</option>').join('') + '</select></label><span class="grow"></span>' +
+      '<button class="btn danger" data-acc-no="' + u.id + '">Refuse</button><button class="btn primary" data-acc-yes="' + u.id + '">' + A.icon('check') + ' Approve account</button></div></div>').join('');
+    el.innerHTML = accountHtml + '<p class="muted">' + (admin ? 'Nothing below changes stock until you approve it.' : 'Your requests wait here until an admin approves them. An admin standing next to you can approve with their PIN.') + '</p>' +
       (pending.length ? pending.map(r => '<div class="req"><div class="top"><span class="pill low">Waiting</span><b>' + KINDS[r.kind] + ' · ' + A.esc(r.number) + '</b><span class="muted">' + A.esc(r.branch) + ' · asked by ' + A.esc(r.requested_by_name) + ' · ' + A.time(r.at) + '</span></div>' +
         '<p style="margin:0 0 8px"><b>Reason:</b> ' + A.esc(r.reason) + '</p>' + A.describeRequest(r) +
         '<div class="row end" style="margin-top:12px">' + (admin
@@ -302,6 +308,8 @@
         : '<div class="card empty">' + A.icon('approvals', 40) + '<p>Nothing waiting.</p></div>') +
       (done.length ? '<h3 style="margin-top:20px">Decided</h3><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Request</th><th>What</th><th>Branch</th><th>Asked by</th><th>Status</th><th>Decided by</th></tr>' +
         done.map(r => '<tr><td>' + A.esc(r.number) + '</td><td>' + KINDS[r.kind] + '</td><td>' + A.esc(r.branch) + '</td><td>' + A.esc(r.requested_by_name) + '</td><td>' + (r.status === 'approved' && !r.applied_at ? '<span class="pill info">Approved, waiting for the ' + A.esc(r.branch) + ' computer</span>' : '<span class="pill ' + RS[r.status][0] + '">' + RS[r.status][1] + '</span>') + '</td><td class="small">' + A.esc(r.decided_by_name || '') + (r.decision_note ? ' · ' + A.esc(r.decision_note) : '') + '</td></tr>').join('') + '</table></div>' : '');
+    A.$$('[data-acc-yes]').forEach(b => b.onclick = async () => { const id = b.dataset.accYes; const r = await A.try('decideAccount', { id, approve: true, role: A.$('[data-role="' + id + '"]').value }); if (r) { A.toast(r.name + ' can now sign in as ' + r.role + '.', 'ok'); A.go('approvals'); } });
+    A.$$('[data-acc-no]').forEach(b => b.onclick = async () => { if (!await A.confirm('Refuse this account?', 'They will not be able to sign in. You can switch the account on later in Settings, Staff.', 'Refuse')) return; const r = await A.try('decideAccount', { id: b.dataset.accNo, approve: false }); if (r) A.go('approvals'); });
     const approvedMsg = r => r.applied_at ? 'Approved.' : 'Approved. The computer at ' + r.branch + ' carries it out when it next syncs.';
     A.$$('[data-yes]').forEach(b => b.onclick = async () => { const r = await A.try('decide', { requestId: b.dataset.yes, approve: true }); if (r) { A.toast(approvedMsg(r), 'ok'); A.go('approvals'); } });
     A.$$('[data-no]').forEach(b => b.onclick = () => {

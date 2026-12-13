@@ -88,6 +88,16 @@ sent to M-Pesa. Co-op Bank has no customer payment prompt API, so it stays a typ
 - **Guide panel**: the Guide button or F1 opens what the screen is for, step by step, and good-to-know notes, plus "Show me around".
 - **Controls**: in the Guide panel, per computer: hover tips on/off and speed, pause help after 15 s / 30 s / 1 min / off, pause help on the till on/off.
 
+## Liquid look (0.6)
+
+The product is now shown as **Liquid** (data still lives in the `Adaptable` folder, so upgrades keep everything).
+
+- Three modes on one codebase: `data-mode` = professional | normal | liquid, `data-motion` = on | off on `<html>` (`ui/logo.js`, `ui/style.css`).
+- Owners/admins pick the company mode in Settings, Look (and can lock it); each person can override it and switch animations off from their name (top right). Saved per user (`users.ui_prefs`, schema v5), so it follows them to every computer.
+- The living logo (`ui/logo.js`): spring simulation (lean, slosh, splash, droplet lag), only runs after an event and stops completely when still. Professional mode never animates. Logo files: `ui/brand/`, inlined by `tools/make-logo-data.py` into `ui/logo-data.js`.
+- Ctrl+K searches products, screens and actions from anywhere.
+- Staff can ask for their own account at the sign-in screen; owners/admins approve it and pick the role (Approvals).
+
 ## Code map
 
 | Path | What it is |

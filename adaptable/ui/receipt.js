@@ -60,7 +60,7 @@
         </table>` : ''}
       <hr>
       ${r.footer ? `<div class="c pre">${esc(r.footer)}</div>` : ''}
-      <div class="c" style="margin-top:2mm;font-size:${fs - 2}px">Powered by Adaptable</div>
+      <div class="c" style="margin-top:2mm;font-size:${fs - 2}px">Powered by Liquid</div>
       ${opts && opts.copy ? '<div class="c b">COPY</div>' : ''}
     </body></html>`;
     return html;
