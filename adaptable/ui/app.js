@@ -134,11 +134,13 @@
     A.state.device = await A.call('deviceInfo');
     A.applyLook(A.state.settings.look);
     A.state.view = 'sell';
+    shellAsked = false;
     renderShell();
     watchCloud();
     if (!A.state.user.tourDone) setTimeout(() => A.startTour(), 700);
   }
 
+  let shellAsked = false;
   function renderShell() {
     const s = A.state.settings, u = A.state.user;
     const items = NAV.filter(n => n.roles.indexOf(u.role) >= 0);
@@ -149,7 +151,7 @@
       '<div class="main"><header class="topbar"><div class="ttl"><div class="title" id="title"></div><div class="subtitle" id="subtitle"></div></div><div class="sp"></div>' +
       '<button class="btn search-btn" id="searchBtn" data-tip="Search products, screens and actions from anywhere. Shortcut: Ctrl+K.">' + A.icon('search', 18) + '<span>Search</span><kbd>Ctrl K</kbd></button>' +
       '<button class="chip hidden" id="licChip"></button>' +
-      '<button class="chip shift hidden" id="shiftChip" data-tip="Open a shift with the cash in the drawer. Close it at the end of the day to count the cash and print the Z report."></button>' +
+      '<button class="chip shift hidden" id="shiftChip" data-tip="Start your shift with the cash in the drawer; your sales are recorded under you. When someone takes over, they press your shift and you count the cash together. At closing, end the shift to print the Z report."></button>' +
       '<button class="chip cloud hidden" id="cloudChip" title="Sync with the cloud now"></button>' +
       (A.isApprover(u) && A.state.branches.length > 1 && !A.state.device.linked
         ? '<label class="chip">Branch <select id="branchSel" style="border:0;background:transparent;padding:0 4px;font-weight:700;width:auto">' + A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === A.branchId() ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('') + '</select></label>'
@@ -165,7 +167,8 @@
     A.$('#brandBtn').onclick = () => A.openGuide();
     A.$('#guideBtn').onclick = () => A.openGuide();
     A.licenceChip();
-    if (A.shiftChip) A.shiftChip();
+    if (A.shiftChip) A.shiftChip(!shellAsked);
+    shellAsked = true;
     const chip = A.$('#cloudChip');
     chip.onclick = async () => { chip.classList.add('busy'); await A.try('syncNow'); chip.classList.remove('busy'); if (A.cloudTick) A.cloudTick(); };
     const bs = A.$('#branchSel');

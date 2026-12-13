@@ -489,3 +489,5 @@ body { font-variant-numeric: tabular-nums; }
 .chip.shift { cursor: pointer; gap: 6px; }
 .chip.shift.on { border-color: var(--good, #16a34a); color: var(--good, #16a34a); }
 .pays button { white-space: nowrap; font-size: 12px; }
+.chip.shift.other { border-color: var(--warn, #d97706); color: var(--warn, #d97706); }
+.t.perm td.c, .t.perm th.c { text-align: center; }

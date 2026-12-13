@@ -124,3 +124,10 @@ The product is now shown as **Liquid** (data still lives in the `Adaptable` fold
 - **Hold and pick up** a sale (kept on this computer).
 - **Returns and refunds** from Recent sales: choose quantities, refund method and reason. An admin approves (at once if an admin does it, or with an admin PIN at the till). Stock goes back into the batches it came from; profit and the Z report subtract the refund.
 - **Shifts and Z report**: open a shift with the cash float, close it with the counted cash. The Z report shows sales by payment, refunds, credit collected, voids, expected cash and the difference. Old Z reports are under Reports, Shifts.
+
+## Shifts per person and staff view (0.7.1)
+
+- Settings, Staff, **"Each person starts their own shift before selling"**: when on, a sale is only allowed under the seller's own open shift. After signing in, Liquid asks to start a shift (or to take over the one that is open).
+- **Take over**: the next person presses the open shift, both count the drawer, the old shift closes with a Z report on that count ("Handed over to ..."), and the new shift starts with that cash as its float. Admins can also just end someone's shift.
+- Z reports list **Sold by** (each person's sales in the shift).
+- Settings, Staff shows every user with role, sales this month, shifts, last sign-in and status, plus a table of **what each role can do**.

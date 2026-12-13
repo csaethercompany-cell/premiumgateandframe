@@ -90,46 +90,75 @@
 
   /* ================= SHIFTS ================= */
   /* A small chip in the top bar: open a shift with a float, close it with the counted cash. */
-  A.shiftChip = async function () {
+  A.shiftChip = async function (ask) {
     const chip = A.$('#shiftChip');
     if (!chip) return;
     let s = null;
     try { s = await A.call('shiftStatus', { branchId: A.branchId() }); } catch (e) { chip.classList.add('hidden'); return; }
+    const me = A.state.user, mine = s && s.openedById === me.id;
     chip.classList.remove('hidden');
-    chip.innerHTML = A.icon('cash', 16) + (s ? 'Shift open' : 'Open shift');
-    chip.classList.toggle('on', !!s);
-    chip.onclick = () => s ? closeShift(s) : openShift();
+    chip.innerHTML = A.icon('cash', 16) + (!s ? 'Start shift' : mine ? 'My shift' : A.esc(s.openedBy) + '\'s shift');
+    chip.classList.toggle('on', !!mine);
+    chip.classList.toggle('other', !!s && !mine);
+    chip.onclick = () => !s ? openShift() : mine ? closeShift(s) : takeOver(s);
+    // When every sale must belong to a shift, ask right away after signing in.
+    if (ask && A.state.settings.sales && A.state.settings.sales.requireShift && !mine && !A.$('.modal')) chip.onclick();
   };
 
   function openShift() {
-    const m = A.modal('<div class="mh"><h2>Open a shift</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
-      '<p class="muted">Count the cash in the drawer before you start selling. This is the float. At closing time Liquid tells you how much cash should be there.</p>' +
+    const m = A.modal('<div class="mh"><h2>Start your shift</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="muted">Count the cash in the drawer before you start selling. This is the float. Your sales are recorded under your shift, and at the end Liquid tells you how much cash should be there.</p>' +
       '<label class="field"><span>Cash in the drawer now (KSh)</span><input id="sh-float" inputmode="decimal" placeholder="0" autofocus></label>' +
-      '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="sh-go">Open shift</button></div>');
+      '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="sh-go">Start shift</button></div>');
     A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
     A.$('#sh-go').onclick = async () => {
       const r = await A.try('openShift', { branchId: A.branchId(), float: A.$('#sh-float').value });
       if (!r) return;
-      A.closeModal(); A.toast('Shift ' + r.number + ' is open.', 'ok'); A.shiftChip();
+      A.closeModal(); A.toast('Your shift ' + r.number + ' has started.', 'ok'); A.shiftChip();
     };
   }
 
   function closeShift(s) {
     const line = (l, v, cls) => '<tr><td>' + l + '</td><td class="num ' + (cls || '') + '">' + v + '</td></tr>';
-    const m = A.modal('<div class="mh"><h2>Close shift ' + A.esc(s.number) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+    const m = A.modal('<div class="mh"><h2>End my shift ' + A.esc(s.number) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
       '<p class="muted">Opened ' + A.time(s.openedAt) + ' by ' + A.esc(s.openedBy || '') + '. ' + s.sales + ' sale' + (s.sales === 1 ? '' : 's') + ' so far.</p>' +
       '<table class="t">' + Object.keys(NAME).filter(k => s.byMethod[k]).map(k => line(NAME[k] + ' sales', A.money(s.byMethod[k]))).join('') +
       (s.refundsCents ? line('Refunds', '-' + A.money(s.refundsCents)) : '') + '</table>' +
       '<p class="small muted" style="margin-top:12px">Count the cash in the drawer and type it below. Liquid will compare it with what should be there.</p>' +
       '<label class="field"><span>Cash counted (KSh)</span><input id="sh-count" inputmode="decimal" autofocus></label>' +
       '<label class="field"><span>Note (optional)</span><input id="sh-note" type="text" placeholder="e.g. 200 paid for transport"></label>' +
-      '<div class="row end"><button class="btn" data-close>Not yet</button><button class="btn primary" id="sh-close">Close and print Z report</button></div>');
+      '<p class="small muted">Someone taking over from you? Let them sign in and press your shift at the top instead. You count the cash together and their shift starts with it.</p>' +
+      '<div class="row end"><button class="btn" data-close>Not yet</button><button class="btn primary" id="sh-close">End shift and print Z report</button></div>');
     A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
     A.$('#sh-close').onclick = async () => {
       const r = await A.try('closeShift', { shiftId: s.id, counted: A.$('#sh-count').value, note: A.$('#sh-note').value });
       if (!r) return;
       A.closeModal(); A.shiftChip();
       A.showZ(r, true);
+    };
+  }
+
+  /* Handover: the next person and the person leaving count the drawer together. */
+  function takeOver(s) {
+    const admin = A.isApprover(A.state.user);
+    const m = A.modal('<div class="mh"><h2>Take over from ' + A.esc(s.openedBy) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="muted">' + A.esc(s.openedBy) + '\'s shift started ' + A.time(s.openedAt) + ' with ' + s.sales + ' sale' + (s.sales === 1 ? '' : 's') + ' so far. Count the cash in the drawer together and type it below. ' +
+      A.esc(s.openedBy) + '\'s shift closes on that count, and your shift starts with the same cash.</p>' +
+      '<label class="field"><span>Cash counted together (KSh)</span><input id="to-count" inputmode="decimal" autofocus></label>' +
+      '<label class="field"><span>Note (optional)</span><input id="to-note" type="text"></label>' +
+      '<div class="row end"><button class="btn" data-close>Cancel</button>' + (admin ? '<button class="btn" id="to-close" data-tip="End their shift without starting one for you, for example at closing time.">Only end their shift</button>' : '') +
+      '<button class="btn primary" id="to-go">Take over</button></div>');
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    A.$('#to-go').onclick = async () => {
+      const r = await A.try('takeOverShift', { shiftId: s.id, counted: A.$('#to-count').value, note: A.$('#to-note').value });
+      if (!r) return;
+      A.closeModal(); A.shiftChip(); A.showZ(r.report, true);
+      A.toast('Your shift ' + r.shift.number + ' has started.', 'ok');
+    };
+    const c = A.$('#to-close'); if (c) c.onclick = async () => {
+      const r = await A.try('closeShift', { shiftId: s.id, counted: A.$('#to-count').value, note: A.$('#to-note').value });
+      if (!r) return;
+      A.closeModal(); A.shiftChip(); A.showZ(r, true);
     };
   }
 
@@ -157,8 +186,9 @@
     return paper('Z report ' + r.number,
       '<div class="c b">' + esc(co.name) + '</div><div class="c b">Z REPORT</div><hr><table>' +
       row('Shift', esc(r.number)) + row('Branch', esc(r.branch)) + row('Opened', esc(new Date(r.from).toLocaleString('en-KE'))) + row('Closed', esc(new Date(r.to).toLocaleString('en-KE'))) +
-      row('Opened by', esc(r.openedBy || '')) + row('Closed by', esc(r.closedBy || '')) + '</table><hr><table>' +
+      row('Opened by', esc(r.openedBy || '')) + row('Closed by', esc(r.closedBy || '')) + (r.handedTo ? row('Handed over to', esc(r.handedTo)) : '') + '</table><hr><table>' +
       row('Sales', r.sales) + Object.keys(NAME).filter(k => r.byMethod[k]).map(k => row(NAME[k], mo(r.byMethod[k]))).join('') + row('TOTAL SALES', mo(r.totalCents), true) + '</table>' +
+      (r.byPerson && r.byPerson.length ? '<hr><div class="b">Sold by</div><table>' + r.byPerson.map(p => row(esc(p.name) + ' (' + p.sales + ')', mo(p.totalCents))).join('') + '</table>' : '') +
       (r.refundsCents ? '<hr><table>' + Object.keys(NAME).filter(k => r.refunds[k]).map(k => row('Refund ' + NAME[k], '-' + mo(r.refunds[k]))).join('') + '</table>' : '') +
       (Object.values(r.collected).some(Boolean) ? '<hr><table>' + Object.keys(r.collected).filter(k => r.collected[k]).map(k => row('Credit paid ' + NAME[k], mo(r.collected[k]))).join('') + '</table>' : '') +
       (r.voided ? '<hr><table>' + row('Voided sales', r.voided + ' (' + mo(r.voidedCents) + ')') + '</table>' : '') +

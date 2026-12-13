@@ -92,3 +92,28 @@ test('shift: Z report counts payments by method, refunds and customer payments; 
   assert.equal(s.customerBalance(c.id), 10000 - 10000 - 5000, 'paid 50 and the item came back: they are owed 50');
   assert.equal(s.shiftStatus(br), null);
 });
+
+test('shift per person: with "start a shift to sell" on, sales need your own shift; handover passes the counted cash on', async () => {
+  const { s, owner, cashier, br } = await fresh();
+  const otis = s.userById(s.addUser(owner, { name: 'Otieno', role: 'cashier', pin: '7777' }));
+  s.updateSettings(owner, { sales: { requireShift: true } });
+  const line = [{ code: 'HNG', qty: 1 }];
+  assert.throws(() => s.completeSale(cashier, { branchId: br, lines: line, payment: 'cash' }), /Start your shift first/);
+  const sh = s.openShift(cashier, { branchId: br, float: 500 });
+  s.completeSale(cashier, { branchId: br, lines: line, payment: 'cash' });
+  assert.throws(() => s.completeSale(otis, { branchId: br, lines: line, payment: 'cash' }), /Wanjiru's shift is open/);
+  assert.throws(() => s.takeOverShift(cashier, { shiftId: sh.id, counted: 750 }), /already your shift/);
+  const t = s.takeOverShift(otis, { shiftId: sh.id, counted: 750 });
+  assert.equal(t.report.expectedCashCents, 75000); assert.equal(t.report.varianceCents, 0);
+  assert.equal(t.report.handedTo, 'Otieno'); assert.equal(t.report.closedBy, 'Otieno');
+  assert.deepEqual(t.report.byPerson.map(p => [p.name, p.sales, p.totalCents]), [['Wanjiru', 1, 25000]]);
+  const now2 = s.shiftStatus(br);
+  assert.equal(now2.openedBy, 'Otieno'); assert.equal(now2.floatCents, 75000); assert.equal(now2.sales, 0);
+  s.completeSale(otis, { branchId: br, lines: line, payment: 'mpesa' });
+  assert.equal(s.shiftStatus(br).byPerson[0].name, 'Otieno');
+  assert.equal(s.listShifts({})[1].report.handedTo, 'Otieno');
+  const staff = s.staffOverview(owner);
+  assert.equal(staff.find(u => u.name === 'Wanjiru').salesMonth, 1);
+  assert.equal(staff.find(u => u.name === 'Otieno').openShift.branch, 'Main');
+  assert.throws(() => s.staffOverview(cashier), /./);
+});

@@ -178,12 +178,38 @@
       A.$('#v-save').onclick = () => saveSettings({ tax: { vatRegistered: A.$('#v-on').checked, vatRate: A.num(A.$('#v-rate').value) } });
     },
     async users(el) {
-      const users = await A.call('listUsers');
-      const me = A.state.user;
-      el.innerHTML = '<div class="row" style="margin-bottom:12px"><p class="muted grow" style="margin:0">Cashiers sell, count stock and confirm transfers. Accountants also receive deliveries, manage products and see reports. Admins approve stock changes and change settings.</p><button class="btn primary" id="u-add">' + A.icon('plus') + ' Add staff</button></div>' +
-        '<div class="card" style="padding:6px 8px"><table class="t"><tr><th>Name</th><th>Role</th><th>Email</th><th>Status</th><th></th></tr>' +
-        users.map(u => '<tr><td><span class="avatar" style="margin-right:8px">' + A.esc(A.initials(u.name)) + '</span>' + A.esc(u.name) + '</td><td style="text-transform:capitalize">' + A.esc(u.role) + '</td><td class="small">' + A.esc(u.email || '') + '</td><td>' + (u.active ? '<span class="pill ok">Active</span>' : '<span class="pill">Off</span>') + '</td>' +
-          '<td class="right">' + ((u.role !== 'owner' || me.role === 'owner') ? '<button class="btn small" data-edit="' + u.id + '">Edit</button>' : '') + '</td></tr>').join('') + '</table></div>';
+      const users = await A.call('staffOverview');
+      const me = A.state.user, sales = A.state.settings.sales || {};
+      // What each role can do. Kept in step with the checks in core/service.js.
+      const CAN = [
+        ['Sell, hold sales, add customers, take customer payments', 1, 1, 1, 1],
+        ['Start, end and take over shifts', 1, 1, 1, 1],
+        ['Ask for stock counts, transfers, voids and returns (an admin approves)', 1, 1, 1, 1],
+        ['Confirm transfers that arrive', 1, 1, 1, 1],
+        ['Products, suppliers, orders, deliveries and expenses', 0, 1, 1, 1],
+        ['Reports, profit and buying prices', 0, 1, 1, 1],
+        ['Change selling prices, wholesale prices and credit limits', 0, 0, 1, 1],
+        ['Approve stock changes, voids, returns and new accounts', 0, 0, 1, 1],
+        ['Staff, settings, branches, cloud and backups', 0, 0, 1, 1],
+        ['Add or change an owner', 0, 0, 0, 1]
+      ];
+      const yes = '<span class="good">' + A.icon('check', 18) + '</span>', no = '<span class="muted">-</span>';
+      el.innerHTML = '<div class="row" style="margin-bottom:12px"><p class="muted grow" style="margin:0">Everyone who can sign in, what they did this month and what their role lets them do.</p><button class="btn primary" id="u-add">' + A.icon('plus') + ' Add staff</button></div>' +
+        '<div class="card" style="padding:6px 8px"><table class="t"><tr><th>Name</th><th>Role</th><th class="num">Sales this month</th><th class="num">Shifts</th><th>Last signed in</th><th>Status</th><th></th></tr>' +
+        users.map(u => '<tr><td><span class="avatar" style="margin-right:8px">' + A.esc(A.initials(u.name)) + '</span>' + A.esc(u.name) + (u.email ? '<div class="small muted">' + A.esc(u.email) + '</div>' : '') + '</td><td style="text-transform:capitalize">' + A.esc(u.role) + '</td>' +
+          '<td class="num">' + A.money(u.salesMonthCents) + '<div class="small muted">' + u.salesMonth + ' sale' + (u.salesMonth === 1 ? '' : 's') + '</div></td><td class="num">' + u.shiftsMonth + '</td>' +
+          '<td class="small">' + (u.lastLogin ? A.time(u.lastLogin) : '<span class="muted">Never</span>') + '</td>' +
+          '<td>' + (u.pending ? '<span class="pill low">Waiting</span>' : !u.active ? '<span class="pill">Off</span>' : u.openShift ? '<span class="pill ok">On shift</span>' : '<span class="pill ok">Active</span>') + '</td>' +
+          '<td class="right">' + ((u.role !== 'owner' || me.role === 'owner') ? '<button class="btn small" data-edit="' + u.id + '">Edit</button>' : '') + '</td></tr>').join('') + '</table></div>' +
+        '<div class="card" style="margin-top:14px"><h3>Shifts</h3><label class="switch"><input type="checkbox" id="u-shift"' + (sales.requireShift ? ' checked' : '') + '><i></i> Each person starts their own shift before selling</label>' +
+        '<p class="small muted" style="margin:6px 0 0">When on, every sale is recorded under the person whose shift is open. When someone new comes in, they take over: you count the drawer together, the old shift closes with a Z report and the new one starts with that cash.</p></div>' +
+        '<div class="card" style="margin-top:14px;padding:6px 8px"><h3 style="margin:10px 8px">What each role can do</h3><table class="t perm"><tr><th></th><th class="c">Cashier</th><th class="c">Accountant</th><th class="c">Admin</th><th class="c">Owner</th></tr>' +
+        CAN.map(r => '<tr><td>' + r[0] + '</td>' + r.slice(1).map(v => '<td class="c">' + (v ? yes : no) + '</td>').join('') + '</tr>').join('') + '</table></div>';
+      A.$('#u-shift').onchange = async e => {
+        const r = await A.try('updateSettings', { sales: { requireShift: e.target.checked } });
+        if (r) { A.state.settings = r; A.toast(e.target.checked ? 'Staff now start a shift before selling.' : 'Selling no longer needs a shift.', 'ok'); }
+        else e.target.checked = !e.target.checked;
+      };
       const roles = me.role === 'owner' ? ['cashier', 'accountant', 'admin', 'owner'] : ['cashier', 'accountant', 'admin'];
       const form = u => {
         const m = A.modal('<div class="mh"><h2>' + (u ? 'Edit ' + A.esc(u.name) : 'Add staff') + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +

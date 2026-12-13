@@ -35,7 +35,7 @@ const DEFAULT_SETTINGS = {
   features: BUSINESS_TYPES.hardware.features.slice(),
   tax: { vatRegistered: false, vatRate: 16, pricesIncludeVat: true },
   receipt: { width: 80, header: '', footer: 'Thank you for your business', showCashier: true, showVatSummary: true, printer: '' },
-  sales: { allowNegativeStock: false },
+  sales: { allowNegativeStock: false, requireShift: false },
   /* Product list for the company website, served by the cloud. branchId '' = in stock at any branch. */
   website: { feed: false, feedId: '', branchId: '' },
   licence: '',
@@ -663,6 +663,12 @@ function createService(db, opts) {
     const METHODS = ['cash', 'mpesa', 'card', 'bank', 'credit'];
     const cust = input.customerId ? customerRow(input.customerId) : null;
     if (cust && !cust.active) fail(cust.name + ' is switched off.');
+    if (getSettings().sales.requireShift) {
+      // Every sale belongs to the person whose shift is open, so each person's takings are clear.
+      const sh = currentShift(branch.id);
+      if (!sh) fail('Start your shift first: press Start shift at the top.');
+      if (sh.opened_by !== actor.id) fail(((userById(sh.opened_by) || {}).name || 'Someone else') + '\'s shift is open. Press their shift at the top and take over first.');
+    }
     return db.tx(() => {
       const q = quote(input.lines, { customerId: cust && cust.id });
       // One payment, or several that add up to the total exactly (a split payment).
@@ -1284,14 +1290,15 @@ function createService(db, opts) {
     const collected = { cash: 0, mpesa: 0, card: 0, bank: 0 };
     db.all('SELECT method, amount_cents FROM customer_payments WHERE branch_id=? AND at>=? AND at<?', [branchId, from, to]).forEach(p => { collected[p.method] += p.amount_cents; });
     const voided = db.get("SELECT COUNT(*) AS n, COALESCE(SUM(total_cents),0) AS c FROM sales WHERE branch_id=? AND status='voided' AND at>=? AND at<?", [branchId, from, to]);
+    const byPerson = db.all("SELECT COALESCE(u.name,'?') AS name, COUNT(*) AS sales, SUM(s.total_cents) AS totalCents FROM sales s LEFT JOIN users u ON u.id=s.user_id WHERE s.branch_id=? AND s.status='complete' AND s.at>=? AND s.at<? GROUP BY s.user_id ORDER BY totalCents DESC", [branchId, from, to]);
     const total = Object.values(by).reduce((a, b) => a + b, 0);
     const expectedCash = floatCents + by.cash + collected.cash - refunds.cash;
-    return { from, to, sales: sales.length, totalCents: total, byMethod: by, refunds, refundsCents: Object.values(refunds).reduce((a, b) => a + b, 0), collected, voided: voided.n, voidedCents: voided.c, floatCents, expectedCashCents: expectedCash };
+    return { from, to, byPerson, sales: sales.length, totalCents: total, byMethod: by, refunds, refundsCents: Object.values(refunds).reduce((a, b) => a + b, 0), collected, voided: voided.n, voidedCents: voided.c, floatCents, expectedCashCents: expectedCash };
   }
   function shiftStatus(branchId) {
     const s = currentShift(branchId);
     if (!s) return null;
-    return Object.assign({ id: s.id, number: s.number, openedAt: s.opened_at, openedBy: (userById(s.opened_by) || {}).name }, shiftFigures(branchId, s.opened_at, '9999', s.float_cents));
+    return Object.assign({ id: s.id, number: s.number, openedAt: s.opened_at, openedById: s.opened_by, openedBy: (userById(s.opened_by) || {}).name }, shiftFigures(branchId, s.opened_at, '9999', s.float_cents));
   }
   function closeShift(actor, input) {
     need(actor, ROLES, 'close a shift');
@@ -1309,6 +1316,34 @@ function createService(db, opts) {
         [at, actor.id, counted, fig.expectedCashCents, report.note, JSON.stringify(report), s.id]);
       audit(actor, 'shift.close', s.id, { number: s.number, counted, expected: fig.expectedCashCents });
       return report;
+    });
+  }
+  /* Handover: the next person counts the drawer with the person leaving, the old shift closes on
+   * that count, and a new shift opens for the next person with the same cash as its float. */
+  function takeOverShift(actor, input) {
+    need(actor, ROLES, 'take over a shift');
+    const s = db.get('SELECT * FROM shifts WHERE id=?', [input.shiftId]);
+    if (!s || s.closed_at) fail('That shift is already closed.');
+    if (s.opened_by === actor.id) fail('This is already your shift.');
+    return db.tx(() => {
+      const report = closeShift(actor, { shiftId: s.id, counted: input.counted, note: input.note });
+      const next = openShift(actor, { branchId: s.branch_id, float: report.countedCashCents / 100 });
+      report.handedTo = actor.name;
+      db.run('UPDATE shifts SET report=? WHERE id=?', [JSON.stringify(report), s.id]);
+      return { report, shift: next };
+    });
+  }
+  /* What the admin sees about every person: role, what they did this month, their open shift. */
+  function staffOverview(actor) {
+    need(actor, APPROVERS, 'see staff');
+    const from = new Date(now()); from.setDate(1); from.setHours(0, 0, 0, 0);
+    const since = from.toISOString();
+    return db.all('SELECT * FROM users ORDER BY active DESC, name').map(u => {
+      const s = db.get("SELECT COUNT(*) AS n, COALESCE(SUM(total_cents),0) AS c FROM sales WHERE user_id=? AND status='complete' AND at>=?", [u.id, since]);
+      const last = db.get("SELECT MAX(at) AS at FROM audit WHERE user_id=? AND action='login'", [u.id]);
+      const open = db.get('SELECT s.number, b.name AS branch FROM shifts s JOIN branches b ON b.id=s.branch_id WHERE s.opened_by=? AND s.closed_at IS NULL', [u.id]);
+      return Object.assign(publicUser(u), { salesMonth: s.n, salesMonthCents: s.c, lastLogin: last && last.at, openShift: open || null,
+        shiftsMonth: db.get('SELECT COUNT(*) AS n FROM shifts WHERE opened_by=? AND opened_at>=?', [u.id, since]).n });
     });
   }
   function listShifts(filter) {
@@ -1331,6 +1366,7 @@ function createService(db, opts) {
     openBatches, onHand, addOpeningStock,
     createPO, listPOs, cancelPO, receiveGoods,
     quote, completeSale, getSale, listSales,
+    takeOverShift, staffOverview,
     listCustomers, saveCustomer, customerStatement, receiveCustomerPayment, customerBalance,
     holdSale, listHeld, takeHeld, requestReturn, openShift, closeShift, shiftStatus, listShifts,
     requestAdjustment, requestTransfer, requestVoid, listRequests, getRequest, decide, cancelRequest,
