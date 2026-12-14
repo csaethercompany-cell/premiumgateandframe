@@ -96,7 +96,12 @@ function createWindow() {
       try {
         const r = await win.webContents.executeJavaScript("(async () => JSON.stringify({ shell: typeof A === 'object', setup: !!document.querySelector('.wizard'), info: await A.call('deviceInfo') }))()");
         const o = JSON.parse(r);
-        finish(o.shell && o.setup, r);
+        // Reports whether the data file on disk is encrypted (it starts with LQENC1) and whether it reopens with the stored key.
+        const f = path.join(dataDir(), 'adaptable.sqlite');
+        const head = fs.existsSync(f) ? fs.readFileSync(f).subarray(0, 6).toString('latin1') : 'none';
+        let reopen = 'skipped';
+        try { const again = await openDb(f, undefined, { key: dataKey() }); reopen = again.get("SELECT value FROM meta WHERE key='schema_version'").value; again.close(); } catch (e) { reopen = 'FAILED ' + e.message; }
+        finish(o.shell && o.setup && !/^FAILED/.test(reopen), r.slice(0, -1) + ',"encrypted":' + JSON.stringify(db.encrypted) + ',"fileStarts":' + JSON.stringify(head) + ',"reopenSchema":' + JSON.stringify(reopen) + '}');
       } catch (e) { finish(false, String(e && e.stack || e)); }
     }, 4000));
     setTimeout(() => finish(false, 'timed out'), 60000);
