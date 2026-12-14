@@ -11,7 +11,7 @@
  *    the cloud sync arrives in Phase 2. Human numbers (receipt numbers) are separate.
  *  - Money is whole cents. Quantities are REAL rounded to 3 decimals.
  */
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 const SCHEMA = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -266,7 +266,30 @@ CREATE TABLE quote_lines (
 );
 CREATE INDEX quotes_at ON quotes(at);
 `;
-const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7 };
+/* V8: guards inside the database itself, so no code path, old or new, can quietly change a count.
+ * A stock movement can never be edited or deleted (a correction is always a new, visible movement),
+ * it must name the same product and branch as its batch, and a batch keeps its product and branch.
+ * Writing the same values again (as the cloud copy does) is allowed. */
+const V8 = `
+CREATE TRIGGER guard_movement_batch BEFORE INSERT ON movements
+WHEN EXISTS (SELECT 1 FROM batches b WHERE b.id=NEW.batch_id AND (b.product_code<>NEW.product_code OR b.branch_id<>NEW.branch_id))
+BEGIN SELECT RAISE(ABORT, 'Refused: a stock movement must match its batch product and branch'); END;
+CREATE TRIGGER guard_movement_edit BEFORE UPDATE ON movements
+WHEN NEW.id IS NOT OLD.id OR NEW.qty IS NOT OLD.qty OR NEW.product_code IS NOT OLD.product_code OR NEW.branch_id IS NOT OLD.branch_id
+  OR NEW.batch_id IS NOT OLD.batch_id OR NEW.kind IS NOT OLD.kind OR NEW.at IS NOT OLD.at OR NEW.ref_id IS NOT OLD.ref_id OR NEW.user_id IS NOT OLD.user_id
+BEGIN SELECT RAISE(ABORT, 'Refused: stock movements can never be changed'); END;
+CREATE TRIGGER guard_movement_delete BEFORE DELETE ON movements
+BEGIN SELECT RAISE(ABORT, 'Refused: stock movements can never be deleted'); END;
+CREATE TRIGGER guard_batch_edit BEFORE UPDATE ON batches
+WHEN NEW.product_code IS NOT OLD.product_code OR NEW.branch_id IS NOT OLD.branch_id OR NEW.unit_cost_cents IS NOT OLD.unit_cost_cents
+BEGIN SELECT RAISE(ABORT, 'Refused: a delivery batch keeps its product, branch and cost'); END;
+CREATE TRIGGER guard_sale_line_edit BEFORE UPDATE ON sale_lines
+WHEN NEW.qty IS NOT OLD.qty OR NEW.product_code IS NOT OLD.product_code OR NEW.total_cents IS NOT OLD.total_cents OR NEW.price_cents IS NOT OLD.price_cents
+BEGIN SELECT RAISE(ABORT, 'Refused: a sold line can never be changed'); END;
+CREATE TRIGGER guard_sale_line_delete BEFORE DELETE ON sale_lines
+BEGIN SELECT RAISE(ABORT, 'Refused: a sold line can never be deleted'); END;
+`;
+const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8 };
 
 /* Runs after every open: (re)creates the triggers that record changes for the cloud. */
 function prepare(db) { require('./sync').installTriggers(db); }

@@ -30,7 +30,7 @@ const BUSINESS_TYPES = {
 
 const DEFAULT_SETTINGS = {
   company: { name: '', tagline: '', logo: '', logoInfo: null, kraPin: '', phone: '', email: '', address: '' },
-  look: { primary: '#1B1C1E', accent: '#A8A9AD', theme: 'light', animation: 'full', mode: 'normal', lockMode: false, glow: 'match', glowLeft: '#FF3D9A', glowRight: '#2F7BFF' },
+  look: { primary: '#1B1C1E', accent: '#A8A9AD', theme: 'light', adaptMotion: 'normal', animation: 'full', mode: 'normal', lockMode: false, glow: 'match', glowLeft: '#FF3D9A', glowRight: '#2F7BFF' },
   businessType: 'hardware',
   features: BUSINESS_TYPES.hardware.features.slice(),
   tax: { vatRegistered: false, vatRate: 16, pricesIncludeVat: true },
@@ -173,6 +173,16 @@ function createService(db, opts) {
   }
   function addMovement(m) {
     mustOwn(m.branch_id);
+    // Second wall behind allocate(): a movement must name the same product and branch as its batch,
+    // and may never take a batch below zero. One mismatch here would put the wrong count on a product.
+    const q = round3(m.qty);
+    if (!Number.isFinite(q) || Math.abs(q) < EPS) throw new Error('Refused a stock movement of ' + m.qty + ' for ' + m.product_code + '.');
+    const b = db.get('SELECT product_code, branch_id FROM batches WHERE id=?', [m.batch_id]);
+    if (!b || b.product_code !== m.product_code || b.branch_id !== m.branch_id) throw new Error('Refused a stock movement: batch ' + m.batch_id + ' does not belong to ' + m.product_code + ' at this branch.');
+    if (q < 0) {
+      const left = db.get('SELECT ROUND(COALESCE(SUM(qty),0),3) AS q FROM movements WHERE batch_id=?', [m.batch_id]).q;
+      if (round3(left + q) < -EPS) throw new Error('Refused a stock movement: it would take ' + m.product_code + ' below zero.');
+    }
     db.run('INSERT INTO movements(id, at, branch_id, product_code, batch_id, qty, kind, ref_type, ref_id, user_id) VALUES (?,?,?,?,?,?,?,?,?,?)',
       [uuid(), m.at || now(), m.branch_id, m.product_code, m.batch_id, round3(m.qty), m.kind, m.ref_type || null, m.ref_id || null, m.user_id || null]);
   }
@@ -226,6 +236,7 @@ function createService(db, opts) {
       }
       if (p.receipt) p.receipt = cleanReceipt(p.receipt);
       if (p.look && p.look.theme !== undefined && ['light', 'dark', 'adaptable'].indexOf(p.look.theme) < 0) p.look = Object.assign({}, p.look, { theme: 'light' });
+      if (p.look && p.look.adaptMotion !== undefined && ['still', 'normal', 'liquid'].indexOf(p.look.adaptMotion) < 0) p.look = Object.assign({}, p.look, { adaptMotion: 'normal' });
       if (p.company) {
         p.company = Object.assign({}, p.company);
         if (p.company.logo !== undefined && p.company.logo !== getSettings().company.logo) {
@@ -541,13 +552,20 @@ function createService(db, opts) {
         p.active === false ? 0 : 1, now()];
       if (old) {
         db.run('UPDATE products SET name=?, variant=?, category=?, unit=?, barcode=?, price_cents=?, vat_class=?, reorder_level=?, reorder_qty=?, supplier=?, img=?, active=?, updated_at=? WHERE code=?', vals.concat([code]));
-        audit(actor, 'product.update', code, old.price_cents !== price ? { priceFrom: old.price_cents, priceTo: price } : null);
+        const after = db.get('SELECT * FROM products WHERE code=?', [code]);
+        const changed = {};
+        ['name', 'category', 'unit', 'barcode', 'price_cents', 'vat_class', 'reorder_level', 'supplier', 'active'].forEach(k => { if (String(old[k] == null ? '' : old[k]) !== String(after[k] == null ? '' : after[k])) changed[k] = [old[k], after[k]]; });
+        if (old.price_cents !== price) { changed.priceFrom = old.price_cents; changed.priceTo = price; }
+        audit(actor, 'product.update', code, Object.keys(changed).length ? changed : null);
       } else {
         if (APPROVERS.indexOf(actor.role) < 0 && price > 0) { /* accountants may add products; price is still recorded */ }
         db.run('INSERT INTO products(name, variant, category, unit, barcode, price_cents, vat_class, reorder_level, reorder_qty, supplier, img, active, updated_at, code, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', vals.concat([code, now()]));
         audit(actor, 'product.add', code, { price });
       }
-      if (wholesale !== null) db.run('UPDATE products SET wholesale_price_cents=? WHERE code=?', [wholesale, code]);
+      if (wholesale !== null) {
+        const was = db.get('SELECT wholesale_price_cents AS w FROM products WHERE code=?', [code]).w;
+        if (was !== wholesale) { db.run('UPDATE products SET wholesale_price_cents=? WHERE code=?', [wholesale, code]); if (old) audit(actor, 'product.update', code, { wholesale_price_cents: [was, wholesale] }); }
+      }
       if (Array.isArray(p.packs)) savePacks(actor, code, clean(p.unit, 20) || 'pcs', p.packs);
       return code;
     });
@@ -632,6 +650,108 @@ function createService(db, opts) {
       price: p.price_cents / 100, priceCents: p.price_cents, wholesalePriceCents: p.wholesale_price_cents || 0, vatClass: p.vat_class, reorderLevel: p.reorder_level, reorderQty: p.reorder_qty,
       supplier: p.supplier, img: p.img, active: !!p.active, stock: stock[p.code] || {}, batches: batchCount[p.code] || {}
     }));
+  }
+
+  /* ---------- the full story of one product: every movement, who, when, before and after ---------- */
+  const KIND_NAME = { opening: 'Opening stock', receive: 'Delivery received', sale: 'Sold', void: 'Sale voided, stock back', adjust: 'Stock count', transfer_out: 'Sent to another branch',
+    transfer_in: 'Received from another branch', transfer_return: 'Missing transfer stock put back', import: 'Imported', return: 'Returned by customer' };
+  function productHistory(code, opts) {
+    const p = productRow(code);
+    const o = opts || {};
+    const moves = db.all(`SELECT m.seq, m.at, m.kind, m.qty, m.ref_type, m.ref_id, m.branch_id, m.user_id, br.name AS branch, b.unit_cost_cents, u.name AS user
+      FROM movements m JOIN branches br ON br.id=m.branch_id JOIN batches b ON b.id=m.batch_id LEFT JOIN users u ON u.id=m.user_id
+      WHERE m.product_code=? ORDER BY m.seq`, [code]);
+    // One event per action: a sale that took two deliveries is still one sale.
+    const events = [];
+    moves.forEach(m => {
+      const last = events[events.length - 1];
+      if (last && last.kind === m.kind && last.refType === m.ref_type && last.refId === m.ref_id && last.branchId === m.branch_id && last.userId === m.user_id && last.at === m.at) {
+        last.change = round3(last.change + m.qty); last.costCents += Math.round(m.qty * m.unit_cost_cents); return;
+      }
+      events.push({ at: m.at, kind: m.kind, what: KIND_NAME[m.kind] || m.kind, change: round3(m.qty), refType: m.ref_type, refId: m.ref_id, branchId: m.branch_id, branch: m.branch, userId: m.user_id, user: m.user || '', costCents: Math.round(m.qty * m.unit_cost_cents) });
+    });
+    const bal = {}, shiftsBy = {};
+    const shiftAt = (branchId, at) => {
+      if (!shiftsBy[branchId]) shiftsBy[branchId] = db.all('SELECT s.number, s.opened_at, s.closed_at, u.name AS who FROM shifts s LEFT JOIN users u ON u.id=s.opened_by WHERE s.branch_id=? ORDER BY s.opened_at', [branchId]);
+      const sh = shiftsBy[branchId].filter(x => x.opened_at <= at && (!x.closed_at || x.closed_at > at)).pop();
+      return sh ? sh.number + ' (' + (sh.who || '') + ')' : '';
+    };
+    const num = (tbl, id) => { const r = id && db.get('SELECT number FROM ' + tbl + ' WHERE id=?', [id]); return r ? r.number : ''; };
+    events.forEach(e => {
+      e.before = bal[e.branchId] || 0;
+      e.after = bal[e.branchId] = round3(e.before + e.change);
+      e.total = round3(Object.keys(bal).reduce((t, k) => t + bal[k], 0));
+      e.shift = shiftAt(e.branchId, e.at);
+      if (e.refType === 'sale') {
+        const sl = db.all('SELECT l.qty, l.price_cents, l.total_cents, l.pack_name, l.pack_qty FROM sale_lines l WHERE l.sale_id=? AND l.product_code=?', [e.refId, code]);
+        e.ref = num('sales', e.refId);
+        if (e.kind === 'sale') e.detail = sl.map(l => (l.pack_name ? l.pack_qty + ' x ' + l.pack_name : l.qty + ' ' + p.unit) + ' for ' + M.format(l.total_cents)).join(', ');
+      } else if (e.refType === 'receipt') {
+        const r = db.get('SELECT number, supplier FROM receipts WHERE id=?', [e.refId]);
+        e.ref = r ? r.number : ''; e.detail = (r && r.supplier ? 'From ' + r.supplier : '') + (o.showCost === false ? '' : (r && r.supplier ? ', ' : '') + 'cost ' + M.format(Math.round(e.costCents / (e.change || 1))) + ' each');
+      } else if (e.refType === 'transfer') {
+        const t = db.get('SELECT t.number, fb.name AS f, tb.name AS tt FROM transfers t JOIN branches fb ON fb.id=t.from_branch JOIN branches tb ON tb.id=t.to_branch WHERE t.id=?', [e.refId]);
+        e.ref = t ? t.number : ''; e.detail = t ? t.f + ' to ' + t.tt : '';
+      } else if (e.refType === 'request') {
+        const r = db.get('SELECT r.number, r.reason, r.lines, u.name AS asker FROM requests r LEFT JOIN users u ON u.id=r.requested_by WHERE r.id=?', [e.refId]);
+        if (r) {
+          const l = (JSON.parse(r.lines || '[]') || []).find(x => x.code === code);
+          e.ref = r.number;
+          e.detail = (l && l.to !== undefined ? 'Counted ' + l.to + ' when the system said ' + l.from + '. ' : '') + (r.asker && r.asker !== e.user ? 'Asked by ' + r.asker + '. ' : '') + (r.reason ? 'Reason: ' + r.reason : '');
+        }
+      }
+      delete e.refId; delete e.userId; delete e.branchId; delete e.costCents;
+    });
+    // Changes to the product itself (price, name, packs...), from the activity record.
+    const FIELD = { name: 'Name', category: 'Category', unit: 'Unit', barcode: 'Barcode', price_cents: 'Price', wholesale_price_cents: 'Wholesale price', vat_class: 'VAT', reorder_level: 'Reorder level', supplier: 'Supplier', active: 'Available' };
+    const show = (k, v) => /_cents$/.test(k) ? M.format(v || 0) : k === 'active' ? (v ? 'yes' : 'no') : (v == null || v === '' ? 'none' : String(v));
+    const changes = db.all("SELECT a.at, a.action, a.detail, u.name AS user FROM audit a LEFT JOIN users u ON u.id=a.user_id WHERE a.ref=? AND a.action LIKE 'product.%' ORDER BY a.seq", [code]).map(a => {
+      const d = a.detail ? JSON.parse(a.detail) : {};
+      let detail = '';
+      if (a.action === 'product.add') detail = 'Product added at ' + M.format(d.price || 0);
+      else if (a.action === 'product.packs') detail = 'Packs set to ' + ((d.packs || []).join(', ') || 'none');
+      else detail = Object.keys(d).filter(k => FIELD[k]).map(k => FIELD[k] + ': ' + show(k, d[k][0]) + ' to ' + show(k, d[k][1])).join('; ') || 'Saved, nothing changed';
+      return { at: a.at, kind: 'change', what: 'Product details changed', user: a.user || '', detail };
+    });
+    let all = events.concat(changes).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+    if (o.branchId) all = all.filter(e => e.kind === 'change' || e.branch === (db.get('SELECT name FROM branches WHERE id=?', [o.branchId]) || {}).name);
+    return { code: p.code, name: p.name, unit: p.unit, onHand: Object.assign({}, bal), events: all.reverse() };
+  }
+
+  /* ---------- number check: every stored figure is compared with the records it comes from ---------- */
+  function checkNumbers() {
+    const problems = [];
+    const add = (what, rows) => rows.forEach(r => problems.push(what + ': ' + JSON.stringify(r)));
+    add('Movement on the wrong product or branch', db.all('SELECT m.id, m.product_code, b.product_code AS batch_product FROM movements m JOIN batches b ON b.id=m.batch_id WHERE m.product_code<>b.product_code OR m.branch_id<>b.branch_id LIMIT 20'));
+    add('Batch below zero', db.all(`SELECT batch_id, ROUND(SUM(qty),3) AS q FROM movements GROUP BY batch_id HAVING SUM(qty) < -${EPS} LIMIT 20`));
+    add('Sale lines and stock taken differ', db.all(`SELECT s.number, l.product_code, l.q AS sold, COALESCE(m.q,0) AS taken FROM sales s
+      JOIN (SELECT sale_id, product_code, ROUND(SUM(qty),3) AS q FROM sale_lines GROUP BY sale_id, product_code) l ON l.sale_id=s.id
+      LEFT JOIN (SELECT ref_id, product_code, ROUND(-SUM(qty),3) AS q FROM movements WHERE ref_type='sale' AND kind='sale' GROUP BY ref_id, product_code) m ON m.ref_id=s.id AND m.product_code=l.product_code
+      WHERE ABS(l.q - COALESCE(m.q,0)) > ${EPS} LIMIT 20`));
+    add('Stock taken for a product not on the sale', db.all(`SELECT m.ref_id, m.product_code FROM movements m WHERE m.ref_type='sale' AND m.kind='sale'
+      AND NOT EXISTS (SELECT 1 FROM sale_lines l WHERE l.sale_id=m.ref_id AND l.product_code=m.product_code) LIMIT 20`));
+    add('Voided sale not fully put back', db.all(`SELECT s.number, ROUND(SUM(m.qty),3) AS net FROM sales s JOIN movements m ON m.ref_type='sale' AND m.ref_id=s.id AND m.kind IN ('sale','void')
+      WHERE s.status='voided' GROUP BY s.id HAVING ABS(SUM(m.qty)) > ${EPS} LIMIT 20`));
+    add('Sale voided after a return', db.all("SELECT s.number FROM sales s WHERE s.status='voided' AND EXISTS (SELECT 1 FROM returns r WHERE r.sale_id=s.id) LIMIT 20"));
+    add('Returned items and stock back differ', db.all(`SELECT r.sale_id, r.product_code, r.q AS returned, COALESCE(m.q,0) AS back FROM
+      (SELECT rt.sale_id, rl.product_code, ROUND(SUM(rl.qty),3) AS q FROM return_lines rl JOIN returns rt ON rt.id=rl.return_id GROUP BY rt.sale_id, rl.product_code) r
+      LEFT JOIN (SELECT ref_id, product_code, ROUND(SUM(qty),3) AS q FROM movements WHERE ref_type='sale' AND kind='return' GROUP BY ref_id, product_code) m ON m.ref_id=r.sale_id AND m.product_code=r.product_code
+      WHERE ABS(r.q - COALESCE(m.q,0)) > ${EPS} LIMIT 20`));
+    add('More returned than sold', db.all(`SELECT l.sale_id, l.line_no FROM sale_lines l JOIN (SELECT rt.sale_id, rl.sale_line_no, SUM(rl.qty) AS q FROM return_lines rl JOIN returns rt ON rt.id=rl.return_id GROUP BY rt.sale_id, rl.sale_line_no) x
+      ON x.sale_id=l.sale_id AND x.sale_line_no=l.line_no WHERE x.q > l.qty + ${EPS} LIMIT 20`));
+    add('Sale total is not the sum of its lines', db.all(`SELECT s.number, s.total_cents, x.t FROM sales s JOIN (SELECT sale_id, SUM(total_cents) AS t, SUM(discount_cents) AS d FROM sale_lines GROUP BY sale_id) x ON x.sale_id=s.id
+      WHERE s.total_cents<>x.t OR s.discount_cents<>x.d LIMIT 20`));
+    add('Payments do not add up to the sale total', db.all(`SELECT s.number, s.total_cents, x.p FROM sales s JOIN (SELECT sale_id, SUM(amount_cents) AS p FROM sale_payments GROUP BY sale_id) x ON x.sale_id=s.id
+      WHERE s.total_cents<>x.p AND s.total_cents>0 LIMIT 20`));
+    add('Transfer sent and stock taken differ', db.all(`SELECT t.number, tl.product_code FROM transfer_lines tl JOIN transfers t ON t.id=tl.transfer_id
+      WHERE ABS(tl.qty_sent + COALESCE((SELECT SUM(m.qty) FROM movements m WHERE m.ref_type='transfer' AND m.ref_id=t.id AND m.kind='transfer_out' AND m.batch_id=tl.source_batch_id),0)) > ${EPS}
+      AND (SELECT COUNT(*) FROM transfer_lines t2 WHERE t2.transfer_id=tl.transfer_id AND t2.source_batch_id=tl.source_batch_id)=1 LIMIT 20`));
+    add('Transfer received and stock added differ', db.all(`SELECT t.number, x.got, COALESCE(m.q,0) AS added FROM transfers t
+      JOIN (SELECT transfer_id, ROUND(SUM(COALESCE(qty_received,0)),3) AS got FROM transfer_lines GROUP BY transfer_id) x ON x.transfer_id=t.id
+      LEFT JOIN (SELECT ref_id, ROUND(SUM(qty),3) AS q FROM movements WHERE ref_type='transfer' AND kind='transfer_in' GROUP BY ref_id) m ON m.ref_id=t.id
+      WHERE t.status<>'in_transit' AND ABS(x.got - COALESCE(m.q,0)) > ${EPS} LIMIT 20`));
+    const counts = db.get('SELECT (SELECT COUNT(*) FROM movements) AS movements, (SELECT COUNT(*) FROM sales) AS sales, (SELECT COUNT(*) FROM products) AS products');
+    return { ok: problems.length === 0, problems, checkedAt: now(), counts };
   }
 
   function productDetail(code) {
@@ -1026,6 +1146,8 @@ function createService(db, opts) {
     if (!sale) fail('Unknown sale.');
     if (sale.status === 'voided') fail('This sale is already voided.');
     if (db.get("SELECT 1 AS x FROM requests WHERE kind='void' AND status='pending' AND lines LIKE ?", ['%"' + sale.id + '"%'])) fail('A void for this sale is already waiting for approval.');
+    if (db.get('SELECT 1 AS x FROM returns WHERE sale_id=?', [sale.id]) || db.get("SELECT 1 AS x FROM requests WHERE kind='return' AND status='pending' AND lines LIKE ?", ['%"' + sale.id + '"%']))
+      fail('Items on this sale were already returned (or a return is waiting), so it cannot be voided. Return the other items instead.');
     const reason = clean(input.reason, 300);
     if (!reason) fail('Please say why the sale is being voided.');
     return db.tx(() => {
@@ -1130,6 +1252,7 @@ function createService(db, opts) {
     const saleId = r.lines[0].saleId;
     const sale = db.get('SELECT * FROM sales WHERE id=?', [saleId]);
     if (!sale || sale.status === 'voided') fail('This sale is already voided.');
+    if (db.get('SELECT 1 AS x FROM returns WHERE sale_id=?', [saleId])) fail('Items on this sale were already returned, so it cannot be voided.');
     db.all("SELECT * FROM movements WHERE ref_type='sale' AND ref_id=? AND kind='sale'", [saleId]).forEach(m =>
       addMovement({ at, branch_id: m.branch_id, product_code: m.product_code, batch_id: m.batch_id, qty: -m.qty, kind: 'void', ref_type: 'sale', ref_id: saleId, user_id: actor.id }));
     db.run("UPDATE sales SET status='voided', voided_at=?, voided_by=?, void_request_id=? WHERE id=?", [at, actor.id, r.id, saleId]);
@@ -1407,6 +1530,7 @@ function createService(db, opts) {
     need(actor, ROLES, 'ask for a return');
     const sale = getSale(input.saleId);
     if (sale.status !== 'complete') fail('This sale was voided.');
+    if (db.get("SELECT 1 AS x FROM requests WHERE kind='void' AND status='pending' AND lines LIKE ?", ['%"' + sale.id + '"%'])) fail('A void for this sale is waiting for approval. Settle that first.');
     const method = input.refundMethod || 'cash';
     if (['cash', 'mpesa', 'card', 'bank', 'credit'].indexOf(method) < 0) fail('Choose how the money goes back.');
     if (method === 'credit' && !sale.customer_id) fail('Only a sale to a saved customer can be refunded to their account.');
@@ -1576,6 +1700,7 @@ function createService(db, opts) {
     upsertProduct, listProducts, productDetail, addSupplier, listSuppliers,
     openBatches, onHand, addOpeningStock,
     createPO, listPOs, cancelPO, receiveGoods,
+    productHistory, checkNumbers,
     quote, completeSale, getSale, listSales, saveQuote, getQuote, listQuotes, cancelQuote, packsOf,
     takeOverShift, staffOverview,
     listCustomers, saveCustomer, customerStatement, receiveCustomerPayment, customerBalance,

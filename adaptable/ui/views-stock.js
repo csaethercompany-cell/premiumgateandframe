@@ -78,9 +78,49 @@
         d.batches.map(b => '<tr><td>' + A.esc(b.branch) + '</td><td>' + A.date(b.received_at) + '</td><td class="num">' + A.qty(b.remaining) + '</td>' + (manager ? '<td class="num">' + A.money(b.unit_cost_cents) + '</td>' : '') +
           '<td class="small">' + (b.expires_on ? A.esc(b.expires_on) + (b.expires_on < A.today() ? ' <span class="pill out">Expired</span>' : '') : '') + '</td>' +
           '<td class="small">' + A.esc(b.supplier || ({ opening: 'Opening stock', adjustment: 'Stock count', transfer: 'Transfer', receipt: 'Delivery', import: 'Import' })[b.source] || '') + '</td></tr>').join('') + '</table>' : '<p class="muted">No stock.</p>') +
-      '<h3 style="margin-top:20px">History</h3><table class="t small"><tr><th>When</th><th>What</th><th>Branch</th><th class="num">Qty</th><th>By</th></tr>' +
-      d.history.map(h => '<tr><td>' + A.time(h.at) + '</td><td>' + (KIND[h.kind] || h.kind) + '</td><td>' + A.esc(h.branch) + '</td><td class="num ' + (h.qty < 0 ? 'change-neg' : 'change-pos') + '">' + (h.qty > 0 ? '+' : '') + A.qty(h.qty) + '</td><td>' + A.esc(h.user || '') + '</td></tr>').join('') + '</table>');
+      '<div class="row" style="margin-top:20px"><h3 class="grow" style="margin:0">History</h3><button class="btn small primary" data-fullhist>See the full history</button></div>' +
+      '<p class="small muted">Every change to this product, newest first: who, when, and the count before and after.</p><div id="hist-mini"><div class="spinner"></div></div>');
+    const dr = A.$('#drawer');
+    dr.querySelector('[data-fullhist]').onclick = () => A.productHistory(code);
+    const h = await A.try('productHistory', { code }); if (!h) return;
+    const mini = dr.querySelector('#hist-mini'); if (!mini) return;
+    mini.innerHTML = histTable(h.events.slice(0, 12), h.unit, true);
+    if (A.reveal) A.reveal(mini);
   }
+  void KIND;
+
+  /* ---------- the full story of a product ---------- */
+  function histTable(events, unit, compact) {
+    if (!events.length) return '<p class="muted">Nothing has happened to this product yet.</p>';
+    return '<table class="t small hist"><tr><th>When</th><th>What</th>' + (compact ? '' : '<th>Branch</th>') + '<th class="num">Change</th><th class="num">' + (compact ? 'After' : 'Before → after') + '</th><th>By</th>' + (compact ? '' : '<th>Shift</th><th>Record</th><th>Details</th>') + '</tr>' +
+      events.map(e => e.kind === 'change'
+        ? '<tr class="hist-change"><td>' + A.time(e.at) + '</td><td>' + A.esc(e.what) + '</td>' + (compact ? '<td colspan="2" class="small">' + A.esc(e.detail) + '</td>' : '<td></td><td></td><td></td>') + '<td>' + A.esc(e.user) + '</td>' + (compact ? '' : '<td></td><td></td><td>' + A.esc(e.detail) + '</td>') + '</tr>'
+        : '<tr><td>' + A.time(e.at) + '</td><td>' + A.esc(e.what) + '</td>' + (compact ? '' : '<td>' + A.esc(e.branch) + '</td>') +
+          '<td class="num ' + (e.change < 0 ? 'change-neg' : 'change-pos') + '">' + (e.change > 0 ? '+' : '') + A.qty(e.change) + '</td>' +
+          '<td class="num">' + (compact ? '<b>' + A.qty(e.after) + '</b>' : A.qty(e.before) + ' → <b>' + A.qty(e.after) + '</b>') + '</td><td>' + A.esc(e.user) + '</td>' +
+          (compact ? '' : '<td class="small">' + A.esc(e.shift || '') + '</td><td class="small">' + A.esc(e.ref || '') + '</td><td class="small">' + A.esc(e.detail || '') + '</td>') + '</tr>').join('') + '</table>';
+  }
+  A.productHistory = async function (code) {
+    const h = await A.try('productHistory', { code }); if (!h) return;
+    A.closeDrawer();
+    let br = '';
+    const m = A.modal('<div class="mh"><h2>' + A.esc(h.name) + ': full history</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="small muted">Every delivery, sale, return, count, transfer and change to this product, newest first, with the count before and after at that branch. Stock is only ever changed by one of these records; nothing changes on its own.</p>' +
+      '<div class="row" style="margin-bottom:10px"><select id="hb" style="width:auto"><option value="">All branches</option>' + A.state.branches.map(b => '<option value="' + A.esc(b.name) + '">' + A.esc(b.name) + '</option>').join('') + '</select>' +
+      '<span class="grow small muted">' + A.state.branches.map(b => A.esc(b.name) + ': <b>' + A.qty(h.onHand[b.id] || 0) + ' ' + A.esc(h.unit) + '</b>').join(' · ') + '</span>' +
+      '<button class="btn small" id="hcsv">Download for Excel</button></div><div id="hbody" style="max-height:62vh;overflow:auto"></div>', { wide: true });
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    const rows = () => h.events.filter(e => !br || e.kind === 'change' || e.branch === br);
+    const draw = () => { A.$('#hbody').innerHTML = histTable(rows(), h.unit, false); if (A.reveal) A.reveal(A.$('#hbody')); };
+    A.$('#hb').onchange = e => { br = e.target.value; draw(); };
+    A.$('#hcsv').onclick = () => {
+      const esc = c => { let v = String(c == null ? '' : c); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+      const text = [['Date and time', 'What', 'Branch', 'Change', 'Before', 'After', 'By', 'Shift', 'Record', 'Details']].concat(rows().slice().reverse().map(e =>
+        [new Date(e.at).toLocaleString('en-KE'), e.what, e.branch || '', e.kind === 'change' ? '' : e.change, e.kind === 'change' ? '' : e.before, e.kind === 'change' ? '' : e.after, e.user, e.shift || '', e.ref || '', e.detail || ''])).map(r => r.map(esc).join(',')).join('\r\n');
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/csv' })); a.download = h.code + '-history.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    };
+    draw();
+  };
 
   function countStock(products) {
     const ed = lineEditor(products, [{ label: 'System says', show: p => A.qty(p.stock[A.branchId()] || 0) }, { label: 'Counted', key: 'counted' }]);

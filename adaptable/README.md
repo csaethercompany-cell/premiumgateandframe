@@ -173,3 +173,13 @@ QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.
 - Buying in packs: orders and direct deliveries take a "Counted in" choice; 3 boxes of 100 at KSh 300 a box become 300 pieces at KSh 3 each.
 - Selling in packs: sale_lines keep the stock quantity in qty plus pack_name and pack_qty; the receipt prints "2 Box of 100 x 450.00".
 - Quotations (tables quotes, quote_lines): made from the till with Quote, printed on the receipt printer, listed under Quotations. No stock moves. Sell this fills the till; while the quotation is valid its prices are kept even if prices rose, after that it sells at today's prices. A quotation is sold once; one the customer turned down is cancelled.
+
+## Exact numbers 0.13
+
+- Audit fix: a sale that had items returned could still be voided, which put that stock (and money) back twice. Now refused, both when asking and when the void is carried out, and a return cannot be asked while a void waits.
+- Second wall in addMovement: a stock record must name the same product and branch as its delivery batch, may not take a batch below zero, and must be a real non-zero number.
+- Database guards (schema v8 triggers): stock records and sold lines can never be edited or deleted; batches keep product, branch and cost. Writing identical values (the cloud copy) still works.
+- test/numbers.test.js: 2,500 seeded random actions (sales in units and packs, oversells, returns, voids, counts, transfers with shortfalls, deliveries, quotations) checked against a separate model; every product at every branch is compared after every action. Then the number check must be clean.
+- Number check (Reports > Number check, checkNumbers()): compares every count with its records, sale totals with lines and payments, returns and transfers with the stock they moved.
+- Product history (Stock > product > See the full history, productHistory()): every event with who, when, branch, change, before and after, shift, record number and details, plus product changes (price, name, packs) before and after; download for Excel. Buying prices hidden from cashiers.
+- Report motion per look (html data-fx): Professional = quick precise rows, a scan line under each total, crisp bars; Liquid = rows float up, a band of light over each total, bars fill like liquid; Normal = gentle; Adaptable lets the company pick Still, Normal or Liquid (look.adaptMotion). Daily chart now stops at today and has a 7-day average line. All one-shot, transform/opacity/clip only.

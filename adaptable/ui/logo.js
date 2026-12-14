@@ -94,6 +94,10 @@
     A.lookState.mode = eff.mode; A.lookState.motion = eff.motion;
     root.dataset.mode = eff.mode;
     root.dataset.motion = A.motionOn() ? 'on' : 'off';
+    // How figures appear: each look has its own style; Adaptable lets the company pick Still, Normal or Liquid.
+    A.lookState.fx = !eff.motion ? 'still' : l.theme === 'adaptable' ? (['still', 'normal', 'liquid'].indexOf(l.adaptMotion) >= 0 ? l.adaptMotion : 'normal')
+      : eff.mode === 'professional' ? 'pro' : eff.mode === 'liquid' ? 'liquid' : 'normal';
+    root.dataset.fx = A.lookState.fx;
     // Light (the default), Dark, or Adaptable: every surface tinted from the company colour.
     const adapt = l.theme === 'adaptable' ? adaptable(l) : null;
     ADAPT_VARS.forEach(k => root.style.removeProperty(k));

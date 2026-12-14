@@ -32,6 +32,8 @@ const SIGNED_IN = {
   resetTour: (s, a) => s.resetTour(a),
   listProducts: (s, a, x) => s.listProducts(x),
   productDetail: (s, a, x) => s.productDetail(x && x.code),
+  productHistory: (s, a, x) => s.productHistory(x && x.code, { showCost: ['owner', 'admin', 'accountant'].indexOf(a.role) >= 0 }),
+  checkNumbers: (s, a) => { needRole(a, ['owner', 'admin', 'accountant'], 'run the number check'); return s.checkNumbers(); },
   upsertProduct: (s, a, x) => s.upsertProduct(a, x),
   listSuppliers: s => s.listSuppliers(),
   addSupplier: (s, a, x) => s.addSupplier(a, x),

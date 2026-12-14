@@ -33,8 +33,9 @@
       (P ? kpi('Stock value at buying price', A.money(valTotal)) : '') + '</div>' +
       '<p class="small muted">' + (P ? 'Cost of goods uses the real buying price of each delivery the stock came from.' : 'Profit and buying prices are hidden, so this view can be shared.') + '</p>' +
       salesChart(sales, r) +
-      '<div class="tabs" id="rtabs"><button data-t="sales" class="on">Sales</button><button data-t="stock">Stock value</button><button data-t="transit">On the way</button><button data-t="exp">Expenses</button><button data-t="shifts">Shifts (Z reports)</button>' + (A.usesExpiry() || expiring.length ? '<button data-t="expiry">Expiring' + (expiring.length ? ' (' + expiring.length + ')' : '') + '</button>' : '') + '</div><div id="rbody"></div>';
+      '<div class="tabs" id="rtabs"><button data-t="sales" class="on">Sales</button><button data-t="stock">Stock value</button><button data-t="transit">On the way</button><button data-t="exp">Expenses</button><button data-t="shifts">Shifts (Z reports)</button><button data-t="check">Number check</button>' + (A.usesExpiry() || expiring.length ? '<button data-t="expiry">Expiring' + (expiring.length ? ' (' + expiring.length + ')' : '') + '</button>' : '') + '</div><div id="rbody"></div>';
     const bodies = {
+      check: () => '<div id="chk"><div class="spinner"></div></div>',
       shifts: () => '<p class="small muted">Every shift, newest first. Click a closed shift to see or print its Z report again.</p><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Shift</th><th>Opened</th><th>Closed</th><th class="num">Sales</th><th class="num">Cash expected</th><th class="num">Counted</th><th class="num">Difference</th></tr>' +
         (shifts.map(s => '<tr' + (s.report ? ' class="click" data-z="' + s.id + '"' : '') + '><td>' + A.esc(s.number) + '</td><td class="small">' + A.time(s.openedAt) + '</td><td class="small">' + (s.closedAt ? A.time(s.closedAt) : '<span class="pill ok">Open</span>') + '</td>' +
           (s.report ? '<td class="num">' + A.money(s.report.totalCents) + '</td><td class="num">' + A.money(s.report.expectedCashCents) + '</td><td class="num">' + A.money(s.report.countedCashCents) + '</td><td class="num ' + (s.report.varianceCents ? 'bad' : 'good') + '">' + A.money(s.report.varianceCents) + '</td>' : '<td colspan="4"></td>') + '</tr>').join('') ||
@@ -63,6 +64,7 @@
       const xv = A.$('#xv'); if (xv) xv.onclick = () => download('stock-value.csv', csv([['Product', 'Branch', 'Quantity'].concat(P ? ['Value KSh'] : [])].concat(valRows.map(v => [v.name, v.branch, v.qty].concat(P ? [(v.value_cents / 100).toFixed(2)] : [])))));
       A.$$('[data-sale]').forEach(r => r.onclick = async () => { const s = await A.try('getSale', { id: r.dataset.sale }); if (s) A.showReceipt(s, false); });
       A.$$('[data-z]').forEach(r => r.onclick = () => A.showZ(shifts.find(s => s.id === r.dataset.z).report, false));
+      if (t === 'check') numberCheck(A.$('#chk'));
       const ea = A.$('#eadd'); if (ea) ea.onclick = async () => { if (await A.try('addExpense', { category: A.$('#ec').value, amount: A.$('#ea').value, date: A.$('#ed').value, branchId: A.$('#eb').value || null, note: A.$('#en').value }) !== null) { A.toast('Expense saved.', 'ok'); A.go('reports'); } };
     }
     let fresh = true;   // the first tab is revealed with the whole screen
@@ -75,19 +77,35 @@
     tab('sales');
   };
 
+  /* Every stored figure compared with the records behind it: stock with its deliveries and sales,
+   * sale totals with their lines and payments, returns and transfers with the stock they moved. */
+  async function numberCheck(el) {
+    const r = await A.try('checkNumbers'); if (!r || !el.isConnected) return;
+    el.innerHTML = r.ok
+      ? '<div class="card check-ok"><div class="check-badge">' + A.icon('check', 30) + '</div><div><h3 style="margin:0 0 4px">All numbers agree</h3><p class="small muted" style="margin:0">Checked just now: ' + r.counts.products + ' products, ' + r.counts.sales + ' sales and ' + r.counts.movements +
+        ' stock records. Every count equals its deliveries, sales, returns, counts and transfers; every sale equals its lines and payments; nothing was edited or deleted.</p></div></div>'
+      : '<div class="card check-bad"><h3 style="margin:0 0 6px" class="bad">' + r.problems.length + ' problem' + (r.problems.length === 1 ? '' : 's') + ' found</h3><p class="small">Nothing has been changed. Send this list to Liquid support.</p><pre class="small" style="white-space:pre-wrap">' + A.esc(r.problems.join('\n')) + '</pre></div>';
+  }
+
   /* Money taken each day of the period, as bars (at most the last 31 days shown). */
   function salesChart(sales, r) {
     if (!r.from || !r.to) return '';
     const key = t => { const x = new Date(t); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
     const byDay = {};
     sales.forEach(s => { if (s.status === 'voided') return; const k = key(s.at); byDay[k] = (byDay[k] || 0) + s.total_cents; });
-    const days = [], end = new Date(r.to).getTime();
+    const t = new Date(), days = [], end = Math.min(new Date(r.to).getTime(), new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1).getTime()); // days to come are not drawn
     for (let d = new Date(r.from); d.getTime() < end && days.length < 400; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) days.push(key(d));
     const shown = days.slice(-31);
     if (shown.length < 2) return '';
     const max = Math.max.apply(null, shown.map(x => byDay[x] || 0)) || 1;
-    return '<div class="card chart-card" style="margin-bottom:16px"><div class="row"><h3 style="margin:0">Money taken each day</h3><span class="small muted">' + A.esc(shown[0]) + ' to ' + A.esc(shown[shown.length - 1]) + '</span></div>' +
-      '<div class="bars">' + shown.map(x => { const v = byDay[x] || 0; return '<div class="col" title="' + A.esc(x) + ': ' + A.money(v) + '"><div class="bar' + (v ? '' : ' zero') + '" style="height:' + Math.max(2, Math.round(v / max * 100)) + '%"></div><span class="d">' + x.slice(8) + '</span></div>'; }).join('') + '</div></div>';
+    // The average of the 7 days up to each day, as a line over the bars, so the direction is easy to read.
+    const avg = shown.map((x, i) => { const w = days.slice(Math.max(0, days.indexOf(x) - 6), days.indexOf(x) + 1); return w.reduce((t, k) => t + (byDay[k] || 0), 0) / w.length; });
+    const pts = avg.map((v, i) => ((i + 0.5) / shown.length * 100).toFixed(2) + ',' + (100 - Math.max(1, v / max * 100)).toFixed(2));
+    const total = shown.reduce((t, x) => t + (byDay[x] || 0), 0);
+    return '<div class="card chart-card" style="margin-bottom:16px"><div class="row"><h3 style="margin:0">Money taken each day</h3><span class="small muted"><span class="legend-line"></span> 7-day average · ' + A.esc(shown[0]) + ' to ' + A.esc(shown[shown.length - 1]) + '</span></div>' +
+      '<div class="chart-hud"><span class="hud-l small muted">Best day</span><b class="kpi-inline">' + A.money(max === 1 && !total ? 0 : max) + '</b><span class="hud-l small muted">Average a day</span><b class="kpi-inline">' + A.money(Math.round(total / shown.length / 100) * 100) + '</b></div>' +
+      '<div class="chart-area"><svg class="trend" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="' + pts.join(' ') + '"/></svg>' +
+      '<div class="bars">' + shown.map(x => { const v = byDay[x] || 0; return '<div class="col" title="' + A.esc(x) + ': ' + A.money(v) + '"><div class="bar' + (v ? '' : ' zero') + '" style="height:' + Math.max(2, Math.round(v / max * 100)) + '%"></div><span class="d">' + x.slice(8) + '</span></div>'; }).join('') + '</div></div></div>';
   }
 
   /* ================= SETTINGS ================= */
@@ -156,7 +174,9 @@
             '<div id="sugg" class="swatches" style="margin-top:10px"></div>' +
             '<div class="row" style="margin-top:10px"><label class="row small"><input type="color" id="c1" value="' + l.primary + '"> Main colour</label><label class="row small"><input type="color" id="c2" value="' + l.accent + '"> Second colour</label></div></div>' +
           '<div><div class="eyebrow" style="margin-bottom:8px">Light, dark or adaptable</div><div class="seg" data-k="theme">' + [['light', 'Light'], ['dark', 'Dark'], ['adaptable', 'Adaptable']].map(o => '<button data-v="' + o[0] + '" class="' + ((l.theme || 'light') === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>' +
-            '<p class="small muted" style="margin:6px 0 0">Adaptable paints the whole app in your company colours: a deep colour gives a rich tinted room, a light colour a soft tinted one.</p></div>' +
+            '<p class="small muted" style="margin:6px 0 0">Adaptable paints the whole app in your company colours: a deep colour gives a rich tinted room, a light colour a soft tinted one.</p>' +
+            ((l.theme || 'light') === 'adaptable' ? '<div class="eyebrow" style="margin:12px 0 8px">Motion with Adaptable</div><div class="seg" data-k="adaptMotion">' + [['still', 'Still'], ['normal', 'Normal'], ['liquid', 'Liquid']].map(o => '<button data-v="' + o[0] + '" class="' + ((l.adaptMotion || 'normal') === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>' +
+              '<p class="small muted" style="margin:6px 0 0">' + ({ still: 'Nothing moves: figures and tables appear at once.', normal: 'Gentle: rows slide in, totals count up, bars grow.', liquid: 'Fuller and glassy: figures flow in with light, bars fill like liquid.' })[l.adaptMotion || 'normal'] + '</p>' : '') + '</div>' +
           '<div><div class="eyebrow" style="margin-bottom:8px">Look for everyone</div><div class="modes">' + A.MODE_INFO.map(x => '<button class="mode-card' + ((l.mode || 'normal') === x[0] ? ' on' : '') + '" data-lmode="' + x[0] + '"><span class="mode-prev" data-prev="' + x[0] + '"></span><b>' + x[1] + '</b><span class="small muted">' + x[2] + '</span></button>').join('') + '</div>' +
           '<label class="switch" style="margin-top:6px"><input type="checkbox" id="lk-lock"' + (l.lockMode ? ' checked' : '') + '><i></i> Same look for everyone (staff cannot change it)</label></div>' +
           '<div><div class="eyebrow" style="margin-bottom:8px">Light on the Liquid logo</div><div class="seg" id="glowSeg">' + GLOW.map(g => '<button data-g="' + g[0] + '" class="' + (l.glow === g[0] ? 'on' : '') + '">' + g[1] + '</button>').join('') + '</div>' +

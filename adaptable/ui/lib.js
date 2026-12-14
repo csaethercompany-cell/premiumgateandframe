@@ -205,13 +205,13 @@
 (function () {
   const A = window.A;
   const ROWS = 14;
-  function countUp(el) {
+  function countUp(el, dur) {
     const final = el.textContent.trim();
     const m = /^(\D*?)(-?[\d,]+(?:\.(\d+))?)(\D*)$/.exec(final);
     if (!m) return;
     const target = parseFloat(m[2].replace(/,/g, '')), dec = m[3] ? m[3].length : 0;
     if (!isFinite(target) || target === 0) return;
-    const t0 = performance.now(), dur = 650;
+    const t0 = performance.now();
     const fmt = v => m[1] + v.toLocaleString('en-KE', { minimumFractionDigits: dec, maximumFractionDigits: dec }) + m[4];
     const tick = now => {
       if (!el.isConnected) return;
@@ -221,14 +221,19 @@
     };
     requestAnimationFrame(tick);
   }
+  /* Styles: 'pro' precise and quick, 'normal' gentle, 'liquid' fuller and glassy, 'still' nothing moves. */
+  const FX = { pro: { count: 520, rows: 18 }, normal: { count: 650, rows: ROWS }, liquid: { count: 900, rows: ROWS } };
   A.reveal = function (root) {
-    if (!root || !A.motionOn || !A.motionOn()) return;
+    const fx = FX[A.lookState && A.lookState.fx];
+    if (!root || !fx) return;
     let i = 0;
     root.querySelectorAll('table.t tr').forEach(tr => {
-      if (tr.querySelector('th') || i >= ROWS) return;
+      if (tr.querySelector('th') || i >= fx.rows) return;
       tr.classList.add('rv'); tr.style.setProperty('--i', i++);
     });
-    root.querySelectorAll('.kpi .v').forEach(countUp);
+    root.querySelectorAll('.kpi').forEach((k, n) => { k.classList.remove('rv-kpi'); void k.offsetWidth; k.classList.add('rv-kpi'); k.style.setProperty('--i', n); });
+    root.querySelectorAll('.kpi .v').forEach(v => countUp(v, fx.count));
+    root.querySelectorAll('.chart-card').forEach(c => { c.classList.remove('rv-chart'); void c.offsetWidth; c.classList.add('rv-chart'); });
     root.querySelectorAll('.bars .bar').forEach((b, n) => { b.classList.add('rv-bar'); b.style.setProperty('--i', n); });
   };
 })();
