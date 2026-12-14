@@ -30,7 +30,8 @@
     purchases: 'Orders to suppliers and deliveries received. Each delivery is kept as its own batch with its own buying price.',
     transfers: 'Stock moving between your branches. The branch that receives it counts and confirms what arrived.',
     approvals: 'Stock changes waiting for an admin. Nothing changes until an admin approves.',
-    reports: 'Sales, profit, stock value, expenses and stock that is on the road. Download any of it for your accountant.',
+    expenses: 'Money the business pays out: rent, lunch, fuel, transport, commission. Staff ask, a manager pays and types the M-Pesa code.',
+    reports: 'Sales, profit, stock value, the day sheet for each branch, and stock that is on the road. Download any of it for your accountant.',
     settings: 'Your business details, colours, receipt, VAT, payments, staff, branches, cloud and backups.'
   };
   const PAY_TIPS = {
@@ -101,7 +102,10 @@
     ['confirm received', 'Saves what arrived and adds it to this branch’s stock.'],
     ['ask to void', 'Ask an admin to cancel this sale. Stock comes back only after approval.'],
     ['add licence', 'Paste the licence code you received.'],
-    ['add expense', 'Record a cost such as rent, transport or electricity.'],
+    ['record an expense', 'Record money the business paid out, with how it was paid and the M-Pesa code.'],
+    ['ask to pay', 'Ask a manager to pay something for the shop. Nothing counts until it is paid.'],
+    ['copy for whatsapp', 'Copies the day sheet as text, ready to paste into WhatsApp.'],
+    ['mark as paid', 'Saves that this was paid, how, and the code.'],
     ['add branch', 'Add another shop or store.'],
     ['add another branch', 'Add another shop or store.'],
     ['move stock between branches', 'Ask to send stock to another branch. An admin approves, then the other branch confirms.'],
@@ -280,10 +284,16 @@
       good: ['Admins can also approve from the owner website or from the email link.', 'Approved changes from another branch are made by that branch’s computer at its next sync.'],
       nudge: 'Each card is one request. Press Approve to make the change, or Reject to refuse it.'
     },
+    expenses: {
+      what: 'Every payment the business makes that is not for stock: rent, salaries, lunch, fuel, transport, commission, materials for a job.',
+      steps: ['Press Record an expense, choose the category, type the amount and how it was paid, and the M-Pesa or bank code.', 'Choose the branch it belongs to, or All branches for a shared cost like the owner\u2019s fuel. Add the site (for example Mwihoko) for job costs.', 'Staff who need money press Ask to pay. It waits under Waiting to be paid until a manager presses Pay.', 'Month totals shows the month by category, branch, payment method and site. Download it for the accountant.'],
+      good: ['A paid expense is never edited or deleted. A wrong one is cancelled with a reason and stays in the list, crossed out.', 'The same M-Pesa code cannot be recorded twice.', 'Cash from the drawer comes off the open shift, so the Z report still balances.', 'Only paid expenses count in profit.'],
+      nudge: 'Press Record an expense, or Ask to pay if you need a manager to pay something.'
+    },
     reports: {
       what: 'How the business is doing: sales, profit from real buying prices, stock value, expenses, and stock on the road.',
       steps: ['Pick a period at the top: Today, Last 7 days, This month, Last month or your own dates.', 'Pick one branch or all branches.', 'Switch Show profit off to hide profit and buying prices, so you can share the screen or the file.', 'Use the tabs below for details, and Download CSV to open it in Excel.'],
-      good: ['Net profit = sales before VAT − cost of goods sold − expenses.', 'Cost of goods uses the exact buying price of the delivery each item came from.'],
+      good: ['Net profit = sales before VAT − cost of goods sold − paid expenses − stock lost in counts + stock found.', 'Day sheet: each branch\u2019s day the way the accountant reports it, with a Copy for WhatsApp button.', 'Cost of goods uses the exact buying price of the delivery each item came from.'],
       nudge: 'Pick a period and branch at the top. Turn Show profit off before sharing the screen.'
     },
     settings: {
@@ -331,6 +341,7 @@
     purchases: 'Record what suppliers deliver. Each delivery keeps its own buying price.',
     transfers: 'Send stock to another branch, or confirm stock that arrived here.',
     approvals: 'Stock changes waiting for a yes or no from an admin.',
+    expenses: 'Money paid out, with the M-Pesa code. Staff ask, managers pay.',
     reports: 'How the business is doing. Turn off profit to share safely.',
     settings: 'Your business, your look, your staff and your devices.'
   };

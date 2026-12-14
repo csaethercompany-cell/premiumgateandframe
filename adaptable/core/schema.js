@@ -11,7 +11,7 @@
  *    the cloud sync arrives in Phase 2. Human numbers (receipt numbers) are separate.
  *  - Money is whole cents. Quantities are REAL rounded to 3 decimals.
  */
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 const SCHEMA = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -313,7 +313,32 @@ WHEN NEW.amount_cents IS NOT OLD.amount_cents OR NEW.supplier IS NOT OLD.supplie
 BEGIN SELECT RAISE(ABORT, 'Refused: a supplier payment can never be changed'); END;
 CREATE TRIGGER guard_supplier_payment_delete BEFORE DELETE ON supplier_payments BEGIN SELECT RAISE(ABORT, 'Refused: a supplier payment can never be deleted'); END;
 `;
-const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 9: V9, 10: V10 };
+/* V11: expenses as the business really pays them. Staff can ask for a payment; a manager pays it
+ * (how, M-Pesa code, who was paid, which site); a wrong one is cancelled with a reason, never deleted.
+ * Cash paid out of the shop drawer counts against that shift's expected cash.
+ * Deliveries keep the supplier's invoice number and total, so the two can be compared. */
+const V11 = `
+ALTER TABLE expenses ADD COLUMN number TEXT;
+ALTER TABLE expenses ADD COLUMN status TEXT NOT NULL DEFAULT 'paid';
+ALTER TABLE expenses ADD COLUMN method TEXT;
+ALTER TABLE expenses ADD COLUMN ref TEXT;
+ALTER TABLE expenses ADD COLUMN payee TEXT;
+ALTER TABLE expenses ADD COLUMN site TEXT;
+ALTER TABLE expenses ADD COLUMN asked_by TEXT;
+ALTER TABLE expenses ADD COLUMN asked_at TEXT;
+ALTER TABLE expenses ADD COLUMN decided_by TEXT;
+ALTER TABLE expenses ADD COLUMN decided_at TEXT;
+ALTER TABLE expenses ADD COLUMN reason TEXT;
+ALTER TABLE receipts ADD COLUMN invoice_no TEXT;
+ALTER TABLE receipts ADD COLUMN invoice_cents INTEGER;
+CREATE TRIGGER guard_expense_delete BEFORE DELETE ON expenses BEGIN SELECT RAISE(ABORT, 'Refused: an expense can never be deleted, only cancelled'); END;
+CREATE TRIGGER guard_expense_edit BEFORE UPDATE ON expenses
+WHEN OLD.status <> 'asked' AND (NEW.amount_cents IS NOT OLD.amount_cents OR NEW.at IS NOT OLD.at OR NEW.category IS NOT OLD.category
+  OR NEW.branch_id IS NOT OLD.branch_id OR NEW.method IS NOT OLD.method OR NEW.ref IS NOT OLD.ref
+  OR (OLD.status = 'paid' AND NEW.status NOT IN ('paid','cancelled')) OR (OLD.status IN ('cancelled','declined') AND NEW.status IS NOT OLD.status))
+BEGIN SELECT RAISE(ABORT, 'Refused: a paid expense can never be changed, only cancelled'); END;
+`;
+const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 9: V9, 10: V10, 11: V11 };
 
 /* Runs after every open: (re)creates the triggers that record changes for the cloud. */
 function prepare(db) { require('./sync').installTriggers(db); }

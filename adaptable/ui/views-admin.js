@@ -15,10 +15,11 @@
   }
   function csv(rows) { return rows.map(r => r.map(c => { let v = String(c == null ? '' : c); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',')).join('\r\n'); }
   function download(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + text], { type: 'text/csv' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+  A.csv = csv; A.download = download;
 
   A.views.reports = async function (el) {
     const r = range(), f = { from: r.from, to: r.to, branchId: rep.branch || undefined };
-    const [pl, sales, val, transit, expenses, shifts] = [await A.call('profitAndLoss', f), await A.call('listSales', Object.assign({ limit: 2000 }, f)), await A.call('stockValuation'), await A.call('inTransit'), await A.call('listExpenses'), await A.call('listShifts', { branchId: rep.branch || undefined })];
+    const [pl, sales, val, transit, shifts] = [await A.call('profitAndLoss', f), await A.call('listSales', Object.assign({ limit: 2000 }, f)), await A.call('stockValuation'), await A.call('inTransit'), await A.call('listShifts', { branchId: rep.branch || undefined })];
     const expiring = (await A.call('expiryReport', { days: 90 })).filter(v => !rep.branch || v.branch_id === rep.branch);
     const vatOn = A.state.settings.tax.vatRegistered, P = rep.showProfit;
     const valRows = val.filter(v => !rep.branch || v.branch_id === rep.branch);
@@ -33,7 +34,7 @@
       (P ? kpi('Stock value at buying price', A.money(valTotal)) : '') + '</div>' +
       '<p class="small muted">' + (P ? 'Cost of goods uses the real buying price of each delivery the stock came from. Net profit also takes off stock found missing at counts or lost on the way between branches, and adds stock that turned up, at buying price.' : 'Profit and buying prices are hidden, so this view can be shared.') + '</p>' +
       salesChart(sales, r) +
-      '<div class="tabs" id="rtabs"><button data-t="sales" class="on">Sales</button><button data-t="stock">Stock value</button><button data-t="transit">On the way</button><button data-t="exp">Expenses</button><button data-t="shifts">Shifts (Z reports)</button><button data-t="check">Number check</button>' + (A.usesExpiry() || expiring.length ? '<button data-t="expiry">Expiring' + (expiring.length ? ' (' + expiring.length + ')' : '') + '</button>' : '') + '</div><div id="rbody"></div>';
+      '<div class="tabs" id="rtabs"><button data-t="sales" class="on">Sales</button><button data-t="stock">Stock value</button><button data-t="transit">On the way</button><button data-t="day">Day sheet</button><button data-t="shifts">Shifts (Z reports)</button><button data-t="check">Number check</button>' + (A.usesExpiry() || expiring.length ? '<button data-t="expiry">Expiring' + (expiring.length ? ' (' + expiring.length + ')' : '') + '</button>' : '') + '</div><div id="rbody"></div>';
     const bodies = {
       check: () => '<div id="chk"><div class="spinner"></div></div>',
       shifts: () => '<p class="small muted">Every shift, newest first. Click a closed shift to see or print its Z report again.</p><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Shift</th><th>Opened</th><th>Closed</th><th class="num">Sales</th><th class="num">Cash expected</th><th class="num">Counted</th><th class="num">Difference</th></tr>' +
@@ -49,12 +50,7 @@
         (P && valRows.length ? '<tr><td colspan="3"><b>Total</b></td><td class="num"><b>' + A.money(valTotal) + '</b></td></tr>' : '') + '</table></div>',
       transit: () => '<div class="card" style="padding:6px 8px"><table class="t"><tr><th>Transfer</th><th>From</th><th>To</th><th>Sent</th><th>Product</th><th class="num">Qty</th>' + (P ? '<th class="num">Value</th>' : '') + '</tr>' +
         (transit.map(t => '<tr><td>' + A.esc(t.number) + '</td><td>' + A.esc(t.from_name) + '</td><td>' + A.esc(t.to_name) + '</td><td class="small">' + A.time(t.sent_at) + '</td><td>' + A.esc(t.name) + '</td><td class="num">' + A.qty(t.qty_sent) + '</td>' + (P ? '<td class="num">' + A.money(t.qty_sent * t.unit_cost_cents) + '</td>' : '') + '</tr>').join('') || '<tr><td colspan="7" class="empty">Nothing on the way.</td></tr>') + '</table></div>',
-      exp: () => '<div class="card"><div class="row"><select id="ec" style="width:auto">' + ['Rent', 'Salaries', 'Transport', 'Electricity', 'Water', 'Airtime and internet', 'Repairs', 'Licences', 'Other'].map(c => '<option>' + c + '</option>').join('') + '</select>' +
-        '<input id="ea" placeholder="Amount KSh" inputmode="decimal" style="width:140px"><input id="ed" type="date" value="' + new Date().toISOString().slice(0, 10) + '" style="width:auto">' +
-        '<select id="eb" style="width:auto"><option value="">All branches</option>' + A.state.branches.map(b => '<option value="' + b.id + '">' + A.esc(b.name) + '</option>').join('') + '</select>' +
-        '<input id="en" placeholder="Note" class="grow" style="width:auto"><button class="btn primary" id="eadd">Add expense</button></div></div>' +
-        '<div class="card" style="padding:6px 8px;margin-top:12px"><table class="t"><tr><th>Date</th><th>Category</th><th>Branch</th><th>Note</th><th class="num">Amount</th></tr>' +
-        (expenses.map(e => '<tr><td>' + A.date(e.at) + '</td><td>' + A.esc(e.category) + '</td><td>' + A.esc(e.branch || 'All') + '</td><td class="small">' + A.esc(e.note || '') + '</td><td class="num">' + A.money(e.amount_cents) + '</td></tr>').join('') || '<tr><td colspan="5" class="empty">No expenses yet.</td></tr>') + '</table></div>'
+      day: () => '<div id="dsheet"><p class="muted">Loading the day…</p></div>' + (A.state.settings.expenses && A.state.settings.expenses.on === false ? '' : '<p class="small muted">Expenses are on their own screen: <a href="#" id="toexp">Expenses</a>.</p>')
     };
     function tab(t) {
       A.$$('#rtabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
@@ -76,7 +72,7 @@
       A.$$('[data-sale]').forEach(r => r.onclick = async () => { const s = await A.try('getSale', { id: r.dataset.sale }); if (s) A.showReceipt(s, false); });
       A.$$('[data-z]').forEach(r => r.onclick = () => A.showZ(shifts.find(s => s.id === r.dataset.z).report, false));
       if (t === 'check') numberCheck(A.$('#chk'));
-      const ea = A.$('#eadd'); if (ea) ea.onclick = async () => { if (await A.try('addExpense', { category: A.$('#ec').value, amount: A.$('#ea').value, date: A.$('#ed').value, branchId: A.$('#eb').value || null, note: A.$('#en').value }) !== null) { A.toast('Expense saved.', 'ok'); A.go('reports'); } };
+      if (t === 'day') { A.daySheet(A.$('#dsheet')); const te = A.$('#toexp'); if (te) te.onclick = e => { e.preventDefault(); A.go('expenses'); }; }
     }
     let fresh = true;   // the first tab is revealed with the whole screen
     A.$$('#rtabs button').forEach(b => b.onclick = () => tab(b.dataset.t));
@@ -123,7 +119,7 @@
   let setTab = 'business';
   A.views.settings = async function (el) {
     const s = A.state.settings = await A.call('publicSettings');
-    const TABS = [['business', 'Business'], ['look', 'Look'], ['receipt', 'Receipt'], ['tax', 'VAT'], ['pay', 'Payments'], ['users', 'Staff'], ['branches', 'Branches'], ['cloud', 'Cloud'], ['backup', 'Backup'], ['phone', 'Phone'], ['licence', 'Licence'], ['log', 'Activity']];
+    const TABS = [['business', 'Business'], ['look', 'Look'], ['receipt', 'Receipt'], ['tax', 'VAT'], ['pay', 'Payments'], ['expenses', 'Expenses'], ['users', 'Staff'], ['branches', 'Branches'], ['cloud', 'Cloud'], ['backup', 'Backup'], ['phone', 'Phone'], ['licence', 'Licence'], ['log', 'Activity']];
     el.innerHTML = '<div class="tabs">' + TABS.map(t => '<button data-st="' + t[0] + '" class="' + (t[0] === setTab ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div><div id="sbody" class="enter"></div>';
     A.$$('[data-st]').forEach(b => b.onclick = () => { setTab = b.dataset.st; A.go('settings'); });
     await SET[setTab](A.$('#sbody'), s);
@@ -383,6 +379,15 @@
       A.$('#r-test').onclick = () => A.printReceipt(sample, Object.assign({}, s, { receipt: clean() }));
       A.$('#r-undo').onclick = () => SET.receipt(el, s);
     },
+    expenses(el, s) {
+      const e = s.expenses || { on: true, categories: [] };
+      el.innerHTML = '<div class="card" style="max-width:620px"><h3>Expenses</h3><p class="muted">Record what the business pays out (rent, lunch, fuel, transport, commission) with the M-Pesa code, and let staff ask to be paid. Switch it off if you keep expenses somewhere else.</p>' +
+        '<label class="switch"><input type="checkbox" id="x-on"' + (e.on !== false ? ' checked' : '') + '><i></i> Use the Expenses screen</label>' +
+        '<label class="field" style="margin-top:14px"><span>Categories, one per line</span><textarea id="x-cats" rows="12" style="width:100%">' + A.esc((e.categories || []).join('\n')) + '</textarea></label>' +
+        '<p class="small muted">Renaming a category here does not change expenses already recorded under the old name.</p>' +
+        '<button class="btn primary" id="x-save">Save</button></div>';
+      A.$('#x-save').onclick = async () => { if (await saveSettings({ expenses: { on: A.$('#x-on').checked, categories: A.$('#x-cats').value.split('\n') } })) A.renderShell(); };
+    },
     tax(el, s) {
       el.innerHTML = '<div class="card" style="max-width:620px"><h3>VAT</h3><p class="muted">Prices are entered including VAT. When VAT is on, Liquid works out the VAT inside each sale and shows it on receipts and reports.</p>' +
         '<label class="switch"><input type="checkbox" id="v-on"' + (s.tax.vatRegistered ? ' checked' : '') + '><i></i> This business is registered for VAT</label>' +
@@ -401,10 +406,11 @@
         ['Start, end and take over shifts', 1, 1, 1, 1],
         ['Ask for stock counts, transfers, voids and returns (an admin approves)', 1, 1, 1, 1],
         ['Confirm transfers that arrive', 1, 1, 1, 1],
-        ['Products, suppliers, orders, deliveries and expenses', 0, 1, 1, 1],
+        ['Ask to be paid for an expense (a manager pays it)', 1, 1, 1, 1],
+        ['Products, suppliers, orders, deliveries; record and pay expenses', 0, 1, 1, 1],
         ['Reports, profit and buying prices', 0, 1, 1, 1],
         ['Change selling prices, wholesale prices, packs and credit limits', 0, 0, 1, 1],
-        ['Approve stock changes, voids, returns and new accounts', 0, 0, 1, 1],
+        ['Approve stock changes, voids, returns and new accounts; decline or cancel expenses', 0, 0, 1, 1],
         ['Staff, settings, branches, cloud and backups', 0, 0, 1, 1],
         ['Add or change an owner', 0, 0, 0, 1]
       ];

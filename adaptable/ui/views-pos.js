@@ -123,10 +123,10 @@
     const m = A.modal('<div class="mh"><h2>End my shift ' + A.esc(s.number) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
       '<p class="muted">Opened ' + A.time(s.openedAt) + ' by ' + A.esc(s.openedBy || '') + '. ' + s.sales + ' sale' + (s.sales === 1 ? '' : 's') + ' so far.</p>' +
       '<table class="t">' + Object.keys(NAME).filter(k => s.byMethod[k]).map(k => line(NAME[k] + ' sales', A.money(s.byMethod[k]))).join('') +
-      (s.refundsCents ? line('Refunds', '-' + A.money(s.refundsCents)) : '') + '</table>' +
+      (s.refundsCents ? line('Refunds', '-' + A.money(s.refundsCents)) : '') + (s.paidOutCents ? line('Paid out from the drawer (expenses)', '-' + A.money(s.paidOutCents)) : '') + '</table>' +
       '<p class="small muted" style="margin-top:12px">Count the cash in the drawer and type it below. Liquid will compare it with what should be there.</p>' +
       '<label class="field"><span>Cash counted (KSh)</span><input id="sh-count" inputmode="decimal" autofocus></label>' +
-      '<label class="field"><span>Note (optional)</span><input id="sh-note" type="text" placeholder="e.g. 200 paid for transport"></label>' +
+      '<label class="field"><span>Note (optional)</span><input id="sh-note" type="text" placeholder="Anything the next person should know"></label>' +
       '<p class="small muted">Someone taking over from you? Let them sign in and press your shift at the top instead. You count the cash together and their shift starts with it.</p>' +
       '<div class="row end"><button class="btn" data-close>Not yet</button><button class="btn primary" id="sh-close">End shift and print Z report</button></div>');
     A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
@@ -192,6 +192,7 @@
       (r.refundsCents ? '<hr><table>' + Object.keys(NAME).filter(k => r.refunds[k]).map(k => row('Refund ' + NAME[k], '-' + mo(r.refunds[k]))).join('') + '</table>' : '') +
       (Object.values(r.collected).some(Boolean) ? '<hr><table>' + Object.keys(r.collected).filter(k => r.collected[k]).map(k => row('Credit paid ' + NAME[k], mo(r.collected[k]))).join('') + '</table>' : '') +
       (r.voided ? '<hr><table>' + row('Voided sales', r.voided + ' (' + mo(r.voidedCents) + ')') + '</table>' : '') +
+      (r.paidOutCents ? '<hr><table>' + row('Paid out (' + r.paidOutCount + ')', '-' + mo(r.paidOutCents)) + '</table>' : '') +
       '<hr><table>' + row('Float', mo(r.floatCents)) + row('Cash expected', mo(r.expectedCashCents), true) + row('Cash counted', mo(r.countedCashCents), true) +
       row('Difference', (r.varianceCents > 0 ? '+' : '') + mo(r.varianceCents), true) + '</table>' +
       (r.note ? '<hr><div>' + esc(r.note) + '</div>' : '') + '<hr><div class="c">Powered by Liquid</div>');

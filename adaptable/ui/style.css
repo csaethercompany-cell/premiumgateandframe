@@ -788,3 +788,12 @@ table.hist tr.hist-change td { color: var(--muted); font-style: italic; }
 .ph-qr { padding: 12px; background: #fff; border-radius: 18px; box-shadow: inset 0 0 0 1px var(--line-2); line-height: 0; }
 .ph-steps { margin: 0 0 10px; padding-left: 20px; line-height: 1.55; }
 .ph-url { display: inline-block; margin-top: 4px; padding: 4px 8px; border-radius: 8px; background: var(--soft); font-size: 12.5px; word-break: break-all; user-select: all; }
+
+/* Expenses */
+tr.struck td { color: var(--muted); }
+tr.struck td.num { text-decoration: line-through; }
+.field.inline { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
+.field.inline > span { margin: 0; white-space: nowrap; }
+.field.inline input, .field.inline select { width: auto; }
+#xhow { flex-wrap: wrap; }
+.nowrap { white-space: nowrap; }

@@ -301,8 +301,18 @@ async function run(seed, steps) {
         });
       }
     } else if (roll < 0.95) {
-      const amt = 100 * (1 + Math.floor(R() * 2000));
-      attempt(() => s.addExpense(owner, { amount: amt / 100, category: 'Transport', branchId: br }), () => M.expenses.push({ br, at: clock(), amount: amt }));
+      const live = M.expenses.filter(x => !x.cancelled);
+      if (live.length && R() < 0.2) {
+        // Cancel a wrong one. Drawer cash in a closed shift must be refused.
+        const x = pick(live);
+        const closedZ = x.method === 'till_cash' && M.shifts.some(sh => sh.br === x.br && sh.open <= x.at && sh.close > x.at);
+        const ok = attempt(() => s.cancelExpense(owner, { id: x.id, reason: 'Typed wrong' }), () => { x.cancelled = true; });
+        assert.equal(ok === null, closedZ, 'cancel of a drawer expense in a closed shift');
+      } else {
+        const amt = 100 * (1 + Math.floor(R() * 2000));
+        const method = pick(['cash', 'till_cash', 'mpesa', 'bank']);
+        attempt(() => s.addExpense(owner, { amount: amt / 100, category: 'Transport', branchId: br, method }), id => M.expenses.push({ id, br, at: clock(), amount: amt, method }));
+      }
     } else {
       // A quotation moves nothing.
       const c = pick(codes);
@@ -338,7 +348,7 @@ async function run(seed, steps) {
     const rets = M.returns.filter(inB);
     revenue -= rets.reduce((t, r) => t + r.refund, 0); vat -= rets.reduce((t, r) => t + r.vat, 0); cost -= rets.reduce((t, r) => t + r.cost, 0);
     const lost = M.lostFound.filter(inB).reduce((t, x) => t + x.lost, 0), found = M.lostFound.filter(inB).reduce((t, x) => t + x.found, 0);
-    const exp = M.expenses.filter(inB).reduce((t, x) => t + x.amount, 0);
+    const exp = M.expenses.filter(x => inB(x) && !x.cancelled).reduce((t, x) => t + x.amount, 0);
     const pl = s.profitAndLoss(brF ? { branchId: brF } : {});
     assert.deepEqual({ n: pl.sales, revenue: pl.revenueCents, vat: pl.vatCents, disc: pl.discountCents, cost: pl.costCents, lost: pl.stockLostCents, found: pl.stockFoundCents, exp: pl.expensesCents, net: pl.netProfitCents },
       { n, revenue, vat, disc, cost, lost, found, exp, net: revenue - vat - cost - exp - lost + found }, 'profit and loss' + (brF ? ' for one branch' : ''));
@@ -381,7 +391,8 @@ async function run(seed, steps) {
     M.returns.filter(inW).forEach(r => { refunds[r.method] += r.refund; });
     const collected = { cash: 0, mpesa: 0, card: 0, bank: 0 };
     M.custPays.filter(inW).forEach(p => { collected[p.method] += p.amount; });
-    const expected = sh.float + by.cash + collected.cash - refunds.cash;
+    const paidOut = M.expenses.filter(x => inW(x) && x.method === 'till_cash' && !x.cancelled).reduce((t, x) => t + x.amount, 0);
+    const expected = sh.float + by.cash + collected.cash - refunds.cash - paidOut;
     const z = sh.report;
     assert.deepEqual({ by: z.byMethod, refunds: z.refunds, collected: z.collected, expected: z.expectedCashCents, variance: z.varianceCents, total: z.totalCents },
       { by, refunds, collected, expected, variance: sh.counted - expected, total: Object.values(by).reduce((a, b) => a + b, 0) }, 'Z report');

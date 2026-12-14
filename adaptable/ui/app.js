@@ -13,11 +13,12 @@
     { id: 'purchases', label: 'Deliveries', icon: 'purchases', roles: ['owner', 'admin', 'accountant'] },
     { id: 'transfers', label: 'Transfers', icon: 'transfers', roles: ['owner', 'admin', 'accountant', 'cashier'] },
     { id: 'approvals', label: 'Approvals', icon: 'approvals', roles: ['owner', 'admin', 'accountant', 'cashier'] },
+    { id: 'expenses', label: 'Expenses', icon: 'wallet', roles: ['owner', 'admin', 'accountant', 'cashier'] },
     { id: 'reports', label: 'Reports', icon: 'reports', roles: ['owner', 'admin', 'accountant'] },
     { id: 'design', label: 'Design', icon: 'brush', roles: ['owner', 'admin', 'accountant', 'cashier'] },
     { id: 'settings', label: 'Settings', icon: 'settings', roles: ['owner', 'admin'] }
   ];
-  const TITLES = { design: 'Design', sell: 'Sell', quotes: 'Quotations', customers: 'Customers', stock: 'Stock', products: 'Products', purchases: 'Deliveries and orders', transfers: 'Transfers between branches', approvals: 'Approvals', reports: 'Reports', settings: 'Settings' };
+  const TITLES = { design: 'Design', sell: 'Sell', quotes: 'Quotations', customers: 'Customers', stock: 'Stock', products: 'Products', purchases: 'Deliveries and orders', transfers: 'Transfers between branches', approvals: 'Approvals', expenses: 'Expenses', reports: 'Reports', settings: 'Settings' };
 
   /* This computer's branch. Kept on the computer, since each shop has its own computer. */
   A.branchId = function () {
@@ -152,10 +153,11 @@
   A.renderShell = () => renderShell();
   function renderShell() {
     const s = A.state.settings, u = A.state.user;
-    const items = NAV.filter(n => n.roles.indexOf(u.role) >= 0);
+    // Expenses can be switched off by the business (Settings > Expenses).
+    const items = NAV.filter(n => n.roles.indexOf(u.role) >= 0 && !(n.id === 'expenses' && s.expenses && s.expenses.on === false));
     root.innerHTML = '<div class="app"><nav class="side">' +
       '<div class="co plate-dark">' + (A.hasBrandMark(s) ? A.liquidCo(44, { onDark: true }) : s.company.logo ? '<img src="' + A.esc(s.company.logo) + '" alt="">' : '<span class="co-mark">' + A.esc(A.initials(s.company.name)) + '</span>') + '<div class="nm">' + A.esc(s.company.name) + '<span class="eb">Point of sale</span></div></div><div class="navs">' +
-      items.map(n => '<button class="nav" data-nav="' + n.id + '">' + A.icon(n.icon) + '<span>' + (n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '</span>' + (n.id === 'approvals' ? '<span class="badge hidden" id="pendingBadge"></span>' : '') + '</button>').join('') +
+      items.map(n => '<button class="nav" data-nav="' + n.id + '">' + A.icon(n.icon) + '<span>' + (n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '</span>' + (n.id === 'approvals' ? '<span class="badge hidden" id="pendingBadge"></span>' : '') + (n.id === 'expenses' ? '<span class="badge hidden" data-xbadge></span>' : '') + '</button>').join('') +
       '</div><div class="grow"></div><button class="brand plate-dark" id="brandBtn" data-tip="Liquid, your point of sale. Click for the guide.">' + A.liquid(44, { onDark: true }) + '<span><span class="wm">Liquid</span><span class="eb">Guide and help</span></span></button></nav>' +
       '<div class="main"><header class="topbar"><div class="ttl"><div class="title" id="title"></div><div class="subtitle" id="subtitle"></div></div><div class="sp"></div>' +
       '<button class="btn search-btn" id="searchBtn" data-tip="Search products, screens and actions from anywhere. Shortcut: Ctrl+K.">' + A.icon('search', 18) + '<span>Search</span><kbd>Ctrl K</kbd></button>' +
@@ -333,6 +335,7 @@
       b.textContent = n; b.classList.toggle('hidden', !n);
       const b2 = A.$('#pendingBadge2'); if (b2) { b2.textContent = n; b2.classList.toggle('hidden', !n); }
       const tb = A.$('[data-nav=transfers]');
+      if (A.refreshExpenseBadge) A.refreshExpenseBadge();
       if (tb) { let x = tb.querySelector('.badge'); if (!x) { x = document.createElement('span'); x.className = 'badge'; tb.appendChild(x); } x.textContent = incoming; x.classList.toggle('hidden', !incoming); }
     } catch (e) { /* signed out */ }
   };

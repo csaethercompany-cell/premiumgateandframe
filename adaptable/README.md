@@ -210,3 +210,13 @@ QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.
 - Phone layout (max-width 760px): bottom bar with Sell, Stock, Reports, Approvals and More (all screens, branch, search, guide, sign out); the sale is a sheet above the bar; forms in one column; tables scroll sideways; dialogs open from the bottom; 16px boxes so iOS does not zoom; no keyboard pop-up when a dialog opens.
 - Phone access (core/phone.js, Settings > Phone, owner or admin; off at every start): an http server on port 8790 for the shop network only (private addresses). Turning it on makes a new secret link /p/<32 hex>/ shown as a QR code; everything (screens and api/) lives under that link, so an iPhone Home Screen icon keeps working. Each phone gets its own session cookie (api.phoneSession) and signs in with a PIN; the computer's own sign-in is untouched. Cloud linking, M-Pesa keys and imports are refused from a phone. Turning it off ends every phone session. Sign-ins from phones are in the activity record (phone.signin).
 - Windows asks once to allow Liquid on the network: choose Private networks.
+
+## Expenses and the day sheet 0.17
+
+- Expenses has its own screen (Settings > Expenses switches it off for businesses that keep expenses elsewhere, and holds the category list).
+- Anyone can **Ask to pay** (lunch, bus fare, transport for goods). A manager presses **Pay**, chooses how it was paid (M-Pesa, bank, cash from the drawer, other cash, cheque) and types the code. Only paid expenses count in profit.
+- A paid expense is never edited or deleted (database triggers refuse it). An owner or admin cancels a wrong one with a reason; it stays in the list, crossed out. The same M-Pesa or bank code cannot be recorded twice.
+- Cash from the drawer is taken now, at the branch whose drawer it came from, and comes off that shift's expected cash in the Z report. It cannot be cancelled once that shift is closed.
+- Each expense can carry a branch (or All branches for a shared cost), who was paid, and a site or job (for example Mwihoko). Month totals by category, branch, payment method and site; a CSV for the accountant with a total line.
+- Reports > Day sheet: each branch's day the way the accountant reports it (sales by payment method, unpaid customers, debts paid back, refunds, expenses, shift counts, cash to take to the bank, "No sales"), with Copy for WhatsApp.
+- Deliveries keep the supplier's invoice number; when the invoice total is typed, the lines must add up to it to the cent.

@@ -313,13 +313,14 @@
       const ed = lineEditor(products, [{ label: 'Quantity', key: 'qty' }, { label: 'Buying price KSh, each', key: 'unitCost' }].concat(A.usesExpiry() ? [{ label: 'Expires', key: 'expiry', type: 'date' }] : []), null, { packs: true });
       const m = A.modal('<div class="mh"><h2>Receive a delivery at ' + A.esc(A.branchName()) + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' + supOpts +
         '<div class="cols-2"><label class="field"><span>Supplier</span><input id="sup" list="sups" type="text"></label><label class="field"><span>Date it arrived</span><input id="dt" type="date" value="' + new Date().toISOString().slice(0, 10) + '"></label></div>' + ed.html +
+        '<div class="cols-2"><label class="field"><span>Supplier invoice number (optional)</span><input id="invno" type="text"></label><label class="field"><span>Invoice total KSh (optional, checked against the lines)</span><input id="invtot" inputmode="decimal"></label></div>' +
         '<div class="cols-2 paybox"><div class="field pay"><span>Payment for this delivery</span><div class="seg" data-pay-seg><button data-pv="paid" class="on">Paid now</button><button data-pv="credit">On credit (pay later)</button></div></div>' +
         '<label class="field" data-due style="display:none"><span>Pay by (optional)</span><input id="due" type="date"></label></div>' +
         '<div class="row end" style="margin-top:14px"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>Add to stock</button></div>', { wide: true });
       ed.mount(m);
       const pay = payChoice(m);
       m.querySelector('[data-go]').onclick = async () => {
-        const r = await A.try('receiveGoods', { branchId: A.branchId(), supplier: A.$('#sup').value, date: A.$('#dt').value, onCredit: pay.credit(), dueOn: pay.due(), lines: ed.lines.map(l => ({ code: l.code, qty: A.num(l.qty), pack: l.pack || undefined, unitCost: l.unitCost, expiry: l.expiry || undefined })) });
+        const r = await A.try('receiveGoods', { branchId: A.branchId(), supplier: A.$('#sup').value, date: A.$('#dt').value, invoiceNo: A.$('#invno').value, invoiceTotal: A.$('#invtot').value, onCredit: pay.credit(), dueOn: pay.due(), lines: ed.lines.map(l => ({ code: l.code, qty: A.num(l.qty), pack: l.pack || undefined, unitCost: l.unitCost, expiry: l.expiry || undefined })) });
         if (r) { A.closeModal(); A.toast('Delivery ' + r.number + ' added to stock' + (r.onCredit ? '. ' + A.money(r.totalCents) + ' is now owed to the supplier.' : '.'), 'ok'); A.go('purchases'); }
       };
     };
@@ -330,13 +331,14 @@
         po.lines.map(l => { const due = Math.round((l.qty - l.received_qty) * 1000) / 1000; return '<tr><td>' + A.esc(l.name) + '</td><td class="num">' + A.qty(l.qty) + '</td><td class="num">' + A.qty(due) + '</td>' +
           '<td class="num"><input data-l="' + l.line_no + '" value="' + (due > 0 ? due : 0) + '" style="width:90px;text-align:right" inputmode="decimal"></td><td class="num"><input data-c="' + l.line_no + '" value="' + (l.unit_cost_cents / 100) + '" style="width:110px;text-align:right" inputmode="decimal"></td>' + (A.usesExpiry() ? '<td><input type="date" data-x="' + l.line_no + '" style="width:150px"></td>' : '') + '</tr>'; }).join('') + '</table>' +
         '<label class="field" style="margin-top:12px"><span>Date it arrived</span><input id="dt" type="date" value="' + new Date().toISOString().slice(0, 10) + '"></label>' +
+        '<div class="cols-2"><label class="field"><span>Supplier invoice number (optional)</span><input id="invno" type="text"></label><label class="field"><span>Invoice total KSh (optional, checked against the lines)</span><input id="invtot" inputmode="decimal"></label></div>' +
         '<div class="cols-2 paybox"><div class="field pay"><span>Payment for this delivery</span><div class="seg" data-pay-seg><button data-pv="paid" class="on">Paid now</button><button data-pv="credit">On credit (pay later)</button></div></div>' +
         '<label class="field" data-due style="display:none"><span>Pay by (optional)</span><input id="due" type="date"></label></div>' +
         '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>Add to stock</button></div>', { wide: true });
       const pay = payChoice(m);
       m.querySelector('[data-go]').onclick = async () => {
         const lines = A.$$('[data-l]', m).map(i => ({ lineNo: +i.dataset.l, qty: A.num(i.value), unitCost: A.$('[data-c="' + i.dataset.l + '"]', m).value, expiry: (A.$('[data-x="' + i.dataset.l + '"]', m) || {}).value || undefined })).filter(l => l.qty > 0);
-        const r = await A.try('receiveGoods', { poId: po.id, date: A.$('#dt').value, onCredit: pay.credit(), dueOn: pay.due(), lines });
+        const r = await A.try('receiveGoods', { poId: po.id, date: A.$('#dt').value, invoiceNo: A.$('#invno').value, invoiceTotal: A.$('#invtot').value, onCredit: pay.credit(), dueOn: pay.due(), lines });
         if (r) { A.closeModal(); A.toast('Delivery ' + r.number + ' added to stock.', 'ok'); A.go('purchases'); }
       };
     });

@@ -38,6 +38,9 @@ const DEFAULT_SETTINGS = {
     fontSize: 'normal', logo: { show: true, size: 'M', image: '', style: 'bw' }, details: { tagline: false, address: true, phone: true, email: false, kraPin: true },
     socialsTitle: 'Follow us', socials: [], qrs: [], etr: { cuSerial: '', note: '' }, order: [], hidden: [] },
   sales: { allowNegativeStock: false, requireShift: false },
+  /* Expenses are optional: a business that keeps them elsewhere can switch the section off. */
+  expenses: { on: true, categories: ['Rent', 'Salaries and wages', 'Casual labour', 'Lunch and food', 'Fuel', 'Transport and fares', 'Delivery of goods',
+    'Commission', 'Airtime and bundles', 'Electricity', 'Water', 'Repairs and maintenance', 'Materials for jobs', 'Packaging', 'Licences and fees', 'Bank and M-Pesa charges', 'Other'] },
   /* Product list for the company website, served by the cloud. branchId '' = in stock at any branch. */
   website: { feed: false, feedId: '', branchId: '' },
   licence: '',
@@ -197,14 +200,15 @@ function createService(db, opts) {
   function today() { return new Date(Date.parse(now()) + 3 * 3600000).toISOString().slice(0, 10); }
   function dayOnly(v, label) {
     const s = clean(v, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) !== s) fail(label + ' must be a real date (YYYY-MM-DD).');
+    const t = Date.parse(s + 'T00:00:00Z');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || isNaN(t) || new Date(t).toISOString().slice(0, 10) !== s) fail(label + ' must be a real date (YYYY-MM-DD).');
     return s;
   }
   function expiryDate(v, label) {
     const s = clean(v, 10);
     if (!s) return null;
     const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-    if (!d || new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) !== s) fail('Expiry date for ' + label + ' must be a real date (YYYY-MM-DD).');
+    if (!d || isNaN(Date.parse(s + 'T00:00:00Z')) || new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) !== s) fail('Expiry date for ' + label + ' must be a real date (YYYY-MM-DD).');
     return s;
   }
 
@@ -223,14 +227,14 @@ function createService(db, opts) {
   function publicSettings() {
     const s = getSettings();
     return { company: s.company, look: s.look, businessType: s.businessType, features: s.features, tax: s.tax,
-      receipt: s.receipt, sales: s.sales, website: s.website, currency: s.currency, setUp: isSetUp(), businessTypes: BUSINESS_TYPES,
+      receipt: s.receipt, sales: s.sales, expenses: s.expenses, website: s.website, currency: s.currency, setUp: isSetUp(), businessTypes: BUSINESS_TYPES,
       licence: isSetUp() ? licenceStatus() : null };
   }
 
   function updateSettings(actor, patch) {
     need(actor, APPROVERS, 'change settings');
     return db.tx(() => {
-      const allowed = ['company', 'look', 'businessType', 'features', 'tax', 'receipt', 'sales', 'website'];
+      const allowed = ['company', 'look', 'businessType', 'features', 'tax', 'receipt', 'sales', 'website', 'expenses'];
       const p = {};
       allowed.forEach(k => { if (patch && patch[k] !== undefined) p[k] = patch[k]; });
       if (p.businessType && !BUSINESS_TYPES[p.businessType]) fail('Unknown business type.');
@@ -247,6 +251,14 @@ function createService(db, opts) {
         if (p.company.logo !== undefined && p.company.logo !== getSettings().company.logo) {
           p.company.logoInfo = p.company.logo ? cleanLogoInfo(p.company.logoInfo, checkCompanyLogo(p.company.logo)) : null;
         } else delete p.company.logoInfo;
+      }
+      if (p.expenses) {
+        const cur = getSettings().expenses;
+        const cats = Array.isArray(p.expenses.categories) ? p.expenses.categories : cur.categories;
+        const seen = {};
+        const list = cats.map(c => clean(c, 60)).filter(c => c && !seen[c.toLowerCase()] && (seen[c.toLowerCase()] = 1)).slice(0, 60);
+        if (!list.length) fail('Keep at least one expense category.');
+        p.expenses = { on: p.expenses.on === undefined ? cur.on !== false : !!p.expenses.on, categories: list };
       }
       if (p.website) {
         p.website = { feed: !!p.website.feed, branchId: p.website.branchId ? branchRow(p.website.branchId).id : '' };
@@ -940,7 +952,15 @@ function createService(db, opts) {
         const left = db.get('SELECT COUNT(*) AS n FROM po_lines WHERE po_id=? AND received_qty < qty - ?', [po.id, EPS]).n;
         db.run('UPDATE purchase_orders SET status=? WHERE id=?', [left ? 'partial' : 'received', po.id]);
       }
-      db.run('UPDATE receipts SET total_cents=?, on_credit=?, due_on=? WHERE id=?', [totalCents, onCredit ? 1 : 0, dueOn, id]);
+      // The supplier's invoice: when its total is typed, the lines must add up to it to the cent,
+      // so a wrong quantity or price is caught at the door and not by the accountant a month later.
+      const invoiceNo = clean(input.invoiceNo, 40) || null;
+      let invoiceCents = null;
+      if (input.invoiceTotal !== undefined && input.invoiceTotal !== null && String(input.invoiceTotal).trim() !== '') {
+        invoiceCents = M.toCents(input.invoiceTotal);
+        if (invoiceCents !== totalCents) fail('The invoice total is ' + M.format(invoiceCents) + ' but the lines add up to ' + M.format(totalCents) + '. Check the quantities and buying prices against the invoice.');
+      }
+      db.run('UPDATE receipts SET total_cents=?, on_credit=?, due_on=?, invoice_no=?, invoice_cents=? WHERE id=?', [totalCents, onCredit ? 1 : 0, dueOn, invoiceNo, invoiceCents, id]);
       audit(actor, 'goods.receive', id, { number, po: po && po.number, lines: lines.length, totalCents, onCredit });
       return { id, number, totalCents, onCredit };
     });
@@ -1451,22 +1471,163 @@ function createService(db, opts) {
     });
   }
 
-  /* ---------- expenses ---------- */
-  function addExpense(actor, input) {
-    need(actor, MANAGERS, 'record expenses');
-    const amount = M.toCents(input.amount);
-    if (amount <= 0) fail('The amount must be more than zero.');
+  /* ---------- expenses ----------
+   * A paid expense is final: it is never edited or deleted (the database refuses), only cancelled
+   * with a reason. Staff can ask for a payment ("lunch for Kamakis 450, till 6670052"); a manager
+   * pays it and types how and the M-Pesa code. Cash taken from the shop drawer is counted against
+   * that branch's open shift, so the drawer still balances at the Z report. */
+  const EXPENSE_METHODS = { till_cash: 'Cash from the shop drawer', cash: 'Cash (not from the drawer)', mpesa: 'M-Pesa', bank: 'Bank', cheque: 'Cheque' };
+  function expenseSettings() { return getSettings().expenses; }
+  function expensesOn() { if (expenseSettings().on === false) fail('Expenses are switched off. An owner or admin can switch them on in Settings > Expenses.'); }
+  function expenseRow(id) { const e = db.get('SELECT * FROM expenses WHERE id=?', [id]); if (!e) fail('Unknown expense.'); return e; }
+  /* Same M-Pesa or bank code twice is almost always the same payment typed twice. */
+  function refTaken(ref, exceptId) {
+    if (!ref) return;
+    const d = db.get("SELECT number FROM expenses WHERE upper(ref)=upper(?) AND status='paid' AND id<>?", [ref, exceptId || '']);
+    if (d) fail('The code ' + ref + ' is already on expense ' + (d.number || '') + '. The same payment cannot be recorded twice.');
+  }
+  /* How it was paid. Drawer cash is always "now" at a branch this computer serves, so it lands in the right shift. */
+  function paidHow(input, branchId) {
+    const method = input.method || 'cash';
+    if (!EXPENSE_METHODS[method]) fail('Choose how it was paid.');
+    const ref = clean(input.ref, 40).toUpperCase() || null;
+    if (method === 'till_cash') {
+      if (!branchId) fail('Cash from the drawer needs the branch whose drawer it came from.');
+      mustOwn(branchId);
+    }
+    return { method, ref };
+  }
+  function expenseText(input) {
     const category = clean(input.category, 60);
     if (!category) fail('Please choose a category.');
+    return { category, payee: clean(input.payee, 80) || null, site: clean(input.site, 60) || null, note: clean(input.note, 200) || null };
+  }
+  function expenseAmount(v) {
+    if (v === undefined || v === null || String(v).trim() === '') fail('Type the amount.');
+    const amount = M.toCents(v);
+    if (amount <= 0) fail('The amount must be more than zero.');
+    return amount;
+  }
+  function expenseBranch(id) { return id ? branchRow(id).id : null; }
+  function addExpense(actor, input) {
+    need(actor, MANAGERS, 'record expenses');
+    expensesOn();
+    const x = input || {};
+    const amount = expenseAmount(x.amount), t = expenseText(x), branchId = expenseBranch(x.branchId);
+    const how = paidHow(x, branchId);
+    // An expense typed in later keeps its own day (midday, so it sits inside that day everywhere).
+    let at = now();
+    if (how.method !== 'till_cash' && x.date) {
+      const d = dayOnly(x.date, 'The date'), td = localDay(new Date(at));
+      if (d > td) fail('The date cannot be in the future.');
+      if (d < td) at = new Date(d + 'T12:00:00').toISOString();
+    }
     return db.tx(() => {
-      const id = uuid();
-      db.run('INSERT INTO expenses(id, at, branch_id, category, amount_cents, note, user_id) VALUES (?,?,?,?,?,?,?)',
-        [id, input.date ? new Date(input.date).toISOString() : now(), input.branchId || null, category, amount, clean(input.note, 200) || null, actor.id]);
-      audit(actor, 'expense.add', id, { amount, category });
+      refTaken(how.ref);
+      const id = uuid(), number = nextNumber('expenses', devicePrefix() + 'EXP-');
+      db.run(`INSERT INTO expenses(id, number, at, branch_id, category, amount_cents, note, user_id, status, method, ref, payee, site)
+        VALUES (?,?,?,?,?,?,?,?,'paid',?,?,?,?)`, [id, number, at, branchId, t.category, amount, t.note, actor.id, how.method, how.ref, t.payee, t.site]);
+      audit(actor, 'expense.add', id, { number, amount, category: t.category, method: how.method, ref: how.ref });
       return id;
     });
   }
-  function listExpenses() { return db.all('SELECT e.*, b.name AS branch FROM expenses e LEFT JOIN branches b ON b.id=e.branch_id ORDER BY at DESC LIMIT 500'); }
+  /* Anyone can ask for a payment. Nothing counts until a manager pays it. */
+  function askExpense(actor, input) {
+    need(actor, ROLES, 'ask for a payment');
+    expensesOn();
+    const x = input || {};
+    const amount = expenseAmount(x.amount), t = expenseText(x), branchId = expenseBranch(x.branchId);
+    return db.tx(() => {
+      const id = uuid(), number = nextNumber('expenses', devicePrefix() + 'EXP-'), at = now();
+      db.run(`INSERT INTO expenses(id, number, at, branch_id, category, amount_cents, note, user_id, status, payee, site, asked_by, asked_at)
+        VALUES (?,?,?,?,?,?,?,?,'asked',?,?,?,?)`, [id, number, at, branchId, t.category, amount, t.note, actor.id, t.payee, t.site, actor.id, at]);
+      audit(actor, 'expense.ask', id, { number, amount, category: t.category });
+      return id;
+    });
+  }
+  function payExpense(actor, input) {
+    need(actor, MANAGERS, 'pay expenses');
+    expensesOn();
+    const x = input || {};
+    const e = expenseRow(x.id);
+    if (e.status !== 'asked') fail('This one is already ' + e.status + '.');
+    const amount = x.amount === undefined || x.amount === null || String(x.amount).trim() === '' ? e.amount_cents : expenseAmount(x.amount);
+    const branchId = x.branchId === undefined ? e.branch_id : expenseBranch(x.branchId);
+    const how = paidHow(x, branchId);
+    return db.tx(() => {
+      refTaken(how.ref, e.id);
+      const at = now();
+      db.run("UPDATE expenses SET status='paid', at=?, amount_cents=?, branch_id=?, method=?, ref=?, decided_by=?, decided_at=?, user_id=? WHERE id=?",
+        [at, amount, branchId, how.method, how.ref, actor.id, at, actor.id, e.id]);
+      audit(actor, 'expense.pay', e.id, { number: e.number, asked: e.amount_cents, paid: amount, method: how.method, ref: how.ref });
+      return e.id;
+    });
+  }
+  function declineExpense(actor, input) {
+    need(actor, APPROVERS, 'decline a payment');
+    const e = expenseRow(input && input.id);
+    if (e.status !== 'asked') fail('This one is already ' + e.status + '.');
+    return db.tx(() => {
+      const at = now();
+      db.run("UPDATE expenses SET status='declined', decided_by=?, decided_at=?, reason=? WHERE id=?", [actor.id, at, clean(input.reason, 200) || null, e.id]);
+      audit(actor, 'expense.decline', e.id, { number: e.number });
+      return e.id;
+    });
+  }
+  /* A wrong expense is cancelled, never deleted. Drawer cash in a shift that is closed stays,
+   * because that Z report is final; record the correction as a new expense instead. */
+  function cancelExpense(actor, input) {
+    need(actor, APPROVERS, 'cancel an expense');
+    const e = expenseRow(input && input.id);
+    if (e.status !== 'paid') fail('Only a paid expense can be cancelled.');
+    const reason = clean(input.reason, 200);
+    if (!reason) fail('Say why it is being cancelled.');
+    if (e.method === 'till_cash' && db.get('SELECT 1 AS x FROM shifts WHERE branch_id=? AND opened_at<=? AND closed_at IS NOT NULL AND closed_at>?', [e.branch_id, e.at, e.at])) {
+      fail('This cash left the drawer in a shift that is already closed, so its Z report is final.');
+    }
+    return db.tx(() => {
+      const at = now();
+      db.run("UPDATE expenses SET status='cancelled', decided_by=?, decided_at=?, reason=? WHERE id=?", [actor.id, at, reason, e.id]);
+      audit(actor, 'expense.cancel', e.id, { number: e.number, amount: e.amount_cents, reason });
+      return e.id;
+    });
+  }
+  function expenseWhere(f, alias) {
+    const a = alias ? alias + '.' : '';
+    const w = [], args = [];
+    if (f.status) { w.push(a + 'status=?'); args.push(f.status); }
+    if (f.branchId) { w.push(a + 'branch_id=?'); args.push(f.branchId); }
+    if (f.from) { w.push(a + 'at>=?'); args.push(f.from); }
+    if (f.to) { w.push(a + 'at<?'); args.push(f.to); }
+    if (f.category) { w.push(a + 'category=?'); args.push(f.category); }
+    return { sql: w.length ? ' WHERE ' + w.join(' AND ') : '', args };
+  }
+  /* Managers see everything; anyone else sees only what they asked for themselves. */
+  function listExpenses(actor, filter) {
+    const f = Object.assign({}, filter || {});
+    const w = expenseWhere(f, 'e');
+    if (MANAGERS.indexOf(actor.role) < 0) { w.sql += (w.sql ? ' AND ' : ' WHERE ') + 'e.asked_by=?'; w.args.push(actor.id); }
+    const lim = Math.min(Math.max(parseInt(f.limit, 10) || 500, 1), 5000);
+    return db.all(`SELECT e.*, b.name AS branch, u.name AS recorded_by, q.name AS asked_by_name, d.name AS decided_by_name
+      FROM expenses e LEFT JOIN branches b ON b.id=e.branch_id LEFT JOIN users u ON u.id=e.user_id
+      LEFT JOIN users q ON q.id=e.asked_by LEFT JOIN users d ON d.id=e.decided_by` + w.sql + ' ORDER BY e.at DESC, e.number DESC LIMIT ' + lim, w.args);
+  }
+  /* Totals of paid expenses for a period: by category, branch, how paid, and site. */
+  function expenseSummary(actor, filter) {
+    need(actor, MANAGERS, 'see expense totals');
+    const f = Object.assign({}, filter || {}, { status: 'paid' });
+    const w = expenseWhere(f, 'e');
+    const group = col => db.all('SELECT ' + col + ' AS k, COUNT(*) AS n, SUM(e.amount_cents) AS cents FROM expenses e LEFT JOIN branches b ON b.id=e.branch_id' + w.sql + ' GROUP BY ' + col + ' ORDER BY cents DESC', w.args);
+    const t = db.get('SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents),0) AS cents FROM expenses e' + w.sql, w.args);
+    const aw = expenseWhere(Object.assign({}, filter || {}, { status: 'asked', from: null, to: null }), 'e');
+    const asked = db.get('SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents),0) AS cents FROM expenses e' + aw.sql, aw.args);
+    return { count: t.n, totalCents: t.cents, byCategory: group('e.category'), byBranch: group('b.name'), byMethod: group('e.method'), bySite: group('e.site'), asked };
+  }
+  function expensesWaiting() { return db.get("SELECT COUNT(*) AS n FROM expenses WHERE status='asked'").n; }
+  /* Drawer cash paid out at a branch between two moments (for the shift's expected cash). */
+  function drawerPayouts(branchId, from, to) {
+    return db.get("SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents),0) AS c FROM expenses WHERE branch_id=? AND status='paid' AND method='till_cash' AND at>=? AND at<?", [branchId, from, to]);
+  }
 
   /* ---------- reports ---------- */
   /* Stock value at buying price, batch by batch. */
@@ -1520,7 +1681,8 @@ function createService(db, opts) {
     if (f.branchId) { ew.push('branch_id=?'); ea.push(f.branchId); }
     if (f.from) { ew.push('at>=?'); ea.push(f.from); }
     if (f.to) { ew.push('at<?'); ea.push(f.to); }
-    const expenses = db.get('SELECT COALESCE(SUM(amount_cents),0) AS e FROM expenses' + (ew.length ? ' WHERE ' + ew.join(' AND ') : ''), ea).e;
+    ew.push("status='paid'");
+    const expenses = db.get('SELECT COALESCE(SUM(amount_cents),0) AS e FROM expenses WHERE ' + ew.join(' AND '), ea).e;
     const rw = [], ra = [];
     if (f.branchId) { rw.push('branch_id=?'); ra.push(f.branchId); }
     if (f.from) { rw.push('at>=?'); ra.push(f.from); }
@@ -1780,8 +1942,42 @@ function createService(db, opts) {
     const voided = db.get("SELECT COUNT(*) AS n, COALESCE(SUM(total_cents),0) AS c FROM sales WHERE branch_id=? AND status='voided' AND at>=? AND at<?", [branchId, from, to]);
     const byPerson = db.all("SELECT COALESCE(u.name,'?') AS name, COUNT(*) AS sales, SUM(s.total_cents) AS totalCents FROM sales s LEFT JOIN users u ON u.id=s.user_id WHERE s.branch_id=? AND s.status='complete' AND s.at>=? AND s.at<? GROUP BY s.user_id ORDER BY totalCents DESC", [branchId, from, to]);
     const total = Object.values(by).reduce((a, b) => a + b, 0);
-    const expectedCash = floatCents + by.cash + collected.cash - refunds.cash;
-    return { from, to, byPerson, sales: sales.length, totalCents: total, byMethod: by, refunds, refundsCents: Object.values(refunds).reduce((a, b) => a + b, 0), collected, voided: voided.n, voidedCents: voided.c, floatCents, expectedCashCents: expectedCash };
+    const paidOut = drawerPayouts(branchId, from, to);
+    const expectedCash = floatCents + by.cash + collected.cash - refunds.cash - paidOut.c;
+    return { paidOutCents: paidOut.c, paidOutCount: paidOut.n, from, to, byPerson, sales: sales.length, totalCents: total, byMethod: by, refunds, refundsCents: Object.values(refunds).reduce((a, b) => a + b, 0), collected, voided: voided.n, voidedCents: voided.c, floatCents, expectedCashCents: expectedCash };
+  }
+  /* One day at each branch, the way the accountant reports it every evening: money in by how it
+   * was paid, who took goods on credit, debts paid back, refunds, expenses, cash that left the
+   * drawer, and the cash that should go to the bank. Branches with no sales say so. */
+  function daySheet(actor, input) {
+    need(actor, MANAGERS, 'see the day sheet');
+    const x = input || {};
+    const day = x.date ? dayOnly(x.date, 'The date') : localDay(new Date(now()));
+    const start = new Date(day + 'T00:00:00'), end = new Date(start); end.setDate(end.getDate() + 1);
+    const from = start.toISOString(), to = end.toISOString();
+    const branches = x.branchId ? [branchRow(x.branchId)] : db.all('SELECT * FROM branches ORDER BY name');
+    const list = (sql, args) => db.all(sql, args);
+    const out = branches.map(b => {
+      const fig = shiftFigures(b.id, from, to, 0);
+      // What each customer took on credit today (the credit part of each sale).
+      const credit = {};
+      list("SELECT s.id, s.payment, s.total_cents, COALESCE(c.name, s.customer_id) AS who FROM sales s LEFT JOIN customers c ON c.id=s.customer_id WHERE s.branch_id=? AND s.status='complete' AND s.at>=? AND s.at<?", [b.id, from, to]).forEach(sl => {
+        const ps = db.all("SELECT amount_cents FROM sale_payments WHERE sale_id=? AND method='credit'", [sl.id]);
+        const part = ps.length ? ps.reduce((t, p) => t + p.amount_cents, 0) : (sl.payment === 'credit' ? sl.total_cents : 0);
+        if (part) credit[sl.who || '?'] = (credit[sl.who || '?'] || 0) + part;
+      });
+      const paidBack = list('SELECT c.name AS who, p.method, SUM(p.amount_cents) AS cents FROM customer_payments p LEFT JOIN customers c ON c.id=p.customer_id WHERE p.branch_id=? AND p.at>=? AND p.at<? GROUP BY p.customer_id, p.method ORDER BY c.name', [b.id, from, to]);
+      const expenses = list("SELECT number, category, payee, site, method, ref, amount_cents FROM expenses WHERE branch_id=? AND status='paid' AND at>=? AND at<? ORDER BY at", [b.id, from, to]);
+      const shifts = list('SELECT number, counted_cents, expected_cents FROM shifts WHERE branch_id=? AND closed_at>=? AND closed_at<? ORDER BY closed_at', [b.id, from, to])
+        .map(z => ({ number: z.number, countedCents: z.counted_cents, expectedCents: z.expected_cents, varianceCents: z.counted_cents - z.expected_cents }));
+      const cashIn = fig.byMethod.cash + fig.collected.cash - fig.refunds.cash - fig.paidOutCents;
+      return { branchId: b.id, branch: b.name, sales: fig.sales, totalCents: fig.totalCents, byMethod: fig.byMethod, refunds: fig.refunds, refundsCents: fig.refundsCents,
+        collected: fig.collected, voided: fig.voided, paidOutCents: fig.paidOutCents, cashToBankCents: cashIn,
+        credit: Object.keys(credit).sort().map(k => ({ who: k, cents: credit[k] })), paidBack, expenses,
+        expensesCents: expenses.reduce((t, e) => t + e.amount_cents, 0), shifts };
+    });
+    const shared = x.branchId ? [] : list("SELECT number, category, payee, site, method, ref, amount_cents FROM expenses WHERE branch_id IS NULL AND status='paid' AND at>=? AND at<? ORDER BY at", [from, to]);
+    return { date: day, branches: out, shared, sharedCents: shared.reduce((t, e) => t + e.amount_cents, 0) };
   }
   function shiftStatus(branchId) {
     const s = currentShift(branchId);
@@ -1860,7 +2056,7 @@ function createService(db, opts) {
     holdSale, listHeld, takeHeld, requestReturn, openShift, closeShift, shiftStatus, listShifts,
     requestAdjustment, requestTransfer, requestVoid, listRequests, getRequest, decide, cancelRequest,
     listTransfers, getTransfer, receiveTransfer, resolveShortfall, applyPending, ownsBranch, setWebPassword, webLogin,
-    addExpense, listExpenses, stockValuation, websiteFeed, getSettings, expiryReport,
+    addExpense, askExpense, payExpense, declineExpense, cancelExpense, listExpenses, expenseSummary, expensesWaiting, daySheet, EXPENSE_METHODS, stockValuation, websiteFeed, getSettings, expiryReport,
     setLicence, licenceStatus,
     auditNote: (actor, action, ref, detail) => db.tx(() => audit(actor, action, ref, detail)), inTransit, profitAndLoss, auditLog
   };
