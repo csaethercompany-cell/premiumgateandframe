@@ -1978,7 +1978,11 @@ function createService(db, opts) {
       const shifts = list('SELECT number, counted_cents, expected_cents FROM shifts WHERE branch_id=? AND closed_at>=? AND closed_at<? ORDER BY closed_at', [b.id, from, to])
         .map(z => ({ number: z.number, countedCents: z.counted_cents, expectedCents: z.expected_cents, varianceCents: z.counted_cents - z.expected_cents }));
       const cashIn = fig.byMethod.cash + fig.collected.cash - fig.refunds.cash - fig.paidOutCents;
-      return { branchId: b.id, branch: b.name, sales: fig.sales, totalCents: fig.totalCents, byMethod: fig.byMethod, refunds: fig.refunds, refundsCents: fig.refundsCents,
+      // The day's takings split the way Jane and Charles split them: the buying price of what was sold
+      // (money to set aside to restock), VAT, and the profit left before expenses. Returns are taken off.
+      const pl = profitAndLoss({ branchId: b.id, from, to });
+      const split = { takenCents: pl.revenueCents, goodsCents: pl.costCents, vatCents: pl.vatCents, profitCents: pl.grossProfitCents };
+      return { split, branchId: b.id, branch: b.name, sales: fig.sales, totalCents: fig.totalCents, byMethod: fig.byMethod, refunds: fig.refunds, refundsCents: fig.refundsCents,
         collected: fig.collected, voided: fig.voided, paidOutCents: fig.paidOutCents, cashToBankCents: cashIn,
         credit: Object.keys(credit).sort().map(k => ({ who: k, cents: credit[k] })), paidBack, expenses,
         expensesCents: expenses.reduce((t, e) => t + e.amount_cents, 0), shifts };

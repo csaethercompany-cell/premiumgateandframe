@@ -75,6 +75,7 @@ function timed(name, fn) {
   const tryDo = (what, fn) => { try { return timed(what, fn); } catch (e) { refuse(what, e); return null; } };
   const recent = { [A]: [], [B]: [] };
   const monthly = [];
+  let daysTaken = 0, daysGoods = 0;
 
   for (let day = 0; day < DAYS; day++) {
     const date = new Date(Date.parse('2026-01-01T00:00:00Z') + day * 86400000), dow = date.getUTCDay(), month = date.getUTCMonth();
@@ -120,7 +121,8 @@ function timed(name, fn) {
       const counted = Math.max(0, cashIn + (R() < 0.8 ? 0 : int(-500, 300)));
       if (tryDo('closeShift', () => s.closeShift(who, { shiftId: sh.id, counted: counted / 100 }))) stats.shifts++;
     }
-    tryDo('daySheet', () => s.daySheet(owner, { date: date.toISOString().slice(0, 10) }));
+    const ds = tryDo('daySheet', () => s.daySheet(owner, { date: date.toISOString().slice(0, 10) }));
+    if (ds) ds.branches.forEach(b => { const x = b.split; assert.equal(x.goodsCents + x.vatCents + x.profitCents, x.takenCents, 'day sheet split adds up'); daysTaken += x.takenCents; daysGoods += x.goodsCents; });
     tick = date.getTime() + 16 * 3600000;
     // Weekly restock of what ran low, from one supplier, some on credit.
     if (dow === 1) for (const br of [A, B]) {
@@ -171,6 +173,8 @@ function timed(name, fn) {
   };
   if (process.env.YEAR_DB) require('fs').writeFileSync(process.env.YEAR_DB, db.exportBytes());
   console.log(JSON.stringify(out, null, 1));
+  assert.equal(daysTaken, pl.revenueCents, 'the day sheets add up to the year');
+  assert.equal(daysGoods, pl.costCents, 'goods money on the day sheets adds up to the cost of goods');
   assert.ok(chk.ok, 'Number check: ' + chk.problems.join('; '));
   assert.ok(out.salesBookMatches, 'sales book equals profit and loss');
   assert.equal(neg.length, 0, 'no negative stock');

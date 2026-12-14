@@ -178,7 +178,7 @@
     const m = A.modal('<div class="mh"><h2>' + (p ? 'Edit product' : 'New product') + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
       '<div class="cols-2"><label class="field"><span>Code</span><input id="f-code" type="text" value="' + A.esc(v.code) + '"' + (p ? ' disabled' : ' autofocus') + '></label>' +
       '<label class="field"><span>Barcode (optional)</span><input id="f-barcode" type="text" value="' + A.esc(v.barcode || '') + '"></label></div>' +
-      '<label class="field"><span>Name</span><input id="f-name" type="text" value="' + A.esc(v.name) + '"' + (p ? ' autofocus' : '') + '></label>' +
+      '<label class="field"><span>Name</span><input id="f-name" type="text" value="' + A.esc(v.name) + '"' + (p ? ' autofocus' : '') + '><span class="small warn hidden" id="f-same" role="status"></span></label>' +
       '<div class="cols-3"><label class="field"><span>Category</span><input id="f-category" type="text" value="' + A.esc(v.category || '') + '"></label>' +
       '<label class="field"><span>Unit</span><input id="f-unit" type="text" value="' + A.esc(v.unit) + '" placeholder="pcs, m, kg"></label>' +
       '<label class="field"><span>Selling price KSh</span><input id="f-price" type="text" inputmode="decimal" value="' + A.esc(p ? v.price : '') + '"' + (p && !admin ? ' disabled title="Only an admin can change a price"' : '') + '></label></div>' +
@@ -205,6 +205,25 @@
     };
     drawPacks();
     A.$('#f-unit').addEventListener('change', drawPacks);
+    // The same item entered twice under slightly different names splits its stock in two (the old POS
+    // needed a "name cleanup" report for this). Liquid points out look-alikes while the name is typed.
+    if (!p) {
+      let all = null, timer = 0;
+      const norm = x => String(x || '').toLowerCase().replace(/(\d)\s*(mm|cm|m|kg|in|inch|inches|["”])(?![a-z])/g, '$1 $2').replace(/["”]|\binch(es)?\b|\bin\b/g, ' inch').replace(/[^a-z0-9]+/g, ' ').trim();
+      A.$('#f-name').addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(async () => {
+          const name = A.$('#f-name').value.trim(), out = A.$('#f-same');
+          if (!out) return;
+          if (name.length < 4) { out.classList.add('hidden'); return; }
+          if (!all) all = await A.call('listProducts', { includeInactive: true }).catch(() => []);
+          const n = norm(name);
+          const same = all.filter(x => norm(x.name) === n || (A.matchScore(n, norm(x.name)) >= 0.9 && A.matchScore(norm(x.name), n) >= 0.9)).slice(0, 3);
+          out.innerHTML = same.length ? A.icon('help', 14) + ' Already in Liquid: ' + same.map(x => '<b>' + A.esc(x.name) + '</b> (' + A.esc(x.code) + (x.active ? '' : ', switched off') + ')').join(', ') + '. If it is the same item, use that one so its stock stays in one place.' : '';
+          out.classList.toggle('hidden', !same.length);
+        }, 250);
+      });
+    }
     const ap = A.$('#f-addpack'); if (ap) ap.onclick = () => { packs.push({ name: '', factor: '', price: '', barcode: '' }); drawPacks(); const last = A.$$('[data-pf="name"]', m).pop(); if (last) last.focus(); };
     m.querySelector('[data-save]').onclick = async () => {
       const g = id => A.$('#f-' + id).value;

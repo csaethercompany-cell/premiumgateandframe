@@ -231,3 +231,10 @@ QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.
 - Search (Ctrl+K) finds anything, even misspelt ("hinj" finds hinges); when nothing matches exactly it shows the closest matches. If someone seems lost or idle, Liquid offers "Need any help?", which opens search.
 - Get help (Guide panel or search): support contacts and a problem report sent by email or WhatsApp from the person's own app; nothing is sent automatically.
 - Printing: a missing printer says "Printer not found" and offers Try again or Choose another printer; a printer that refuses the receipt page size is tried again on its own paper size.
+
+## A year of trading 0.19
+
+- `node test/year-run.js [days] [seed]` plays a full year at two shops (about 21,000 sales, shifts, deliveries, returns, counts, transfers, expenses) and times every action as the data grows. It checks the Number check, the sales book against the profit and loss, no negative stock, and that the day sheets add up to the year.
+- What it found: after a year the data file is about 45 MB, and saving it on the till's own thread after every sale took longer each month. The file is now written by a worker thread (core/saver.js) a moment after each change, with the same safe .tmp/.prev steps; Liquid waits for it before closing, restoring a backup or quitting. After a sale only the sold products are read again.
+- Day sheet: each branch's takings split into money for the goods sold (their buying price, to restock), VAT, and profit before expenses; also in the WhatsApp text.
+- New product: Liquid points out look-alike names already in the list ("Gate hing 4in" finds "Gate hinge 4 inch"), so one item's stock is not split under two names.

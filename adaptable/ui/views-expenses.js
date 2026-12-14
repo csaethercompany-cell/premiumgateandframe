@@ -207,6 +207,7 @@
       if (b.refundsCents) txt.push('Refunds: ' + n(b.refundsCents));
       b.expenses.forEach(e => txt.push('Expense: ' + e.category + (e.payee ? ' (' + e.payee + ')' : '') + ' ' + n(e.amount_cents) + (e.method ? ', ' + HOW[e.method] + (e.ref ? ' ' + e.ref : '') : '')));
       b.shifts.forEach(z => txt.push('Shift ' + z.number + ': counted ' + n(z.countedCents) + (z.varianceCents ? ', ' + (z.varianceCents > 0 ? 'over ' : 'short ') + n(Math.abs(z.varianceCents)) : ', exact')));
+      if (b.split && b.split.takenCents) txt.push('Goods (restock): ' + n(b.split.goodsCents) + ' | Profit: ' + n(b.split.profitCents) + (b.split.vatCents ? ' | VAT: ' + n(b.split.vatCents) : ''));
       if (b.cashToBankCents || b.sales) txt.push('Cash to bank: ' + n(b.cashToBankCents));
     });
     if (d.shared.length) { txt.push(''); txt.push('*All branches*'); d.shared.forEach(e => txt.push('Expense: ' + e.category + (e.payee ? ' (' + e.payee + ')' : '') + ' ' + n(e.amount_cents) + (e.method ? ', ' + HOW[e.method] + (e.ref ? ' ' + e.ref : '') : ''))); }
@@ -221,7 +222,12 @@
         (b.refundsCents ? row('Refunds', '-' + A.money(b.refundsCents)) : '') +
         b.expenses.map(e => row('Expense: ' + A.esc(e.category) + (e.method ? ' <span class="small muted">' + A.esc(HOW[e.method] + (e.ref ? ' ' + e.ref : '')) + '</span>' : ''), '-' + A.money(e.amount_cents))).join('') +
         b.shifts.map(z => row('Shift ' + A.esc(z.number) + ' counted', A.money(z.countedCents) + (z.varianceCents ? ' <span class="' + (z.varianceCents < 0 ? 'bad' : 'warn') + '">(' + (z.varianceCents > 0 ? '+' : '') + A.money(z.varianceCents) + ')</span>' : ''))).join('') +
-        row('<b>Cash to take to the bank</b>', '<b>' + A.money(b.cashToBankCents) + '</b>') + '</table></div>').join('') +
+        row('<b>Cash to take to the bank</b>', '<b>' + A.money(b.cashToBankCents) + '</b>') + '</table>' +
+        (b.split && b.split.takenCents ? '<div class="eyebrow" style="margin:14px 0 6px">Today\'s takings, split</div><table class="t">' +
+          row('Money for the goods sold <span class="small muted">(their buying price: set aside to restock)</span>', A.money(b.split.goodsCents)) +
+          (b.split.vatCents ? row('VAT in the prices <span class="small muted">(for KRA)</span>', A.money(b.split.vatCents)) : '') +
+          row('<b>Profit</b> <span class="small muted">(before expenses)</span>', '<b class="' + (b.split.profitCents < 0 ? 'bad' : 'good') + '">' + A.money(b.split.profitCents) + '</b>') + '</table>' : '') +
+        '</div>').join('') +
         (d.shared.length ? '<div class="card"><h3>All branches</h3><table class="t">' + d.shared.map(e => row('Expense: ' + A.esc(e.category), '-' + A.money(e.amount_cents))).join('') + '</table></div>' : '') + '</div>' +
       '<p class="small muted">Cash to take to the bank = cash sales + debts paid in cash − cash refunds − cash paid out of the drawer. The float is not included.</p>' +
       '<textarea id="dstext" readonly rows="8" style="width:100%;margin-top:8px;font-family:inherit" class="small">' + A.esc(text) + '</textarea>';
