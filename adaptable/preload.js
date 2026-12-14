@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('adaptable', {
   print: (html, opts) => ipcRenderer.invoke('print', html, opts),
   printers: () => ipcRenderer.invoke('printers'),
   backupNow: () => ipcRenderer.invoke('backup'),
+  restorePick: () => ipcRenderer.invoke('restore-pick'),
+  restoreApply: () => ipcRenderer.invoke('restore-apply'),
   openFile: kind => ipcRenderer.invoke('open-file', kind),
   saveFile: (name, base64) => ipcRenderer.invoke('save-file', name, base64),
   isDesktop: true

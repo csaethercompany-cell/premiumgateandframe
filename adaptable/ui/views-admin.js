@@ -552,8 +552,18 @@
         '<p class="small muted">The data on this computer and the daily copies are encrypted and locked to this Windows account, so a copied file cannot be read anywhere else. Every stock record, sold line and activity entry is permanent: nothing can be edited or deleted, only added.</p>' +
         '<p>Save an extra copy to a USB drive or another folder at least once a week. That copy is <b>not</b> encrypted, so it can be opened on a new computer if this one is lost: keep the USB drive somewhere safe.</p>' +
         (window.adaptable ? '<button class="btn primary" id="bk">Save a backup copy</button>' : '<p class="warn">Backups work in the desktop app.</p>') +
+        (window.adaptable && A.state.user.role === 'owner' ? '<h3 style="margin-top:22px">Put a backup back</h3><p class="small muted">Only if something went wrong. Pick a backup copy (from a USB drive, or one of the daily copies). Liquid shows what is in it before anything changes, keeps today\'s data as a separate copy first, then restarts on the backup.</p><button class="btn" id="rs">Choose a backup to put back</button>' : '') +
         '<p class="small muted" style="margin-top:14px">Online backup to the Liquid cloud comes in a later update.</p></div>';
-      const b = A.$('#bk'); if (b) b.onclick = async () => { const r = await window.adaptable.backupNow(); if (r && r.ok) A.toast('Backup saved to ' + r.path, 'ok'); };
+      const b = A.$('#bk'); if (b) b.onclick = async () => { const r = await window.adaptable.backupNow(); if (r && r.ok) A.toast('Backup saved to ' + r.path, 'ok'); else if (r && r.error) A.toast(r.error, 'err'); };
+      const rs = A.$('#rs'); if (rs) rs.onclick = async () => {
+        const p = await window.adaptable.restorePick();
+        if (!p || !p.ok) { if (p && p.error) A.toast(p.error, 'err'); return; }
+        const ok = await A.confirm('Put this backup back?', p.file + ': ' + (p.company || 'business') + ', ' + p.products + ' products, ' + p.sales + ' sales, last sale ' + (p.lastSale ? A.time(p.lastSale) : 'none') +
+          '. Everything after that backup will be replaced. Today\'s data is kept first as a separate copy in the backups folder. Liquid restarts.', 'Put it back and restart');
+        if (!ok) return;
+        const r = await window.adaptable.restoreApply();
+        if (r && !r.ok) A.toast(r.error, 'err');
+      };
     },
     async log(el) {
       const rows = await A.call('auditLog', { limit: 400 });

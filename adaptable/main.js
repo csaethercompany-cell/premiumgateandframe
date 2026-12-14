@@ -126,12 +126,67 @@ ipcMain.handle('print', (e, html, opts) => new Promise(resolve => {
   });
 }));
 
+/* Only an owner or admin who is signed in may take a readable copy of the whole business, or put one back. */
+function signedInRole() { const id = api && api.signedInUserId(); const u = id && api.service.userById(id); return u && u.active ? u.role : null; }
+
 ipcMain.handle('backup', async () => {
+  if (['owner', 'admin'].indexOf(signedInRole()) < 0) return { ok: false, error: 'Only an owner or admin can save a backup copy.' };
   const r = await dialog.showSaveDialog(win, { title: 'Save a backup copy', defaultPath: 'adaptable-backup-' + new Date().toISOString().slice(0, 10) + '.sqlite',
     filters: [{ name: 'Adaptable backup', extensions: ['sqlite'] }] });
   if (r.canceled || !r.filePath) return { ok: false };
   fs.writeFileSync(r.filePath, db.exportBytes());
+  api.service.auditNote(api.service.userById(api.signedInUserId()), 'backup.saved', null, { file: path.basename(r.filePath) });
   return { ok: true, path: r.filePath };
+});
+
+/* Putting a backup back. Step 1 reads the chosen copy and says what is in it; nothing changes.
+ * Step 2 (after the owner confirms) keeps the current data as a dated copy first, then puts the backup in place and restarts. */
+let restoreBytes = null;
+ipcMain.handle('restore-pick', async () => {
+  if (signedInRole() !== 'owner') return { ok: false, error: 'Only the owner can put a backup back.' };
+  // A computer linked to the cloud would send old data back up as if it were new; that needs support, not this button.
+  if (api.cloud.status().linked) return { ok: false, error: 'This computer is linked to the cloud. Putting a backup back here needs Liquid support, so the other branches are not affected.' };
+  const r = await dialog.showOpenDialog(win, { title: 'Choose a backup copy to put back', defaultPath: backupDir(), properties: ['openFile'], filters: [{ name: 'Liquid backup', extensions: ['sqlite'] }] });
+  if (r.canceled || !r.filePaths[0]) return { ok: false };
+  try {
+    let bytes = fs.readFileSync(r.filePaths[0]);
+    const { isEncrypted, unseal } = require('./core/db');
+    if (isEncrypted(bytes)) bytes = unseal(dataKey(), bytes);
+    const tmp = path.join(app.getPath('temp'), 'liquid-restore-' + process.pid + '.sqlite');
+    fs.writeFileSync(tmp, bytes);
+    const check = await openDb(tmp);
+    const info = check.get("SELECT (SELECT value FROM meta WHERE key='schema_version') AS schema, (SELECT COUNT(*) FROM sales) AS sales, (SELECT MAX(at) FROM sales) AS lastSale, (SELECT COUNT(*) FROM products) AS products");
+    const co = check.get("SELECT value FROM settings WHERE key='company'");
+    check.close(); fs.rmSync(tmp, { force: true });
+    restoreBytes = bytes;
+    return { ok: true, file: path.basename(r.filePaths[0]), company: co ? (JSON.parse(co.value).name || '') : '', sales: info.sales, lastSale: info.lastSale, products: info.products };
+  } catch (e) {
+    restoreBytes = null;
+    return { ok: false, error: 'That file is not a Liquid backup this computer can open. ' + (e && e.message || '') };
+  }
+});
+ipcMain.handle('restore-apply', async () => {
+  if (signedInRole() !== 'owner' || !restoreBytes) return { ok: false, error: 'Choose the backup again.' };
+  const file = path.join(dataDir(), 'adaptable.sqlite');
+  fs.mkdirSync(backupDir(), { recursive: true });
+  const keep = path.join(backupDir(), 'before-restore-' + new Date().toISOString().replace(/[:.]/g, '-') + '.sqlite');
+  fs.writeFileSync(keep, db.fileBytes());
+  const owner = api.service.userById(api.signedInUserId());
+  db.close();
+  // Write the backup in place (encrypted with this computer's key) and start again on it.
+  const { seal } = require('./core/db');
+  const key = dataKey();
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, key ? seal(key, restoreBytes) : restoreBytes);
+  fs.renameSync(tmp, file);
+  try {
+    const re = await openDb(file, undefined, { key });
+    require('./core/service').createService(re, {}).auditNote(owner, 'backup.restored', null, { keptCurrentAs: path.basename(keep) });
+    re.close();
+  } catch (e) { logError('restore note', e); }
+  restoreBytes = null;
+  app.relaunch(); app.exit(0);
+  return { ok: true };
 });
 
 /* Lets the screen read a file the person picks: a product spreadsheet (CSV), an old backup (JSON) or a logo. */
