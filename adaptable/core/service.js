@@ -468,6 +468,58 @@ function createService(db, opts) {
   function resetTour(actor) { db.tx(() => db.run('UPDATE users SET tour_done=0 WHERE id=?', [actor.id])); return true; }
 
   /* ---------- products and suppliers ---------- */
+  /* ---------- packs: a box of 12, a roll of 50 m. Stock stays in the product's own unit. ---------- */
+  function packsOf(code) {
+    return db.all('SELECT name, factor, price_cents, barcode FROM product_packs WHERE product_code=? AND active=1 ORDER BY factor, name', [code]);
+  }
+  function packRow(code, name) {
+    if (name === undefined || name === null || String(name).trim() === '') return null;
+    const k = db.get('SELECT * FROM product_packs WHERE product_code=? AND lower(name)=lower(?) AND active=1', [code, String(name).trim()]);
+    if (!k) fail('There is no pack called "' + String(name).trim() + '" for ' + productRow(code).name + '.');
+    return k;
+  }
+  /* A quantity (and a buying price) typed in packs, turned into the product's own unit. */
+  function inUnits(code, packName, qty, costCents) {
+    const pk = packRow(code, packName);
+    if (!pk) return { qty, cost: costCents, pack: null };
+    return { qty: round3(qty * pk.factor), cost: costCents === undefined ? undefined : Math.round(costCents / pk.factor), pack: pk };
+  }
+  function savePacks(actor, code, unit, list) {
+    const seen = {};
+    const want = (Array.isArray(list) ? list : []).filter(k => k && (String(k.name || '').trim() || Number(k.factor) > 0)).map(k => {
+      const name = clean(k.name, 30);
+      if (!name) fail('Give every pack a name, like "Box of 12".');
+      const lname = name.toLowerCase();
+      if (seen[lname]) fail('Two packs are called "' + name + '". Give each pack its own name.');
+      seen[lname] = true;
+      if (lname === String(unit || '').toLowerCase()) fail('"' + name + '" is already the product\'s own unit. Give the pack another name, like "Box of 12".');
+      const factor = M.qty(k.factor);
+      if (!(factor > 0)) fail('Say how many ' + (unit || 'units') + ' are in "' + name + '".');
+      if (Math.abs(factor - 1) < EPS) fail('"' + name + '" holds 1 ' + (unit || 'unit') + ', which is the product itself. A pack must hold more or less than one.');
+      const price = k.price === undefined || k.price === null || String(k.price).trim() === '' ? 0 : M.toCents(k.price);
+      if (price < 0) fail('A pack price cannot be negative.');
+      const barcode = clean(k.barcode, 60) || null;
+      if (barcode) {
+        const clash = db.get('SELECT code FROM products WHERE barcode=? AND code<>? UNION ALL SELECT product_code FROM product_packs WHERE barcode=? AND active=1 AND NOT (product_code=? AND lower(name)=?)', [barcode, code, barcode, code, lname]);
+        if (clash) fail('The barcode ' + barcode + ' is already used by ' + clash.code + '.');
+      }
+      return { name, factor, price, barcode };
+    });
+    const have = db.all('SELECT * FROM product_packs WHERE product_code=? AND active=1', [code]);
+    const key = arr => arr.map(k => [k.name.toLowerCase(), k.factor, k.price, k.barcode || ''].join('|')).sort().join('#');
+    if (key(want) === key(have.map(k => ({ name: k.name, factor: k.factor, price: k.price_cents, barcode: k.barcode })))) return false;
+    if (APPROVERS.indexOf(actor.role) < 0) fail('Only an admin can change packs, because packs carry prices.');
+    have.forEach(k => { if (!seen[k.name.toLowerCase()]) db.run('UPDATE product_packs SET active=0 WHERE product_code=? AND name=?', [code, k.name]); });
+    want.forEach(k => {
+      // A pack switched off earlier keeps its stored spelling, so the same row comes back.
+      const old = db.get('SELECT name FROM product_packs WHERE product_code=? AND lower(name)=lower(?)', [code, k.name]);
+      if (old) db.run('UPDATE product_packs SET name=?, factor=?, price_cents=?, barcode=?, active=1 WHERE product_code=? AND name=?', [k.name, k.factor, k.price, k.barcode, code, old.name]);
+      else db.run('INSERT INTO product_packs(product_code, name, factor, price_cents, barcode, active) VALUES (?,?,?,?,?,1)', [code, k.name, k.factor, k.price, k.barcode]);
+    });
+    audit(actor, 'product.packs', code, { packs: want.map(k => k.name + ' = ' + k.factor) });
+    return true;
+  }
+
   function upsertProduct(actor, p) {
     need(actor, MANAGERS, 'change products');
     const code = clean(p.code, 40);
@@ -496,6 +548,7 @@ function createService(db, opts) {
         audit(actor, 'product.add', code, { price });
       }
       if (wholesale !== null) db.run('UPDATE products SET wholesale_price_cents=? WHERE code=?', [wholesale, code]);
+      if (Array.isArray(p.packs)) savePacks(actor, code, clean(p.unit, 20) || 'pcs', p.packs);
       return code;
     });
   }
@@ -569,7 +622,12 @@ function createService(db, opts) {
     db.all(`SELECT product_code, branch_id, COUNT(*) AS n FROM (SELECT b.product_code, b.branch_id FROM batches b JOIN movements m ON m.batch_id=b.id GROUP BY b.id HAVING SUM(m.qty) > ${EPS}) GROUP BY product_code, branch_id`).forEach(r => {
       (batchCount[r.product_code] = batchCount[r.product_code] || {})[r.branch_id] = r.n;
     });
+    const packs = {};
+    db.all('SELECT * FROM product_packs WHERE active=1 ORDER BY factor, name').forEach(k => {
+      (packs[k.product_code] = packs[k.product_code] || []).push({ name: k.name, factor: k.factor, priceCents: k.price_cents, barcode: k.barcode || '' });
+    });
     return products.map(p => ({
+      packs: packs[p.code] || [],
       code: p.code, name: p.name, variant: p.variant, category: p.category, unit: p.unit, barcode: p.barcode,
       price: p.price_cents / 100, priceCents: p.price_cents, wholesalePriceCents: p.wholesale_price_cents || 0, vatClass: p.vat_class, reorderLevel: p.reorder_level, reorderQty: p.reorder_qty,
       supplier: p.supplier, img: p.img, active: !!p.active, stock: stock[p.code] || {}, batches: batchCount[p.code] || {}
@@ -622,8 +680,10 @@ function createService(db, opts) {
         [id, number, now(), clean(input.supplier, 80) || null, branch.id, 'open', clean(input.note, 300) || null, actor.id]);
       lines.forEach((l, i) => {
         productRow(l.code);
+        // Ordered in packs: the order keeps the product's own unit and the price of one unit.
+        const u = inUnits(l.code, l.pack, positiveQty(l.qty), Math.max(0, M.toCents(l.unitCost)));
         db.run('INSERT INTO po_lines(po_id, line_no, product_code, qty, unit_cost_cents, received_qty) VALUES (?,?,?,?,?,0)',
-          [id, i + 1, l.code, positiveQty(l.qty), Math.max(0, M.toCents(l.unitCost))]);
+          [id, i + 1, l.code, u.qty, u.cost]);
       });
       audit(actor, 'po.create', id, { number, lines: lines.length });
       return { id, number };
@@ -666,7 +726,7 @@ function createService(db, opts) {
       db.run('INSERT INTO receipts(id, number, at, po_id, supplier, branch_id, user_id, note) VALUES (?,?,?,?,?,?,?,?)',
         [id, number, at, po ? po.id : null, supplier, branch.id, actor.id, clean(input.note, 300) || null]);
       lines.forEach(l => {
-        const q = positiveQty(l.qty);
+        let q = positiveQty(l.qty);
         if (!po && (l.unitCost === undefined || l.unitCost === null || String(l.unitCost).trim() === '')) fail('Please enter the buying price for every product received.');
         let code = l.code, cost = M.toCents(l.unitCost);
         if (cost < 0) fail('Buying price cannot be negative.');
@@ -674,11 +734,14 @@ function createService(db, opts) {
           const pl = db.get('SELECT * FROM po_lines WHERE po_id=? AND line_no=?', [po.id, l.lineNo]);
           if (!pl) fail('That line is not on the order.');
           code = pl.product_code;
-          if (l.unitCost === undefined || l.unitCost === '') cost = pl.unit_cost_cents;
+          const typed = !(l.unitCost === undefined || l.unitCost === '');
+          if (l.pack) { const u = inUnits(code, l.pack, q, typed ? cost : undefined); q = u.qty; if (typed) cost = u.cost; }
+          if (!typed) cost = pl.unit_cost_cents;
           const after = round3(pl.received_qty + q);
           if (after > pl.qty + EPS) fail('Receiving ' + q + ' would be more than was ordered for ' + productRow(code).name + ' (' + round3(pl.qty - pl.received_qty) + ' still due).');
           db.run('UPDATE po_lines SET received_qty=? WHERE po_id=? AND line_no=?', [after, po.id, pl.line_no]);
         }
+        if (!po && l.pack) { const u = inUnits(code, l.pack, q, cost); q = u.qty; cost = u.cost; }
         const prod = productRow(code);
         const batch = newBatch({ product_code: code, branch_id: branch.id, received_at: at, unit_cost_cents: cost, source: 'receipt', source_id: id, supplier, expires_on: expiryDate(l.expiry, prod.name) });
         addMovement({ at, branch_id: branch.id, product_code: code, batch_id: batch, qty: q, kind: 'receive', ref_type: 'receipt', ref_id: id, user_id: actor.id });
@@ -703,20 +766,34 @@ function createService(db, opts) {
     const settings = getSettings();
     const cust = opts && opts.customerId ? customerRow(opts.customerId) : null;
     const wholesale = !!(cust && cust.price_list === 'wholesale');
+    // Selling from a quotation that is still valid: the quoted prices are kept, even if prices went up since.
+    const held = {};
+    const qt = opts && opts.quoteId ? db.get('SELECT * FROM quotes WHERE id=?', [opts.quoteId]) : null;
+    if (qt && qt.status === 'open' && qt.valid_until >= localDay()) {
+      db.all('SELECT product_code, pack_name, price_cents FROM quote_lines WHERE quote_id=?', [qt.id]).forEach(r => { held[r.product_code + '|' + (r.pack_name || '').toLowerCase()] = r.price_cents; });
+    }
     let subtotal = 0, discount = 0, vat = 0;
     const out = (lines || []).map(l => {
       const p = productRow(l.code);
-      const q = positiveQty(l.qty);
+      const n = positiveQty(l.qty);
+      const pk = packRow(p.code, l.pack);
       // A wholesale customer pays the wholesale price where one is set, otherwise the normal price.
-      const unit = wholesale && p.wholesale_price_cents > 0 ? p.wholesale_price_cents : p.price_cents;
-      const gross = M.lineCents(unit, q);
+      const base = wholesale && p.wholesale_price_cents > 0 ? p.wholesale_price_cents : p.price_cents;
+      // A pack has its own price where one is set; otherwise it costs its units at the unit price.
+      let unit = pk ? (pk.price_cents > 0 ? pk.price_cents : M.lineCents(base, pk.factor)) : base;
+      const hk = p.code + '|' + (pk ? pk.name.toLowerCase() : '');
+      const quoted = held[hk] !== undefined;
+      if (quoted) unit = held[hk];
+      const q = pk ? round3(n * pk.factor) : n;
+      const gross = M.lineCents(unit, n);
       const disc = Math.max(0, M.toCents(l.discount || 0));
       if (disc > gross) fail('The discount on ' + p.name + ' is more than the line total.');
       const total = gross - disc;
       const rate = vatRateFor(p, settings);
       const v = M.vatInclusive(total, rate);
       subtotal += gross; discount += disc; vat += v;
-      return { code: p.code, name: p.name, unit: p.unit, qty: q, priceCents: unit, wholesale: unit !== p.price_cents, discountCents: disc, vatRate: rate, vatCents: v, totalCents: total, batchId: l.batchId || null };
+      return { code: p.code, name: p.name, unit: p.unit, qty: q, packName: pk ? pk.name : null, packQty: pk ? n : null, packFactor: pk ? pk.factor : null,
+        priceCents: unit, wholesale: !quoted && !(pk && pk.price_cents > 0) && base !== p.price_cents, quoted, discountCents: disc, vatRate: rate, vatCents: v, totalCents: total, batchId: l.batchId || null };
     });
     return { lines: out, subtotalCents: subtotal, discountCents: discount, vatCents: vat, totalCents: subtotal - discount, priceList: wholesale ? 'wholesale' : 'retail' };
   }
@@ -735,7 +812,10 @@ function createService(db, opts) {
       if (sh.opened_by !== actor.id) fail(((userById(sh.opened_by) || {}).name || 'Someone else') + '\'s shift is open. Press their shift at the top and take over first.');
     }
     return db.tx(() => {
-      const q = quote(input.lines, { customerId: cust && cust.id });
+      const fromQuote = input.quoteId ? db.get('SELECT * FROM quotes WHERE id=?', [input.quoteId]) : null;
+      if (input.quoteId && !fromQuote) fail('Unknown quotation.');
+      if (fromQuote && fromQuote.status !== 'open') fail('Quotation ' + fromQuote.number + ' is already ' + (fromQuote.status === 'sold' ? 'sold' : 'cancelled') + '.');
+      const q = quote(input.lines, { customerId: cust && cust.id, quoteId: fromQuote && fromQuote.id });
       // One payment, or several that add up to the total exactly (a split payment).
       let pays;
       if (Array.isArray(input.payments) && input.payments.length) {
@@ -784,9 +864,13 @@ function createService(db, opts) {
           cost += M.lineCents(pt.unit_cost_cents, pt.qty);
           addMovement({ at, branch_id: branch.id, product_code: l.code, batch_id: pt.batch_id, qty: -pt.qty, kind: 'sale', ref_type: 'sale', ref_id: id, user_id: actor.id });
         });
-        db.run('INSERT INTO sale_lines(sale_id, line_no, product_code, name, qty, price_cents, discount_cents, vat_rate, vat_cents, total_cents, cost_cents, batch_chosen_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-          [id, i + 1, l.code, l.name, l.qty, l.priceCents, l.discountCents, l.vatRate, l.vatCents, l.totalCents, cost, l.batchId ? actor.id : null]);
+        db.run('INSERT INTO sale_lines(sale_id, line_no, product_code, name, qty, price_cents, discount_cents, vat_rate, vat_cents, total_cents, cost_cents, batch_chosen_by, pack_name, pack_qty) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+          [id, i + 1, l.code, l.name, l.qty, l.priceCents, l.discountCents, l.vatRate, l.vatCents, l.totalCents, cost, l.batchId ? actor.id : null, l.packName, l.packQty]);
       });
+      if (fromQuote) {
+        db.run("UPDATE quotes SET status='sold', sale_id=?, closed_at=?, closed_by=? WHERE id=?", [id, at, actor.id, fromQuote.id]);
+        audit(actor, 'quote.sold', fromQuote.id, { number: fromQuote.number, sale: number });
+      }
       // A sale paid by an M-Pesa prompt uses that payment exactly once, for exactly this total.
       if (input.mpesaCheckoutId) {
         const mp = pays.filter(p => p.method === 'mpesa');
@@ -796,6 +880,68 @@ function createService(db, opts) {
       }
       audit(actor, 'sale', id, { number, total: q.totalCents, payment });
       return getSale(id);
+    });
+  }
+
+  /* ---------- quotations: prices written down for a customer; no stock moves ---------- */
+  function localDay(d) {
+    const x = d || new Date();
+    return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
+  }
+  function saveQuote(actor, input) {
+    need(actor, ROLES, 'make quotations');
+    const branch = branchRow(input.branchId);
+    if (!input.lines || !input.lines.length) fail('The quotation is empty. Add products first.');
+    const cust = input.customerId ? customerRow(input.customerId) : null;
+    const name = cust ? cust.name : clean(input.customer, 80);
+    if (!name) fail('Who is the quotation for? Type the customer\'s name.');
+    const days = Number(input.validDays);
+    if (!(Number.isInteger(days) && days >= 1 && days <= 365)) fail('Valid for must be a whole number of days, from 1 to 365.');
+    return db.tx(() => {
+      const q = quote(input.lines, { customerId: cust && cust.id });
+      q.lines.forEach(l => {
+        const p = productRow(l.code);
+        if (!p.active) fail(p.name + ' is switched off.');
+        if (p.price_cents <= 0) fail(p.name + ' has no selling price yet. Ask an admin to set one.');
+      });
+      const until = new Date(); until.setDate(until.getDate() + days);
+      const id = uuid(), at = now();
+      const number = nextNumber('quotes', branch.code + '-QT-');
+      db.run('INSERT INTO quotes(id, number, at, branch_id, user_id, customer_id, customer, phone, valid_until, note, subtotal_cents, discount_cents, vat_cents, total_cents, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [id, number, at, branch.id, actor.id, cust ? cust.id : null, name, clean(input.phone, 30) || (cust && cust.phone) || null, localDay(until), clean(input.note, 300) || null,
+          q.subtotalCents, q.discountCents, q.vatCents, q.totalCents, 'open']);
+      q.lines.forEach((l, i) => db.run('INSERT INTO quote_lines(quote_id, line_no, product_code, name, qty, pack_name, pack_qty, price_cents, discount_cents, vat_rate, vat_cents, total_cents) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        [id, i + 1, l.code, l.name, l.qty, l.packName, l.packQty, l.priceCents, l.discountCents, l.vatRate, l.vatCents, l.totalCents]));
+      audit(actor, 'quote', id, { number, total: q.totalCents });
+      return getQuote(id);
+    });
+  }
+  function quoteState(r) { return r.status === 'open' && r.valid_until < localDay() ? 'expired' : r.status; }
+  function getQuote(id) {
+    const r = db.get('SELECT q.*, br.name AS branch, u.name AS cashier FROM quotes q JOIN branches br ON br.id=q.branch_id LEFT JOIN users u ON u.id=q.user_id WHERE q.id=? OR q.number=?', [id, id]);
+    if (!r) fail('Unknown quotation.');
+    r.lines = db.all('SELECT * FROM quote_lines WHERE quote_id=? ORDER BY line_no', [r.id]);
+    r.state = quoteState(r);
+    if (r.sale_id) { const s = db.get('SELECT number FROM sales WHERE id=?', [r.sale_id]); r.sale_number = s ? s.number : null; }
+    return r;
+  }
+  function listQuotes(filter) {
+    const f = filter || {};
+    const where = [], args = [];
+    if (f.branchId) { where.push('q.branch_id=?'); args.push(f.branchId); }
+    return db.all('SELECT q.id, q.number, q.at, q.customer, q.phone, q.valid_until, q.status, q.total_cents, q.sale_id, br.name AS branch, u.name AS cashier, (SELECT COUNT(*) FROM quote_lines l WHERE l.quote_id=q.id) AS items FROM quotes q JOIN branches br ON br.id=q.branch_id LEFT JOIN users u ON u.id=q.user_id' +
+      (where.length ? ' WHERE ' + where.join(' AND ') : '') + ' ORDER BY q.at DESC LIMIT ' + Math.min(+f.limit || 300, 2000), args)
+      .map(r => Object.assign(r, { state: quoteState(r) }));
+  }
+  function cancelQuote(actor, id) {
+    need(actor, ROLES, 'cancel quotations');
+    return db.tx(() => {
+      const r = db.get('SELECT * FROM quotes WHERE id=?', [id]);
+      if (!r) fail('Unknown quotation.');
+      if (r.status !== 'open') fail('Quotation ' + r.number + ' is already ' + (r.status === 'sold' ? 'sold' : 'cancelled') + '.');
+      db.run("UPDATE quotes SET status='cancelled', closed_at=?, closed_by=? WHERE id=?", [now(), actor.id, id]);
+      audit(actor, 'quote.cancel', id, { number: r.number });
+      return getQuote(id);
     });
   }
 
@@ -1430,7 +1576,7 @@ function createService(db, opts) {
     upsertProduct, listProducts, productDetail, addSupplier, listSuppliers,
     openBatches, onHand, addOpeningStock,
     createPO, listPOs, cancelPO, receiveGoods,
-    quote, completeSale, getSale, listSales,
+    quote, completeSale, getSale, listSales, saveQuote, getQuote, listQuotes, cancelQuote, packsOf,
     takeOverShift, staffOverview,
     listCustomers, saveCustomer, customerStatement, receiveCustomerPayment, customerBalance,
     holdSale, listHeld, takeHeld, requestReturn, openShift, closeShift, shiftStatus, listShifts,

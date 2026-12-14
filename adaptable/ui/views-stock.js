@@ -10,7 +10,8 @@
   }
 
   /* A product picker used by counts, transfers, orders and deliveries: returns a small table the person fills in. */
-  function lineEditor(products, cols, initial) {
+  function lineEditor(products, cols, initial, opts) {
+    const withPacks = !!(opts && opts.packs);
     const id = 'le' + Math.random().toString(36).slice(2, 7);
     const lines = (initial || []).slice();
     const html = '<div id="' + id + '"><div class="row"><input type="search" class="grow" data-find placeholder="Type a product name or code to add it"></div>' +
@@ -25,13 +26,17 @@
         A.$$('[data-pick]', hits).forEach(b => b.onclick = () => { if (!lines.some(l => l.code === b.dataset.pick)) lines.push({ code: b.dataset.pick }); find.value = ''; hits.innerHTML = ''; draw(); find.focus(); });
       };
       function draw() {
-        tb.innerHTML = lines.length ? '<tr><th>Product</th>' + cols.map(c => '<th class="num">' + c.label + '</th>').join('') + '<th></th></tr>' + lines.map((l, i) => {
+        tb.innerHTML = lines.length ? '<tr><th>Product</th>' + (withPacks ? '<th>Counted in</th>' : '') + cols.map(c => '<th class="num">' + c.label + '</th>').join('') + '<th></th></tr>' + lines.map((l, i) => {
           const p = products.find(x => x.code === l.code) || { name: l.code, unit: '' };
-          return '<tr><td>' + A.esc(p.name) + '<div class="small muted">' + A.esc(p.code) + '</div></td>' + cols.map(c => '<td class="num">' + (c.show ? c.show(p, l) : c.type === 'date' ? '<input type="date" data-i="' + i + '" data-k="' + c.key + '" value="' + A.esc(l[c.key] || '') + '" style="width:150px">' : '<input data-i="' + i + '" data-k="' + c.key + '" value="' + A.esc(l[c.key] == null ? '' : l[c.key]) + '" inputmode="decimal" style="width:110px;text-align:right">') + '</td>').join('') +
+          const packs = p.packs || [];
+          const unitCell = !withPacks ? '' : '<td>' + (packs.length ? '<select data-pk="' + i + '" style="width:auto;padding:5px 8px"><option value="">' + A.esc(p.unit) + '</option>' +
+            packs.map(k => '<option value="' + A.esc(k.name) + '"' + (k.name === l.pack ? ' selected' : '') + '>' + A.esc(k.name) + ' (' + A.qty(k.factor) + ' ' + A.esc(p.unit) + ')</option>').join('') + '</select>' : A.esc(p.unit)) + '</td>';
+          return '<tr><td>' + A.esc(p.name) + '<div class="small muted">' + A.esc(p.code) + '</div></td>' + unitCell + cols.map(c => '<td class="num">' + (c.show ? c.show(p, l) : c.type === 'date' ? '<input type="date" data-i="' + i + '" data-k="' + c.key + '" value="' + A.esc(l[c.key] || '') + '" style="width:150px">' : '<input data-i="' + i + '" data-k="' + c.key + '" value="' + A.esc(l[c.key] == null ? '' : l[c.key]) + '" inputmode="decimal" style="width:110px;text-align:right">') + '</td>').join('') +
             '<td><button class="icon-btn" data-del="' + i + '">' + A.icon('trash', 18) + '</button></td></tr>';
         }).join('') : '<tr><td class="muted small">No products added yet.</td></tr>';
         A.$$('input[data-i]', tb).forEach(inp => inp.oninput = () => { lines[+inp.dataset.i][inp.dataset.k] = inp.value; });
         A.$$('[data-del]', tb).forEach(b => b.onclick = () => { lines.splice(+b.dataset.del, 1); draw(); });
+        A.$$('select[data-pk]', tb).forEach(sel => sel.onchange = () => { lines[+sel.dataset.pk].pack = sel.value; });
       }
       draw();
     }
@@ -138,15 +143,34 @@
       '<label class="field"><span>Unit</span><input id="f-unit" type="text" value="' + A.esc(v.unit) + '" placeholder="pcs, m, kg"></label>' +
       '<label class="field"><span>Selling price KSh</span><input id="f-price" type="text" inputmode="decimal" value="' + A.esc(p ? v.price : '') + '"' + (p && !admin ? ' disabled title="Only an admin can change a price"' : '') + '></label></div>' +
       '<label class="field"><span>Wholesale price KSh (optional, for wholesale customers; type 0 to remove)</span><input id="f-wprice" type="text" inputmode="decimal" value="' + (p && v.wholesalePriceCents ? v.wholesalePriceCents / 100 : '') + '"' + (!admin ? ' disabled title="Only an admin can change a price"' : '') + '></label>' +
+      '<div class="field"><span>Packs (optional)</span><div class="small muted" style="margin-bottom:6px">Sell or buy this in boxes, rolls or bundles as well. Stock always counts in the unit above. Leave a pack price empty to charge its units at the normal price.</div>' +
+        '<div style="overflow-x:auto"><table class="t packs-t" id="f-packs"></table></div>' + (admin ? '<button class="btn small" id="f-addpack" type="button" style="margin-top:6px">' + A.icon('plus', 14) + ' Add a pack</button>' : '<div class="small muted">Only an admin can change packs, because packs carry prices.</div>') + '</div>' +
       '<div class="cols-3"><label class="field"><span>VAT</span><select id="f-vat">' + [['standard', 'Standard (16%)'], ['zero', 'Zero-rated'], ['exempt', 'Exempt']].map(o => '<option value="' + o[0] + '"' + (o[0] === v.vatClass ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label>' +
       '<label class="field"><span>Reorder when at</span><input id="f-rl" type="text" inputmode="decimal" value="' + A.esc(v.reorderLevel) + '"></label>' +
       '<label class="field"><span>Usual supplier</span><input id="f-sup" type="text" value="' + A.esc(v.supplier || '') + '"></label></div>' +
       '<label class="switch"><input type="checkbox" id="f-active"' + (v.active ? ' checked' : '') + '><i></i> Available for sale</label>' +
-      '<div class="row end" style="margin-top:16px"><button class="btn" data-close>Cancel</button><button class="btn primary" data-save>Save</button></div>');
+      '<div class="row end" style="margin-top:16px"><button class="btn" data-close>Cancel</button><button class="btn primary" data-save>Save</button></div>', { wide: true });
+    const packs = (v.packs || []).map(k => ({ name: k.name, factor: k.factor, price: k.priceCents ? k.priceCents / 100 : '', barcode: k.barcode || '' }));
+    const drawPacks = () => {
+      const unit = A.$('#f-unit').value.trim() || 'units';
+      const dis = admin ? '' : ' disabled';
+      A.$('#f-packs').innerHTML = packs.length ? '<tr><th>Pack name</th><th class="num">How many ' + A.esc(unit) + '</th><th class="num">Price KSh</th><th>Barcode</th><th></th></tr>' + packs.map((k, i) =>
+        '<tr><td><input data-pf="name" data-pi="' + i + '" value="' + A.esc(k.name) + '" placeholder="e.g. Box of 12" style="width:100%;min-width:150px"' + dis + '></td>' +
+        '<td class="num"><input data-pf="factor" data-pi="' + i + '" value="' + A.esc(k.factor) + '" inputmode="decimal" style="width:76px;text-align:right"' + dis + '></td>' +
+        '<td class="num"><input data-pf="price" data-pi="' + i + '" value="' + A.esc(k.price) + '" inputmode="decimal" style="width:104px;text-align:right" placeholder="Units x price"' + dis + '></td>' +
+        '<td><input data-pf="barcode" data-pi="' + i + '" value="' + A.esc(k.barcode) + '" style="width:110px" placeholder="Optional"' + dis + '></td>' +
+        '<td>' + (admin ? '<button class="icon-btn" type="button" data-pdel="' + i + '" aria-label="Remove pack">' + A.icon('trash', 18) + '</button>' : '') + '</td></tr>').join('') : '<tr><td class="muted small">No packs. Sold only by the ' + A.esc(unit) + '.</td></tr>';
+      A.$$('[data-pf]', m).forEach(inp => inp.oninput = () => { packs[+inp.dataset.pi][inp.dataset.pf] = inp.value; });
+      A.$$('[data-pdel]', m).forEach(b => b.onclick = () => { packs.splice(+b.dataset.pdel, 1); drawPacks(); });
+    };
+    drawPacks();
+    A.$('#f-unit').addEventListener('change', drawPacks);
+    const ap = A.$('#f-addpack'); if (ap) ap.onclick = () => { packs.push({ name: '', factor: '', price: '', barcode: '' }); drawPacks(); const last = A.$$('[data-pf="name"]', m).pop(); if (last) last.focus(); };
     m.querySelector('[data-save]').onclick = async () => {
       const g = id => A.$('#f-' + id).value;
       const r = await A.try('upsertProduct', { code: p ? p.code : g('code').trim(), name: g('name'), barcode: g('barcode'), category: g('category'), unit: g('unit'),
-        price: A.$('#f-price').disabled ? v.price : g('price'), wholesalePrice: A.$('#f-wprice').disabled ? undefined : g('wprice'), vatClass: A.$('#f-vat').value, reorderLevel: A.num(g('rl')), reorderQty: v.reorderQty, supplier: g('sup'), img: v.img, variant: v.variant, active: A.$('#f-active').checked });
+        price: A.$('#f-price').disabled ? v.price : g('price'), wholesalePrice: A.$('#f-wprice').disabled ? undefined : g('wprice'), vatClass: A.$('#f-vat').value, reorderLevel: A.num(g('rl')), reorderQty: v.reorderQty, supplier: g('sup'), img: v.img, variant: v.variant, active: A.$('#f-active').checked,
+        packs: admin ? packs.filter(k => String(k.name).trim() || String(k.factor).trim()).map(k => ({ name: k.name, factor: A.num(k.factor), price: k.price, barcode: k.barcode })) : undefined });
       if (r) { A.closeModal(); A.toast('Saved.', 'ok'); A.go('products'); }
     };
   }
@@ -177,25 +201,25 @@
         '<tr><td colspan="7" class="empty">No orders yet.</td></tr>') + '</table></div>';
     const supOpts = '<datalist id="sups">' + suppliers.map(s => '<option value="' + A.esc(s.name) + '">').join('') + '</datalist>';
     A.$('#newpo').onclick = () => {
-      const ed = lineEditor(products, [{ label: 'Quantity', key: 'qty' }, { label: 'Buying price KSh', key: 'unitCost' }]);
+      const ed = lineEditor(products, [{ label: 'Quantity', key: 'qty' }, { label: 'Buying price KSh, each', key: 'unitCost' }], null, { packs: true });
       const m = A.modal('<div class="mh"><h2>New purchase order</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' + supOpts +
         '<div class="cols-2"><label class="field"><span>Supplier</span><input id="sup" list="sups" type="text"></label><label class="field"><span>Deliver to</span><select id="br">' +
         A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === A.branchId() ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('') + '</select></label></div>' + ed.html +
         '<div class="row end" style="margin-top:14px"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>Save order</button></div>', { wide: true });
       ed.mount(m);
       m.querySelector('[data-go]').onclick = async () => {
-        const r = await A.try('createPO', { supplier: A.$('#sup').value, branchId: A.$('#br').value, lines: ed.lines.map(l => ({ code: l.code, qty: A.num(l.qty), unitCost: A.num(l.unitCost) })) });
+        const r = await A.try('createPO', { supplier: A.$('#sup').value, branchId: A.$('#br').value, lines: ed.lines.map(l => ({ code: l.code, qty: A.num(l.qty), pack: l.pack || undefined, unitCost: A.num(l.unitCost) })) });
         if (r) { A.closeModal(); A.toast('Order ' + r.number + ' saved.', 'ok'); A.go('purchases'); }
       };
     };
     A.$('#direct').onclick = () => {
-      const ed = lineEditor(products, [{ label: 'Quantity', key: 'qty' }, { label: 'Buying price KSh', key: 'unitCost' }].concat(A.usesExpiry() ? [{ label: 'Expires', key: 'expiry', type: 'date' }] : []));
+      const ed = lineEditor(products, [{ label: 'Quantity', key: 'qty' }, { label: 'Buying price KSh, each', key: 'unitCost' }].concat(A.usesExpiry() ? [{ label: 'Expires', key: 'expiry', type: 'date' }] : []), null, { packs: true });
       const m = A.modal('<div class="mh"><h2>Receive a delivery at ' + A.esc(A.branchName()) + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' + supOpts +
         '<div class="cols-2"><label class="field"><span>Supplier</span><input id="sup" list="sups" type="text"></label><label class="field"><span>Date it arrived</span><input id="dt" type="date" value="' + new Date().toISOString().slice(0, 10) + '"></label></div>' + ed.html +
         '<div class="row end" style="margin-top:14px"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>Add to stock</button></div>', { wide: true });
       ed.mount(m);
       m.querySelector('[data-go]').onclick = async () => {
-        const r = await A.try('receiveGoods', { branchId: A.branchId(), supplier: A.$('#sup').value, date: A.$('#dt').value, lines: ed.lines.map(l => ({ code: l.code, qty: A.num(l.qty), unitCost: l.unitCost, expiry: l.expiry || undefined })) });
+        const r = await A.try('receiveGoods', { branchId: A.branchId(), supplier: A.$('#sup').value, date: A.$('#dt').value, lines: ed.lines.map(l => ({ code: l.code, qty: A.num(l.qty), pack: l.pack || undefined, unitCost: l.unitCost, expiry: l.expiry || undefined })) });
         if (r) { A.closeModal(); A.toast('Delivery ' + r.number + ' added to stock.', 'ok'); A.go('purchases'); }
       };
     };

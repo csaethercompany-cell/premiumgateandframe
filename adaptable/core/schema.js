@@ -11,7 +11,7 @@
  *    the cloud sync arrives in Phase 2. Human numbers (receipt numbers) are separate.
  *  - Money is whole cents. Quantities are REAL rounded to 3 decimals.
  */
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 const SCHEMA = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -237,7 +237,36 @@ CREATE INDEX returns_sale ON returns(sale_id);
 CREATE INDEX sales_customer ON sales(customer_id);
 `);
 }
-const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6 };
+/* V7: selling and buying in packs (a box of 12, a roll of 50 m), and quotations.
+ * Stock is always kept in the product's own unit; a pack only says how many of those it holds. */
+const V7 = `
+CREATE TABLE product_packs (
+  product_code TEXT NOT NULL REFERENCES products(code), name TEXT NOT NULL,
+  factor REAL NOT NULL CHECK (factor > 0), price_cents INTEGER NOT NULL DEFAULT 0 CHECK (price_cents >= 0),
+  barcode TEXT, active INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (product_code, name)
+);
+CREATE INDEX product_packs_barcode ON product_packs(barcode);
+ALTER TABLE sale_lines ADD COLUMN pack_name TEXT;
+ALTER TABLE sale_lines ADD COLUMN pack_qty REAL;
+CREATE TABLE quotes (
+  id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, at TEXT NOT NULL,
+  branch_id TEXT NOT NULL REFERENCES branches(id), user_id TEXT,
+  customer_id TEXT, customer TEXT, phone TEXT, valid_until TEXT NOT NULL, note TEXT,
+  subtotal_cents INTEGER NOT NULL, discount_cents INTEGER NOT NULL, vat_cents INTEGER NOT NULL, total_cents INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','sold','cancelled')),
+  sale_id TEXT, closed_at TEXT, closed_by TEXT
+);
+CREATE TABLE quote_lines (
+  quote_id TEXT NOT NULL REFERENCES quotes(id), line_no INTEGER NOT NULL,
+  product_code TEXT NOT NULL, name TEXT NOT NULL, qty REAL NOT NULL CHECK (qty > 0),
+  pack_name TEXT, pack_qty REAL, price_cents INTEGER NOT NULL, discount_cents INTEGER NOT NULL DEFAULT 0,
+  vat_rate REAL NOT NULL DEFAULT 0, vat_cents INTEGER NOT NULL DEFAULT 0, total_cents INTEGER NOT NULL,
+  PRIMARY KEY (quote_id, line_no)
+);
+CREATE INDEX quotes_at ON quotes(at);
+`;
+const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7 };
 
 /* Runs after every open: (re)creates the triggers that record changes for the cloud. */
 function prepare(db) { require('./sync').installTriggers(db); }

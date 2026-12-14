@@ -127,7 +127,8 @@ function createImporter(service, db) {
     const settings = service.publicSettings();
     const products = service.listProducts({ includeInactive: true }).map(p => ({
       code: p.code, name: p.name, variant: p.variant || '', category: p.category || '', unit: p.unit, price: p.price, barcode: p.barcode || '',
-      reorderLevel: p.reorderLevel, reorderQty: p.reorderQty, supplier: p.supplier || '', vatClass: p.vatClass, img: p.img || '', active: p.active
+      reorderLevel: p.reorderLevel, reorderQty: p.reorderQty, supplier: p.supplier || '', vatClass: p.vatClass, img: p.img || '', active: p.active,
+      packs: (p.packs || []).map(k => ({ name: k.name, factor: k.factor, price: k.priceCents / 100, barcode: k.barcode || '' }))
     }));
     const catalogue = {
       format: 'adaptable-catalogue', version: 1, exportedAt: new Date().toISOString(),
@@ -155,7 +156,9 @@ function createImporter(service, db) {
     const products = c.products.filter(p => p && p.code && p.name).map(p => ({
       code: String(p.code), name: String(p.name), variant: p.variant || '', category: p.category || '', unit: p.unit || 'pcs', price: Number(p.price) || 0,
       barcode: p.barcode || '', reorderLevel: p.reorderLevel || 0, reorderQty: p.reorderQty || 0, supplier: p.supplier || '',
-      vatClass: ['standard', 'zero', 'exempt'].indexOf(p.vatClass) >= 0 ? p.vatClass : 'standard', img: typeof p.img === 'string' ? p.img : '', active: p.active !== false
+      vatClass: ['standard', 'zero', 'exempt'].indexOf(p.vatClass) >= 0 ? p.vatClass : 'standard', img: typeof p.img === 'string' ? p.img : '', active: p.active !== false,
+      // Packs travel with the catalogue; an older catalogue without them leaves packs as they are.
+      packs: Array.isArray(p.packs) ? p.packs.filter(k => k && k.name).map(k => ({ name: String(k.name), factor: Number(k.factor) || 0, price: Number(k.price) || 0, barcode: k.barcode ? String(k.barcode) : '' })) : undefined
     }));
     return { c, products };
   }

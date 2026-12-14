@@ -19,6 +19,8 @@
   A.money = (cents, cur) => (cur || 'KSh') + ' ' + (Math.round(cents) / 100).toLocaleString('en-KE', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
   A.qty = q => (Math.round(q * 1000) / 1000).toLocaleString('en-KE', { maximumFractionDigits: 3 });
   A.date = iso => iso ? new Date(iso).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  /* A calendar day kept as YYYY-MM-DD (like a quotation's valid-until), shown without any time zone shift. */
+  A.dayText = d => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : (d || ''); };
   A.dateShort = iso => iso ? new Date(iso).toLocaleDateString('en-KE', { day: 'numeric', month: 'short' }) : '';
   A.time = iso => iso ? new Date(iso).toLocaleString('en-KE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
   A.initials = name => String(name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
@@ -148,6 +150,7 @@
     bank: 'M3 10h18L12 4zM5 10v8M9 10v8M15 10v8M19 10v8M3 20h18',
     credit: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM19 8v6M22 11h-6',
     check: 'M20 6L9 17l-5-5',
+    quote: 'M6 2h9l5 5v15H6zM15 2v5h5M9 12h8M9 16h5M9 8h2',
     up: 'M12 19V5M5 12l7-7 7 7',
     down: 'M12 5v14M19 12l-7 7-7-7',
     upload: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12',

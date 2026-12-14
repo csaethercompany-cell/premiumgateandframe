@@ -38,7 +38,10 @@ const TABLES = {
   customer_payments: { pk: ['id'] },
   returns: { pk: ['id'] },
   return_lines: { pk: ['return_id', 'line_no'] },
-  shifts: { pk: ['id'] }
+  shifts: { pk: ['id'] },
+  product_packs: { pk: ['product_code', 'name'] },
+  quotes: { pk: ['id'] },
+  quote_lines: { pk: ['quote_id', 'line_no'] }
 };
 /* Order used when copying everything up for the first time, parents before children. */
 const ORDER = Object.keys(TABLES);

@@ -1,7 +1,7 @@
 /* The till. */
 (function () {
   const A = window.A;
-  const sell = { customerId: '', customerName: '', split: null, held: 0, cart: [], payment: 'cash', tendered: '', customer: '', ref: '', q: '', cat: '', products: [], quote: null, batches: {}, phone: '', mpesaReady: false, mpesaManual: false, paid: null };
+  const sell = { quoteId: '', quoteNumber: '', quoteUntil: '', customerId: '', customerName: '', split: null, held: 0, cart: [], payment: 'cash', tendered: '', customer: '', ref: '', q: '', cat: '', products: [], quote: null, batches: {}, phone: '', mpesaReady: false, mpesaManual: false, paid: null };
   const PAYS = [['cash', 'Cash', 'cash'], ['mpesa', 'M-Pesa', 'phone'], ['card', 'Card', 'card'], ['bank', 'Bank', 'bank'], ['credit', 'Credit', 'credit'], ['split', 'Split', 'split']];
   const PAY_NAME = { cash: 'Cash', mpesa: 'M-Pesa', card: 'Card', bank: 'Bank', credit: 'Credit' };
 
@@ -17,23 +17,28 @@
       '<div class="cats"><button data-cat="" class="' + (sell.cat ? '' : 'on') + '">All</button>' + cats.map(c => '<button data-cat="' + A.esc(c) + '" class="' + (c === sell.cat ? 'on' : '') + '">' + A.esc(c) + '</button>').join('') + '</div>' +
       '<div class="tiles" id="tiles" data-tour="tiles"></div></div>' +
       '<div class="card cart" data-tour="cart"><div class="head"><h2 style="margin:0">Sale</h2><span class="grow"></span>' +
+        '<button class="btn ghost small" id="quoteBtn" data-tip="Write these prices down for the customer as a quotation. No stock moves until it is sold.">Quote</button>' +
         '<button class="btn ghost small" id="holdBtn" data-tip="Park this sale and serve the next customer. Pick it up later from Held.">Hold</button>' +
         '<button class="btn ghost small" id="heldBtn" data-tip="Sales parked on this computer.">Held' + (sell.held ? ' (' + sell.held + ')' : '') + '</button>' +
         '<button class="btn ghost small" id="recent">Recent sales</button></div>' +
         '<div class="cust-row"><button class="chip cust" id="custBtn" data-tip="Who is buying. Needed for credit; wholesale customers get wholesale prices.">' + A.icon('user', 16) + '<span id="custName">' + (sell.customerName ? A.esc(sell.customerName) : 'Add customer') + '</span></button></div>' +
-      '<div class="lines" id="lines"></div><div class="totals" id="totals"></div></div></div>';
+      '<div id="qtBanner"></div><div class="lines" id="lines"></div><div class="totals" id="totals"></div></div></div>';
     const sq = A.$('#sq');
     sq.oninput = () => { sell.q = sq.value; tiles(); };
     sq.onkeydown = e => {
       if (e.key !== 'Enter') return;
       const v = sq.value.trim().toLowerCase();
       const hit = sell.products.find(p => p.code.toLowerCase() === v || (p.barcode && p.barcode.toLowerCase() === v));
+      // A pack's own barcode adds the pack (a box of 12), not one piece.
+      const packHit = !hit && v && sell.products.map(p => ({ p, k: (p.packs || []).find(k => k.barcode && k.barcode.toLowerCase() === v) })).find(x => x.k);
       if (hit) { add(hit.code); sq.value = sell.q = ''; tiles(); }
+      else if (packHit) { add(packHit.p.code, packHit.k.name); sq.value = sell.q = ''; tiles(); }
       else { const list = filtered(); if (list.length === 1) { add(list[0].code); sq.value = sell.q = ''; tiles(); } }
     };
     A.$$('[data-cat]').forEach(b => b.onclick = () => { sell.cat = b.dataset.cat; A.$$('[data-cat]').forEach(x => x.classList.toggle('on', x === b)); tiles(); });
     A.$('#recent').onclick = recent;
     A.$('#holdBtn').onclick = hold;
+    A.$('#quoteBtn').onclick = makeQuote;
     A.$('#heldBtn').onclick = heldList;
     A.$('#custBtn').onclick = pickCustomer;
     A.call('listHeld', { branchId: A.branchId() }).then(h => { sell.held = h.length; const b = A.$('#heldBtn'); if (b) b.textContent = 'Held' + (h.length ? ' (' + h.length + ')' : ''); }).catch(() => {});
@@ -68,9 +73,9 @@
   async function hold() {
     if (!sell.cart.length) { A.toast('There is nothing to hold yet.', 'err'); return; }
     const label = sell.customerName || '';
-    const r = await A.try('holdSale', { branchId: A.branchId(), label, customerId: sell.customerId || null, cart: sell.cart.map(l => ({ code: l.code, qty: l.qty, discount: l.discount || '', batchId: l.batchId || '' })) });
+    const r = await A.try('holdSale', { branchId: A.branchId(), label, customerId: sell.customerId || null, cart: sell.cart.map(l => ({ code: l.code, qty: l.qty, pack: l.pack || '', discount: l.discount || '', batchId: l.batchId || '' })) });
     if (!r) return;
-    Object.assign(sell, { cart: [], tendered: '', ref: '', payment: 'cash', split: null, customerId: '', customerName: '' });
+    Object.assign(sell, { cart: [], tendered: '', ref: '', payment: 'cash', split: null, customerId: '', customerName: '', quoteId: '', quoteNumber: '', quoteUntil: '', customer: '' });
     A.toast('Sale held. Serve the next customer.', 'ok');
     A.go('sell');
   }
@@ -92,6 +97,50 @@
       A.go('sell');
     });
   }
+
+  /* ---------- quotations ---------- */
+  function banner() {
+    const el = A.$('#qtBanner'); if (!el) return;
+    el.innerHTML = sell.quoteId ? '<div class="qt-banner small">' + A.icon('quote', 16) + '<span class="grow">From quotation <b>' + A.esc(sell.quoteNumber) + '</b>' +
+      (sell.quoteUntil >= today() ? ', prices kept until ' + A.esc(A.dayText(sell.quoteUntil)) : ', expired: today\'s prices') + '</span><a href="#" id="qtDrop">Not from a quotation</a></div>' : '';
+    const d = A.$('#qtDrop'); if (d) d.onclick = e => { e.preventDefault(); sell.quoteId = sell.quoteNumber = sell.quoteUntil = ''; sell.customer = ''; cart(); };
+  }
+  function today() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function makeQuote() {
+    if (!sell.cart.length) { A.toast('Add the products to quote first.', 'err'); return; }
+    const plain = sell.customerName.replace(/ · wholesale$/, '');
+    const m = A.modal('<div class="mh"><h2>New quotation</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="muted small">The ' + sell.cart.length + ' item' + (sell.cart.length === 1 ? '' : 's') + ' on the till, at the prices shown. No stock moves until it is sold.</p>' +
+      '<div class="cols-2"><label class="field"><span>For</span><input id="qfor" type="text" value="' + A.esc(plain || sell.customer) + '"' + (sell.customerId ? ' disabled' : ' autofocus') + ' placeholder="Customer or business name"></label>' +
+      '<label class="field"><span>Phone (optional)</span><input id="qph" type="text" inputmode="tel"></label></div>' +
+      '<div class="cols-2"><label class="field"><span>Prices held for (days)</span><input id="qdays" type="text" inputmode="numeric" value="14"></label>' +
+      '<label class="field"><span>Note (optional)</span><input id="qnote" type="text" placeholder="e.g. Delivery to Ruiru extra"></label></div>' +
+      '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="qsave">' + A.icon('check', 18) + ' Save quotation</button></div>');
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    A.$('#qsave').onclick = async () => {
+      const q = await A.try('saveQuote', { branchId: A.branchId(), customerId: sell.customerId || undefined, customer: A.$('#qfor').value, phone: A.$('#qph').value, validDays: Number(A.$('#qdays').value.trim()), note: A.$('#qnote').value,
+        lines: sell.cart.map(l => ({ code: l.code, qty: l.qty, pack: l.pack || undefined, discount: l.discount || 0 })) });
+      if (!q) return;
+      A.closeModal();
+      Object.assign(sell, { cart: [], tendered: '', ref: '', payment: 'cash', split: null, customerId: '', customerName: '', customer: '', quoteId: '', quoteNumber: '', quoteUntil: '' });
+      const cn = A.$('#custName'); if (cn) cn.textContent = 'Add customer';
+      cart();
+      if (A.motion) A.motion.success();
+      A.showQuote(q, true);
+    };
+  }
+  /* The till filled in from a quotation: same items, same packs, the quoted prices while it is valid. */
+  A.sellFromQuote = async function (q) {
+    if (sell.cart.length && !await A.confirm('Replace the current sale?', 'The sale on screen now will be cleared. Hold it first if you need it.', 'Replace')) return;
+    sell.cart = q.lines.map(l => ({ code: l.product_code, qty: l.pack_name ? l.pack_qty : l.qty, pack: l.pack_name || '', discount: l.discount_cents ? String(l.discount_cents / 100) : '', batchId: '' }));
+    Object.assign(sell, { split: null, payment: 'cash', tendered: '', ref: '', quoteId: q.id, quoteNumber: q.number, quoteUntil: q.valid_until, customerId: '', customerName: '', customer: q.customer_id ? '' : (q.customer || '') });
+    if (q.customer_id) { const c = (await A.call('listCustomers', {})).find(x => x.id === q.customer_id); if (c) { sell.customerId = c.id; sell.customerName = c.name + (c.priceList === 'wholesale' ? ' · wholesale' : ''); } }
+    if (!sell.customerId && sell.customer) sell.customerName = sell.customer;
+    A.closeModal();
+    await A.go('sell');
+    for (const l of sell.cart) await loadBatches(l.code);
+    cart();
+  };
 
   /* ---------- split payment ---------- */
   function splitPay() {
@@ -138,25 +187,30 @@
     A.$$('[data-add]', el).forEach(b => b.onclick = () => { add(b.dataset.add); b.classList.remove('added'); void b.offsetWidth; b.classList.add('added'); });
   }
 
-  async function add(code) {
+  async function add(code, pack) {
     const p = sell.products.find(x => x.code === code); if (!p) return;
     if (p.priceCents <= 0) { A.toast(p.name + ' has no selling price yet.', 'err'); return; }
-    const line = sell.cart.find(l => l.code === code && !l.batchId);
-    if (line) line.qty = Math.round((line.qty + 1) * 1000) / 1000; else sell.cart.push({ code, qty: 1, discount: '', batchId: '' });
+    pack = pack || '';
+    const line = sell.cart.find(l => l.code === code && !l.batchId && (l.pack || '') === pack);
+    if (line) line.qty = Math.round((line.qty + 1) * 1000) / 1000; else sell.cart.push({ code, qty: 1, pack, discount: '', batchId: '' });
     await loadBatches(code);
     cart();
   }
   async function loadBatches(code) { sell.batches[code] = await A.call('openBatches', { code, branchId: A.branchId() }); }
 
   /* Which deliveries a line will come from, oldest first, as the till will take it. */
+  function packOf(l) { const p = sell.products.find(x => x.code === l.code); return l.pack && p ? (p.packs || []).find(k => k.name === l.pack) : null; }
+  function baseQty(l) { const k = packOf(l); return k ? Math.round(l.qty * k.factor * 1000) / 1000 : l.qty; }
   function batchNote(l) {
     const bs = (sell.batches[l.code] || []);
     if (!bs.length) return '<span class="bad">No stock at this branch</span>';
     if (l.batchId) { const b = bs.find(x => x.id === l.batchId); return b ? 'Chosen batch from ' + A.dateShort(b.received_at) : ''; }
-    let left = l.qty; const used = [];
+    const need = baseQty(l);
+    let left = need; const used = [];
     for (const b of bs) { if (left <= 0) break; used.push(A.dateShort(b.received_at)); left -= b.remaining; }
     const total = bs.reduce((t, b) => t + b.remaining, 0);
-    return (l.qty > total + 0.0005 ? '<span class="bad">Only ' + A.qty(total) + ' in stock. </span>' : '') +
+    const p = sell.products.find(x => x.code === l.code) || { unit: '' };
+    return (need > total + 0.0005 ? '<span class="bad">Only ' + A.qty(total) + ' ' + A.esc(p.unit) + ' in stock. </span>' : '') + (l.pack ? A.qty(need) + ' ' + A.esc(p.unit) + ', ' : '') +
       'From the ' + used.join(' and ') + ' deliver' + (used.length > 1 ? 'ies' : 'y');
   }
 
@@ -164,9 +218,13 @@
     const el = A.$('#lines'); if (!el) return;
     const admin = A.isApprover(A.state.user);
     el.innerHTML = sell.cart.length ? sell.cart.map((l, i) => {
-      const p = sell.products.find(x => x.code === l.code) || { name: l.code, unit: '' };
+      const p = sell.products.find(x => x.code === l.code) || { name: l.code, unit: '', packs: [] };
       const bs = sell.batches[l.code] || [];
-      return '<div class="cline"><div><div class="nm">' + A.esc(p.name) + '</div><div class="small muted"><span data-unit="' + i + '">' + A.money(p.priceCents) + '</span> / ' + A.esc(p.unit) + '</div></div>' +
+      const packs = p.packs || [];
+      return '<div class="cline"><div><div class="nm">' + A.esc(p.name) + '</div><div class="small muted"><span data-unit="' + i + '">' + A.money(p.priceCents) + '</span> / ' +
+        (packs.length ? '<select class="packsel" data-pack="' + i + '" data-tip="Sell by the piece or by the pack. Stock always counts in ' + A.esc(p.unit) + '."><option value="">' + A.esc(p.unit) + '</option>' +
+          packs.map(k => '<option value="' + A.esc(k.name) + '"' + (k.name === l.pack ? ' selected' : '') + '>' + A.esc(k.name) + ' (' + A.qty(k.factor) + ' ' + A.esc(p.unit) + ')</option>').join('') + '</select>'
+          : A.esc(p.unit)) + '</div></div>' +
         '<div class="row" style="gap:6px"><span class="qty"><button data-dec="' + i + '">−</button><input data-q="' + i + '" value="' + l.qty + '" inputmode="decimal"><button data-inc="' + i + '">+</button></span>' +
         '<button class="icon-btn" data-rm="' + i + '" title="Remove">' + A.icon('trash', 18) + '</button></div>' +
         '<div class="meta"><span>' + batchNote(l) + '</span>' +
@@ -180,6 +238,8 @@
     A.$$('[data-q]', el).forEach(inp => inp.onchange = () => { const v = A.num(inp.value); const l = sell.cart[+inp.dataset.q]; if (v > 0) l.qty = Math.round(v * 1000) / 1000; else sell.cart.splice(+inp.dataset.q, 1); cart(); });
     A.$$('[data-disc]', el).forEach(inp => inp.onchange = () => { sell.cart[+inp.dataset.disc].discount = inp.value.trim(); cart(); });
     A.$$('[data-batch]', el).forEach(s => s.onchange = () => { sell.cart[+s.dataset.batch].batchId = s.value; cart(); });
+    A.$$('[data-pack]', el).forEach(s => s.onchange = () => { sell.cart[+s.dataset.pack].pack = s.value; cart(); });
+    banner();
     await totals();
   }
 
@@ -187,11 +247,11 @@
     const el = A.$('#totals'); if (!el) return;
     sell.quote = null; let err = '';
     if (sell.cart.length) {
-      try { sell.quote = await A.call('quote', { customerId: sell.customerId || undefined, lines: sell.cart.map(l => ({ code: l.code, qty: l.qty, discount: l.discount || 0 })) }); }
+      try { sell.quote = await A.call('quote', { customerId: sell.customerId || undefined, quoteId: sell.quoteId || undefined, lines: sell.cart.map(l => ({ code: l.code, qty: l.qty, pack: l.pack || undefined, discount: l.discount || 0 })) }); }
       catch (e) { err = e.message; }
     }
     // The unit price on each line is the one charged (wholesale customers may pay less).
-    if (sell.quote) sell.quote.lines.forEach((l, i) => { const s = A.$('[data-unit="' + i + '"]'); if (s) s.innerHTML = A.money(l.priceCents) + (l.wholesale ? ' <span class="pill info">Wholesale</span>' : ''); });
+    if (sell.quote) sell.quote.lines.forEach((l, i) => { const s = A.$('[data-unit="' + i + '"]'); if (s) s.innerHTML = A.money(l.priceCents) + (l.quoted ? ' <span class="pill info">Quoted</span>' : l.wholesale ? ' <span class="pill info">Wholesale</span>' : ''); });
     if (sell.payment === 'split' && sell.split && sell.quote && sell.split.reduce((t, p) => t + Math.round(A.num(p.amount) * 100), 0) !== sell.quote.totalCents) { sell.split = null; sell.payment = 'cash'; }
     if (sell.payment === 'split' && !sell.split) sell.payment = 'cash';
     const q = sell.quote || { subtotalCents: 0, discountCents: 0, vatCents: 0, totalCents: 0 };
@@ -262,14 +322,15 @@
   async function finish(checkoutId) {
     const btn = A.$('#complete'); if (btn) btn.disabled = true;
     const sale = await A.try('completeSale', {
-      branchId: A.branchId(), customerId: sell.customerId || undefined,
+      branchId: A.branchId(), customerId: sell.customerId || undefined, customer: sell.customerId ? undefined : (sell.customer || undefined),
+      quoteId: sell.quoteId || undefined,
       payment: sell.payment === 'split' ? undefined : sell.payment, payments: sell.payment === 'split' ? sell.split : undefined,
       tendered: sell.payment === 'cash' || sell.payment === 'split' ? sell.tendered : '', paymentRef: checkoutId ? '' : sell.ref,
       mpesaCheckoutId: checkoutId || undefined,
-      lines: sell.cart.map(l => ({ code: l.code, qty: l.qty, discount: l.discount || 0, batchId: l.batchId || undefined }))
+      lines: sell.cart.map(l => ({ code: l.code, qty: l.qty, pack: l.pack || undefined, discount: l.discount || 0, batchId: l.batchId || undefined }))
     });
     if (!sale) { if (btn) btn.disabled = false; if (sell.mpesaReady) sell.unused = await A.call('mpesaUnused'); totals(); return; }
-    Object.assign(sell, { cart: [], tendered: '', ref: '', customer: '', customerId: '', customerName: '', split: null, payment: 'cash', batches: {}, phone: '', mpesaManual: false, paid: null, waiting: null });
+    Object.assign(sell, { quoteId: '', quoteNumber: '', quoteUntil: '', cart: [], tendered: '', ref: '', customer: '', customerId: '', customerName: '', split: null, payment: 'cash', batches: {}, phone: '', mpesaManual: false, paid: null, waiting: null });
     const cn = A.$('#custName'); if (cn) cn.textContent = 'Add customer';
     if (A.motion) A.motion.success();
     showReceipt(sale, true);

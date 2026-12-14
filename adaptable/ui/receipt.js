@@ -57,6 +57,7 @@
     return out;
   }
 
+  function dayText(d) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : (d || ''); }
   function render(sale, settings, opts) {
     const s = settings || {}, co = s.company || {}, r = s.receipt || {}, tax = s.tax || {};
     const w = Number(r.width) === 58 ? 58 : 80;
@@ -65,6 +66,7 @@
     const lg = Object.assign({ show: true, size: 'M', image: '', style: 'bw' }, r.logo || {});
     const hidden = Array.isArray(r.hidden) ? r.hidden : [];
     const when = new Date(sale.at);
+    const qt = !!(opts && opts.quote);
     const vatLines = {};
     (sale.lines || []).forEach(l => { const k = l.vat_rate || 0; vatLines[k] = vatLines[k] || { base: 0, vat: 0 }; vatLines[k].base += l.total_cents - l.vat_cents; vatLines[k].vat += l.vat_cents; });
     const logoSrc = lg.image || co.logo;
@@ -82,7 +84,15 @@
         ${det.email && co.email ? `<div class="c">${esc(co.email)}</div>` : ''}
         ${det.kraPin && co.kraPin ? `<div class="c">KRA PIN ${esc(co.kraPin)}</div>` : ''}`,
       header: () => r.header ? `<div class="c pre">${esc(r.header)}</div>` : '',
-      info: () => `<hr>${sale.status === 'voided' ? '<div class="void">VOIDED</div>' : ''}<table>
+      info: () => qt ? `<hr><div class="void">QUOTATION</div><table>
+        <tr><td>Quotation</td><td class="r b">${esc(sale.number)}</td></tr>
+        <tr><td>Date</td><td class="r">${when.toLocaleDateString('en-KE')}</td></tr>
+        <tr><td>Valid until</td><td class="r b">${esc(dayText(sale.valid_until))}</td></tr>
+        <tr><td>Branch</td><td class="r">${esc(sale.branch)}</td></tr>
+        ${sale.cashier ? `<tr><td>Prepared by</td><td class="r">${esc(sale.cashier)}</td></tr>` : ''}
+        ${sale.customer ? `<tr><td>For</td><td class="r">${esc(sale.customer)}</td></tr>` : ''}
+        ${sale.phone ? `<tr><td>Phone</td><td class="r">${esc(sale.phone)}</td></tr>` : ''}
+      </table>${sale.note ? `<div class="pre">${esc(sale.note)}</div>` : ''}` : `<hr>${sale.status === 'voided' ? '<div class="void">VOIDED</div>' : ''}<table>
         <tr><td>Receipt</td><td class="r b">${esc(sale.number)}</td></tr>
         <tr><td>Date</td><td class="r">${when.toLocaleDateString('en-KE')} ${when.toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' })}</td></tr>
         <tr><td>Branch</td><td class="r">${esc(sale.branch)}</td></tr>
@@ -92,10 +102,13 @@
       items: () => `<hr><table>
         ${(sale.lines || []).map(l => `
           <tr><td colspan="2">${esc(l.name)}</td></tr>
-          <tr><td>&nbsp;${qty(l.qty)} x ${money(l.price_cents)}${tax.vatRegistered && l.vat_rate ? ' A' : ''}</td><td class="r">${money(l.qty * l.price_cents)}</td></tr>
+          <tr><td>&nbsp;${l.pack_name ? qty(l.pack_qty) + ' ' + esc(l.pack_name) : qty(l.qty)} x ${money(l.price_cents)}${tax.vatRegistered && l.vat_rate ? ' A' : ''}</td><td class="r">${money(Math.round((l.pack_name ? l.pack_qty : l.qty) * l.price_cents))}</td></tr>
           ${l.discount_cents ? `<tr><td>&nbsp;Discount</td><td class="r">-${money(l.discount_cents)}</td></tr>` : ''}`).join('')}
       </table>`,
-      totals: () => `<hr><table>
+      totals: () => qt ? `<hr><table>
+        ${sale.discount_cents ? `<tr><td>Discounts</td><td class="r">-${money(sale.discount_cents)}</td></tr>` : ''}
+        <tr class="tot"><td>TOTAL KSh</td><td class="r">${money(sale.total_cents)}</td></tr>
+        </table><div class="c small" style="margin-top:1mm">Prices held until ${esc(dayText(sale.valid_until))}. This is not a receipt.</div>` : `<hr><table>
         ${sale.discount_cents ? `<tr><td>Discounts</td><td class="r">-${money(sale.discount_cents)}</td></tr>` : ''}
         <tr class="tot"><td>TOTAL KSh</td><td class="r">${money(sale.total_cents)}</td></tr>
         ${sale.payments && sale.payments.length > 1
@@ -106,7 +119,7 @@
       vat: () => tax.vatRegistered && r.showVatSummary !== false ? `<hr><table><tr><td>VAT</td><td class="r">Net</td><td class="r">Tax</td></tr>
         ${Object.keys(vatLines).map(k => `<tr><td>${k > 0 ? 'A ' + k + '%' : 'Exempt/zero'}</td><td class="r">${money(vatLines[k].base)}</td><td class="r">${money(vatLines[k].vat)}</td></tr>`).join('')}
         </table>` : '',
-      etr: () => etr.cuSerial || etr.note ? `<hr><div class="c b">TAX DETAILS</div><table>
+      etr: () => !qt && (etr.cuSerial || etr.note) ? `<hr><div class="c b">TAX DETAILS</div><table>
         ${co.kraPin ? `<tr><td>KRA PIN</td><td class="r">${esc(co.kraPin)}</td></tr>` : ''}
         ${etr.cuSerial ? `<tr><td>CU serial no.</td><td class="r">${esc(etr.cuSerial)}</td></tr>` : ''}
         </table>${etr.note ? `<div class="c pre">${esc(etr.note)}</div>` : ''}` : '',
@@ -115,7 +128,7 @@
       footer: () => r.footer ? `<hr><div class="c pre">${esc(r.footer)}</div>` : ''
     };
     const body = orderOf(r).filter(id => BLOCKS.some(b => b.id === id && b.fixed) || hidden.indexOf(id) < 0).map(id => B[id]()).join('\n');
-    return `<!doctype html><html><head><meta charset="utf-8"><title>Receipt ${esc(sale.number)}</title><style>
+    return `<!doctype html><html><head><meta charset="utf-8"><title>${qt ? 'Quotation' : 'Receipt'} ${esc(sale.number)}</title><style>
       @page { size: ${w}mm auto; margin: 0; }
       * { box-sizing: border-box; }
       body { margin: 0; width: ${w}mm; padding: 3mm ${w === 58 ? 2 : 4}mm 6mm; font: ${fs}px/1.35 "Consolas", "Courier New", monospace; color: #000; background: #fff; }

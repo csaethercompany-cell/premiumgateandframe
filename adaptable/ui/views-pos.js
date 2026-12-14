@@ -204,4 +204,51 @@
       st.rows.map(r => '<tr><td colspan="2">' + esc(new Date(r.at).toLocaleDateString('en-KE')) + ' ' + esc(r.what) + '</td></tr><tr><td class="r">' + mo(r.cents) + '</td><td class="r">' + mo(r.balanceCents) + '</td></tr>').join('') +
       '</table><hr><table><tr class="b"><td>BALANCE KSh</td><td class="r">' + mo(c.balanceCents) + '</td></tr></table><hr><div class="c">Powered by Liquid</div>');
   }
+  /* ================= QUOTATIONS ================= */
+  const QSTATE = { open: ['ok', 'Open'], expired: ['low', 'Expired'], sold: ['info', 'Sold'], cancelled: ['', 'Cancelled'] };
+  let quoteQ = '', quoteF = 'open';
+  A.views.quotes = async function (el) {
+    const list = await A.call('listQuotes', {});
+    const live = list.filter(q => q.state === 'open');
+    el.innerHTML = '<div class="kpis"><div class="kpi pop"><div class="l">Open quotations</div><div class="v">' + live.length + '</div></div>' +
+      '<div class="kpi pop"><div class="l">Value of open quotations</div><div class="v">' + A.money(live.reduce((t, q) => t + q.total_cents, 0)) + '</div></div>' +
+      '<div class="kpi pop"><div class="l">Sold from a quotation</div><div class="v">' + list.filter(q => q.state === 'sold').length + '</div></div></div>' +
+      '<div class="row" style="margin:14px 0"><div class="search grow">' + A.icon('search') + '<input id="qq" type="search" placeholder="Search by number, customer or phone" value="' + A.esc(quoteQ) + '"></div>' +
+      '<div class="seg" id="qf">' + [['open', 'Open'], ['expired', 'Expired'], ['sold', 'Sold'], ['cancelled', 'Cancelled'], ['', 'All']].map(x => '<button data-f="' + x[0] + '" class="' + (x[0] === quoteF ? 'on' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
+      '<button class="btn primary" id="qnew" data-tip="Quotations are made on the till: add the products, then press Quote.">' + A.icon('plus', 18) + ' New quotation</button></div>' +
+      '<div class="card" style="padding:6px 8px"><table class="t" id="qtab"></table></div>';
+    const draw = () => {
+      const t = quoteQ.trim().toLowerCase();
+      const rows = list.filter(q => (!quoteF || q.state === quoteF) && (!t || (q.number + ' ' + (q.customer || '') + ' ' + (q.phone || '')).toLowerCase().indexOf(t) >= 0));
+      A.$('#qtab').innerHTML = '<tr><th>Number</th><th>Date</th><th>For</th><th class="num">Items</th><th class="num">Total</th><th>Valid until</th><th></th></tr>' +
+        (rows.map(q => '<tr class="click" data-q="' + q.id + '"><td><b>' + A.esc(q.number) + '</b></td><td class="small">' + A.date(q.at) + '</td><td>' + A.esc(q.customer || '') + (q.phone ? ' <span class="small muted">' + A.esc(q.phone) + '</span>' : '') + '</td>' +
+          '<td class="num">' + q.items + '</td><td class="num">' + A.money(q.total_cents) + '</td><td class="small">' + A.esc(A.dayText(q.valid_until)) + '</td><td><span class="pill ' + QSTATE[q.state][0] + '">' + QSTATE[q.state][1] + '</span></td></tr>').join('') ||
+          '<tr><td colspan="7" class="empty">' + (list.length ? 'No quotation matches.' : 'No quotations yet. On the till, add products and press Quote.') + '</td></tr>');
+      A.$$('[data-q]').forEach(r => r.onclick = async () => { const q = await A.try('getQuote', { id: r.dataset.q }); if (q) A.showQuote(q); });
+    };
+    A.$('#qq').oninput = e => { quoteQ = e.target.value; draw(); };
+    A.$$('#qf [data-f]').forEach(b => b.onclick = () => { quoteF = b.dataset.f; A.$$('#qf [data-f]').forEach(x => x.classList.toggle('on', x === b)); draw(); if (A.reveal) A.reveal(A.$('#qtab')); });
+    A.$('#qnew').onclick = () => { A.go('sell'); A.toast('Add the products, then press Quote.', 'ok'); };
+    draw();
+  };
+
+  /* One quotation: look at it, print it, sell it, or cancel it. */
+  A.showQuote = function (q, fresh) {
+    const st = QSTATE[q.state] || QSTATE.open;
+    const canSell = q.state === 'open' || q.state === 'expired';
+    const m = A.modal('<div class="mh"><h2>' + (fresh ? '<span class="good">' + A.icon('check', 22) + '</span> ' : '') + 'Quotation ' + A.esc(q.number) + ' <span class="pill ' + st[0] + '">' + st[1] + '</span></h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      (q.state === 'expired' ? '<p class="small warn">The prices were held until ' + A.esc(A.dayText(q.valid_until)) + '. Selling it now uses today\'s prices.</p>' : '') +
+      (q.state === 'sold' ? '<p class="small muted">Sold as ' + A.esc(q.sale_number || '') + '.</p>' : '') +
+      A.receiptFrame(q, null, { quote: true }) +
+      '<div class="row end" style="margin-top:14px">' + (canSell ? '<button class="btn danger" data-cancelq>Cancel quotation</button><span class="grow"></span>' : '') +
+      '<button class="btn" data-close>Close</button><button class="btn" data-print>' + A.icon('print') + ' Print</button>' +
+      (canSell ? '<button class="btn primary" data-sellq>' + A.icon('sell', 18) + ' Sell this</button>' : '') + '</div>');
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    m.querySelector('[data-print]').onclick = () => A.printReceipt(q, null, { quote: true });
+    const sq = m.querySelector('[data-sellq]'); if (sq) sq.onclick = () => A.sellFromQuote(q);
+    const cq = m.querySelector('[data-cancelq]'); if (cq) cq.onclick = async () => {
+      if (!await A.confirm('Cancel quotation ' + q.number + '?', 'Use this when the customer turned it down. It stays in the list as Cancelled.', 'Cancel quotation')) return;
+      if (await A.try('cancelQuote', { id: q.id })) { A.toast('Quotation cancelled.', 'ok'); A.go('quotes'); }
+    };
+  };
 })();

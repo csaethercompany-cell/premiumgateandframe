@@ -166,3 +166,10 @@ QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.
 - Professional, Normal and Liquid now each restyle the whole app (type, corners, buttons, sidebar, tables, tabs, cards). Liquid no longer forces dark: it works in light, dark and adaptable.
 - Themes: Light (default), Dark, and Adaptable, which tints every surface from the company colour (ui/logo.js adaptable()).
 - Reports: money-taken-each-day chart; A.reveal() makes rows slide in, totals count up and bars grow on every data screen.
+
+## Packs and quotations 0.12
+
+- Packs (schema v7, table product_packs): a product can also be sold or bought as a box, roll or bundle that holds a set number of its own unit. Stock, batches, costs and returns always stay in the product's own unit. A pack has its own price, or when that is empty its units at the normal (or wholesale) price. A pack's own barcode adds the pack at the till. Only an admin changes packs, because they carry prices.
+- Buying in packs: orders and direct deliveries take a "Counted in" choice; 3 boxes of 100 at KSh 300 a box become 300 pieces at KSh 3 each.
+- Selling in packs: sale_lines keep the stock quantity in qty plus pack_name and pack_qty; the receipt prints "2 Box of 100 x 450.00".
+- Quotations (tables quotes, quote_lines): made from the till with Quote, printed on the receipt printer, listed under Quotations. No stock moves. Sell this fills the till; while the quotation is valid its prices are kept even if prices rose, after that it sells at today's prices. A quotation is sold once; one the customer turned down is cancelled.

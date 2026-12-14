@@ -6,6 +6,7 @@
 
   const NAV = [
     { id: 'sell', label: 'Sell', icon: 'sell', roles: ['owner', 'admin', 'accountant', 'cashier'] },
+    { id: 'quotes', label: 'Quotations', icon: 'quote', roles: ['owner', 'admin', 'accountant', 'cashier'] },
     { id: 'customers', label: 'Customers', icon: 'users', roles: ['owner', 'admin', 'accountant', 'cashier'] },
     { id: 'stock', label: 'Stock', icon: 'stock', roles: ['owner', 'admin', 'accountant', 'cashier'] },
     { id: 'products', label: 'Products', icon: 'products', roles: ['owner', 'admin', 'accountant'] },
@@ -16,7 +17,7 @@
     { id: 'design', label: 'Design', icon: 'brush', roles: ['owner', 'admin', 'accountant', 'cashier'] },
     { id: 'settings', label: 'Settings', icon: 'settings', roles: ['owner', 'admin'] }
   ];
-  const TITLES = { design: 'Design', sell: 'Sell', customers: 'Customers', stock: 'Stock', products: 'Products', purchases: 'Deliveries and orders', transfers: 'Transfers between branches', approvals: 'Approvals', reports: 'Reports', settings: 'Settings' };
+  const TITLES = { design: 'Design', sell: 'Sell', quotes: 'Quotations', customers: 'Customers', stock: 'Stock', products: 'Products', purchases: 'Deliveries and orders', transfers: 'Transfers between branches', approvals: 'Approvals', reports: 'Reports', settings: 'Settings' };
 
   /* This computer's branch. Kept on the computer, since each shop has its own computer. */
   A.branchId = function () {
@@ -321,10 +322,10 @@
     f.contentDocument.open(); f.contentDocument.write(html); f.contentDocument.close();
     setTimeout(() => { f.contentWindow.print(); setTimeout(() => f.remove(), 1000); }, 250);
   };
-  A.receiptFrame = function (sale, settings) {
+  A.receiptFrame = function (sale, settings, opts) {
     const s = settings || A.state.settings;
     const w = Number(s.receipt.width) === 58 ? 58 : 80;
-    return '<div class="receipt-frame"><iframe style="width:' + Math.round(w * 3.78) + 'px;height:560px" srcdoc="' + A.esc(window.Receipt.render(sale, s)) + '"></iframe></div>';
+    return '<div class="receipt-frame"><iframe style="width:' + Math.round(w * 3.78) + 'px;height:560px" srcdoc="' + A.esc(window.Receipt.render(sale, s, opts)) + '"></iframe></div>';
   };
 
   /* Saves a file made by the app: a save dialog on the desktop, a download in a browser. */

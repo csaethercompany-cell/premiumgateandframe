@@ -668,3 +668,10 @@ table.t tr.rv { animation: rowIn .32s var(--ease) both; animation-delay: calc(va
 .bars .d { font-size: 10.5px; color: var(--muted); font-weight: 700; white-space: nowrap; }
 .chart-card .row { justify-content: space-between; }
 [data-mode="professional"] .bars .bar { border-radius: 2px; box-shadow: none; }
+
+/* ---------- 0.12: packs on the till, quotation banner ---------- */
+.cline select.packsel { width: auto; min-height: 0 !important; height: auto; padding: 2px 24px 2px 8px; font-size: 12px; border-radius: 8px; margin-left: 2px; background-position: right 6px center; }
+.qt-banner { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin: 0 0 8px; border-radius: 10px; background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--line); }
+.qt-banner svg { flex: none; color: var(--accent); }
+.qt-banner a { white-space: nowrap; }
+.packs-t td, .packs-t th { padding-left: 4px; padding-right: 4px; }

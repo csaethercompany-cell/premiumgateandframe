@@ -366,12 +366,13 @@
       // What each role can do. Kept in step with the checks in core/service.js.
       const CAN = [
         ['Sell, hold sales, add customers, take customer payments', 1, 1, 1, 1],
+        ['Make, print, sell and cancel quotations', 1, 1, 1, 1],
         ['Start, end and take over shifts', 1, 1, 1, 1],
         ['Ask for stock counts, transfers, voids and returns (an admin approves)', 1, 1, 1, 1],
         ['Confirm transfers that arrive', 1, 1, 1, 1],
         ['Products, suppliers, orders, deliveries and expenses', 0, 1, 1, 1],
         ['Reports, profit and buying prices', 0, 1, 1, 1],
-        ['Change selling prices, wholesale prices and credit limits', 0, 0, 1, 1],
+        ['Change selling prices, wholesale prices, packs and credit limits', 0, 0, 1, 1],
         ['Approve stock changes, voids, returns and new accounts', 0, 0, 1, 1],
         ['Staff, settings, branches, cloud and backups', 0, 0, 1, 1],
         ['Add or change an owner', 0, 0, 0, 1]

@@ -22,6 +22,7 @@
 
   /* ---------- what each control does ---------- */
   const NAV_TIPS = {
+    quotes: 'Quotations: prices you give a customer before they buy. Print them, then sell them at the till later.',
     sell: 'The till. Find products, build the sale, take payment and print the receipt.',
     customers: 'People and businesses who buy from you: who owes what on credit, wholesale prices and statements.',
     stock: 'How much of each product is at every branch. Count stock here if the shelf and the system disagree.',
@@ -228,6 +229,13 @@
 
   /* ---------- 3. the Guide panel ---------- */
   const GUIDE = {
+    quotes: {
+      what: 'Quotations are prices written down for a customer before they buy. Nothing leaves the shelf until the quotation is sold at the till.',
+      steps: ['On the till, add the products as for a sale, then press Quote.', 'Type who it is for and how many days the prices hold, then save. It opens ready to print.', 'When the customer comes back, open the quotation here and press Sell this. The till fills in with the same items and the quoted prices.', 'Change quantities if they want fewer or more, take payment and complete the sale as usual.'],
+      good: ['While a quotation is valid, its prices are kept even if your prices go up.', 'After the date passes it shows as Expired and sells at today\'s prices.', 'A quotation can be sold only once. Cancel one the customer turned down.'],
+      nudge: 'Click a quotation to print it or sell it.',
+      nudgeTarget: '#qtab'
+    },
     customers: {
       what: 'Your saved customers. A customer is needed to sell on credit, and wholesale customers automatically get wholesale prices at the till.',
       steps: ['Press New customer and type their name and phone. You can also add one from the till with Add customer.', 'Click a customer to see their statement: every credit sale, return and payment, with the running balance.', 'When they pay what they owe, open them and press Receive payment.'],
@@ -315,6 +323,7 @@
 
   /* One sentence under each screen's title. */
   A.SCREEN_HINTS = {
+    quotes: 'Prices written down for customers. Sell one from here when they come back.',
     customers: 'Who owes you, who gets wholesale prices, and their statements.',
     sell: 'Find a product, add it to the sale, pick how the customer pays, then Complete sale.',
     stock: 'What you have at each branch. Click a product to see its deliveries.',
