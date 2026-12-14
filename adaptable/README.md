@@ -246,3 +246,11 @@ QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.
 - Profit and loss: `jobMaterialsCents` is taken off net profit. Number check: job lines equal the stock moved, never more back than sent, job costs equal batch values.
 - Schema v12: jobs, job_moves, job_lines (never edited or deleted), expenses.job_id, movement kinds job_out and job_back. Synced to the cloud like other records.
 - The three-times check (test/ledger.test.js) now opens, sends, brings back and closes jobs in its model; 120 runs x 800 actions passed. test/year-run.js runs a job each month.
+
+## Phone layout fix 0.20.1
+
+- On a phone the page now uses the whole width. A laptop-size rule was putting it in a 220px column.
+- The top bar no longer lets the page show through in Liquid mode. Titles show in full.
+- Tables stay on one line per row and slide sideways inside their card.
+- The month chart labels every fifth day.
+- Sign-in on a phone: the logo sits small in the corner, long company names wrap under it, and the name cards fit two across.

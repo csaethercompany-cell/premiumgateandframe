@@ -583,6 +583,8 @@ table.t td.num, table.t th.num { text-align: right; font-variant-numeric: tabula
 [data-mode="liquid"] .side { background: rgba(255,255,255,.42); box-shadow: 1px 0 0 rgba(255,255,255,.7); }
 [data-mode="liquid"][data-theme="dark"] .side { background: rgba(255,255,255,.03); box-shadow: 1px 0 0 rgba(255,255,255,.06); }
 [data-mode="liquid"] .topbar { background: transparent; box-shadow: none; }
+/* The bar stays put while the page scrolls under it, so it must never be see-through. */
+[data-mode="liquid"] .topbar { background: color-mix(in srgb, var(--bg) 96%, transparent); }
 [data-mode="liquid"] .main { background: transparent; }
 [data-mode="liquid"] h1, [data-mode="liquid"] .topbar .title { font-weight: 300; letter-spacing: -.02em; }
 [data-mode="liquid"] .topbar .title { font-size: 28px; }
@@ -780,7 +782,22 @@ table.hist tr.hist-change td { color: var(--muted); font-style: italic; }
   .cart .totals .grand { font-size: 26px; }
   .tiles { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)) !important; gap: 8px; }
   .login .box { padding: 0; }
-  .login-hero { min-height: 220px !important; }
+  .login { padding: calc(14px + env(safe-area-inset-top)) 12px 18px; place-items: start center; }
+  .login .box { width: 100%; gap: 14px; }
+  .login-hero { min-height: 250px !important; padding: 20px 20px 22px; }
+  /* The mark sits small in the corner and a long company name wraps under it instead of running into it. */
+  .login-hero .float, .login-hero .co-float { top: 14px; right: 14px; transform: rotate(-6deg) scale(.56); transform-origin: top right; }
+  .login-hero h1 .big { font-size: clamp(22px, 7vw, 34px); overflow-wrap: anywhere; line-height: 1.08; }
+  .login .who { padding: 4px 4px; }
+  .login .who h2 { font-size: 26px; }
+  .users { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 14px 0 10px; }
+  .users > * { min-width: 0; overflow-wrap: anywhere; }
+  /* Tables keep each row on one line and slide sideways inside their card; only the first column wraps. */
+  table.t th, table.t td { white-space: nowrap; }
+  table.t td:first-child { white-space: normal; min-width: 140px; }
+  /* A month of days: label every fifth day so the numbers never run together. */
+  .bars { gap: 3px; }
+  .bars:has(> .col:nth-child(11)) > .col:not(:nth-child(5n+1)):not(:last-child) .d { visibility: hidden; }
   .drawer { width: 100vw !important; max-width: 100vw !important; }
   .tour-tip { width: calc(100vw - 20px); }
   .toast-wrap, .toasts { bottom: calc(76px + env(safe-area-inset-bottom)) !important; }
@@ -805,8 +822,8 @@ tr.struck td.num { text-decoration: line-through; }
 .topbar > * { flex-shrink: 0; }
 .topbar > .ttl { flex-shrink: 1; }
 .side .co .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 1360px) { .search-btn kbd { display: none; } .topbar .subtitle { max-width: 30vw; } }
-@media (max-width: 1240px) {
+@media (max-width: 1360px) and (min-width: 761px) { .search-btn kbd { display: none; } .topbar .subtitle { max-width: 30vw; } }
+@media (max-width: 1240px) and (min-width: 761px) {
   .app { grid-template-columns: 220px 1fr; }
   .topbar { padding: 11px 18px; gap: 8px; } .view { padding: 18px 18px 40px; }
   .search-btn > span, .guide-btn > span, .chip.me .me-role { display: none; }
