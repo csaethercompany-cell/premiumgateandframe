@@ -69,7 +69,7 @@
     const lum = (() => { const m = /^#?([0-9a-f]{6})$/i.exec(l.primary || ''); if (!m) return 0; const n = parseInt(m[1], 16); return (0.299 * (n >> 16) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255; })();
     if (root.dataset.theme === 'dark') root.style.removeProperty('--on-primary'); else root.style.setProperty('--on-primary', lum > 0.62 ? '#0A0A0A' : '#F4F4F5');
     const g = A.glowFor(l, root.dataset.theme === 'dark');
-    A.lookState.glowLeft = g[0]; A.lookState.glowRight = g[1];
+    A.lookState.glowLeft = g[0]; A.lookState.glowRight = g[1]; A.lookState.primary = l.primary || '#1B1C1E';
     root.style.setProperty('--lq-left', g[0]);
     root.style.setProperty('--lq-right', g[1]);
     root.dataset.anim = 'liquid';
@@ -94,8 +94,8 @@
   function refreshLogos() {
     // A mode change swaps every logo on screen for the right version.
     A.$$('.lq-logo').forEach(el => {
-      const w = parseInt(el.style.width, 10) || 24;
-      const tmp = document.createElement('div'); tmp.innerHTML = A.liquid(w, el.dataset.dark || el.closest('.on-dark') ? { onDark: true } : {});
+      const w = parseInt(el.style.width, 10) || 24, o = el.dataset.dark || el.closest('.on-dark') ? { onDark: true } : {};
+      const tmp = document.createElement('div'); tmp.innerHTML = el.dataset.co && A.liquidCo ? A.liquidCo(w, o) : A.liquid(w, o);
       if (tmp.firstChild) el.replaceWith(tmp.firstChild);
     });
   }
@@ -160,8 +160,10 @@
       else if (t < 1020) { const q = (t - 420) / 600, e = 1 - Math.pow(1 - q, 3); dropY = 70 * (1 - e); dropO = e; }
       else fall = null;
     }
-    paint(dropY, dropO, now, false);
-    if (still()) { h.fill(0); v.fill(0); Object.keys(S).forEach(k => { S[k].x = 0; S[k].v = 0; }); paint(0, 1, now, true); return; }
+    // In the company mark the droplet only shows while it falls; it is never part of the still logo.
+    const coO = fall && !fall.splashed && now - fall.start - (fall.delay || 0) >= 0 ? 1 : 0;
+    paint(dropY, dropO, now, false, coO);
+    if (still()) { h.fill(0); v.fill(0); Object.keys(S).forEach(k => { S[k].x = 0; S[k].v = 0; }); paint(0, 1, now, true, 0); return; }
     raf = requestAnimationFrame(frame);
   }
 
@@ -170,7 +172,7 @@
     if (el._lq) return el._lq;
     const p = el.dataset.p, g = el.querySelector('#' + p + 'liquid');
     const list = g ? Array.from(g.querySelectorAll('path')) : [];
-    ['nliq', 'lliq'].forEach(id => { const c = el.querySelector('#' + p + id + ' path'); if (c) list.push(c); });
+    ['nliq', 'lliq', 'nair'].forEach(id => { const c = el.querySelector('#' + p + id + ' path'); if (c) list.push(c); });
     el._lq = list.map(node => {
       const d = node.getAttribute('d'), toks = d.match(/[A-Za-z]|-?\d*\.?\d+(?:e-?\d+)?/g) || [];
       const parts = []; let nums = [];
@@ -186,7 +188,7 @@
     const lean = Math.tan(S.lean.x * Math.PI / 180) * (x - 512);
     return y + (heightAt(x) + lean + S.level.x) * w;
   }
-  function paint(dropY, dropO, now, rest) {
+  function paint(dropY, dropO, now, rest, coO) {
     const dropT = (Math.abs(S.drop.x) < 0.01 && !dropY) ? '' : 'translate(' + S.drop.x.toFixed(2) + ' ' + dropY.toFixed(2) + ')';
     const warm = now < errorUntil;
     if (!rest) moved = true;
@@ -199,7 +201,7 @@
         });
       }
       const drop = el.querySelector('#' + p + 'droplet'), glow = el.querySelector('#' + p + 'side-glow');
-      if (drop) { drop.setAttribute('transform', dropT); drop.setAttribute('opacity', dropO.toFixed(3)); }
+      if (drop) { drop.setAttribute('transform', dropT); drop.setAttribute('opacity', (el.dataset.co ? coO || 0 : dropO).toFixed(3)); }
       if (glow) {
         glow.setAttribute('opacity', (0.75 + Math.min(0.2, Math.abs(S.lean.x) * 0.04)).toFixed(3));
         glow.style.filter = warm ? 'hue-rotate(-40deg) saturate(1.3)' : '';
@@ -285,7 +287,7 @@
     document.removeEventListener('visibilitychange', onVisible);
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
     fall = null; h.fill(0); v.fill(0); Object.keys(S).forEach(k => { S[k].x = 0; S[k].v = 0; S[k].target = 0; }); pointer.moving = false;
-    moved = true; paint(0, 1, 0, true);
+    moved = true; paint(0, 1, 0, true, 0);
     if (want) {
       document.addEventListener('click', onClick, true);
       document.addEventListener('visibilitychange', onVisible);

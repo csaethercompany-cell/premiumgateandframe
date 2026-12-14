@@ -118,13 +118,13 @@ ipcMain.handle('backup', async () => {
 /* Lets the screen read a file the person picks: a product spreadsheet (CSV), an old backup (JSON) or a logo. */
 ipcMain.handle('open-file', async (e, kind) => {
   const filters = { csv: [{ name: 'Spreadsheet (CSV)', extensions: ['csv'] }], json: [{ name: 'Old POS backup', extensions: ['json'] }],
-    image: [{ name: 'Logo', extensions: ['png', 'jpg', 'jpeg', 'svg', 'webp'] }], zip: [{ name: 'Adaptable catalogue', extensions: ['zip'] }] }[kind];
+    image: [{ name: 'Picture', extensions: ['png', 'jpg', 'jpeg', 'svg', 'webp'] }], logo: [{ name: 'Logo (PNG with a see-through background)', extensions: ['png'] }], zip: [{ name: 'Adaptable catalogue', extensions: ['zip'] }] }[kind];
   if (!filters) return null;
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters });
   if (r.canceled || !r.filePaths[0]) return null;
   const file = r.filePaths[0];
   if (fs.statSync(file).size > 20 * 1024 * 1024) return { error: 'That file is larger than 20 MB.' };
-  if (kind === 'image') {
+  if (kind === 'image' || kind === 'logo') {
     const ext = path.extname(file).slice(1).toLowerCase();
     const mime = ext === 'svg' ? 'image/svg+xml' : 'image/' + (ext === 'jpg' ? 'jpeg' : ext);
     return { name: path.basename(file), dataUrl: 'data:' + mime + ';base64,' + fs.readFileSync(file).toString('base64') };

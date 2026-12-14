@@ -48,8 +48,8 @@
     A.applyLook(s.look);
     const words = String(s.company.name || 'Liquid').trim().split(/\s+/);
     root.innerHTML = '<div class="login"><div class="box">' +
-      '<div class="login-hero plate-dark enter">' + (s.company.logo ? '<img class="co-logo" src="' + A.esc(s.company.logo) + '" alt="">' : '') +
-        '<div class="float">' + A.liquid(170, { onDark: true }) + '</div>' +
+      '<div class="login-hero plate-dark enter">' + (s.company.logo && !A.hasBrandMark(s) ? '<img class="co-logo" src="' + A.esc(s.company.logo) + '" alt="">' : '') +
+        '<div class="float' + (A.hasBrandMark(s) ? ' co-float' : '') + '">' + (A.hasBrandMark(s) ? A.liquidCo(190, { onDark: true }) : A.liquid(170, { onDark: true })) + '</div>' +
         '<p class="eyebrow">Point of sale</p><h1><span class="big">' + A.esc(words[0]) + '</span>' + A.esc(words.slice(1).join(' ')) + '</h1>' +
         '<p class="tagline">' + A.esc(s.company.tagline || 'Powered by Liquid') + '</p></div>' +
       '<div class="who enter" style="animation-delay:120ms"><p class="eyebrow">Welcome</p><h2>Who is signing in?</h2><p class="muted" style="margin:0">Tap your name, then type your PIN.</p>' +
@@ -148,11 +148,12 @@
   }
 
   let shellAsked = false;
+  A.renderShell = () => renderShell();
   function renderShell() {
     const s = A.state.settings, u = A.state.user;
     const items = NAV.filter(n => n.roles.indexOf(u.role) >= 0);
     root.innerHTML = '<div class="app"><nav class="side">' +
-      '<div class="co plate-dark">' + (s.company.logo ? '<img src="' + A.esc(s.company.logo) + '" alt="">' : '<span class="co-mark">' + A.esc(A.initials(s.company.name)) + '</span>') + '<div class="nm">' + A.esc(s.company.name) + '<span class="eb">Point of sale</span></div></div><div class="navs">' +
+      '<div class="co plate-dark">' + (A.hasBrandMark(s) ? A.liquidCo(44, { onDark: true }) : s.company.logo ? '<img src="' + A.esc(s.company.logo) + '" alt="">' : '<span class="co-mark">' + A.esc(A.initials(s.company.name)) + '</span>') + '<div class="nm">' + A.esc(s.company.name) + '<span class="eb">Point of sale</span></div></div><div class="navs">' +
       items.map(n => '<button class="nav" data-nav="' + n.id + '">' + A.icon(n.icon) + '<span>' + (n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '</span>' + (n.id === 'approvals' ? '<span class="badge hidden" id="pendingBadge"></span>' : '') + '</button>').join('') +
       '</div><div class="grow"></div><button class="brand plate-dark" id="brandBtn" data-tip="Liquid, your point of sale. Click for the guide.">' + A.liquid(44, { onDark: true }) + '<span><span class="wm">Liquid</span><span class="eb">Guide and help</span></span></button></nav>' +
       '<div class="main"><header class="topbar"><div class="ttl"><div class="title" id="title"></div><div class="subtitle" id="subtitle"></div></div><div class="sp"></div>' +

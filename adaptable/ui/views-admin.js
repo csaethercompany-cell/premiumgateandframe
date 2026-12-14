@@ -124,13 +124,15 @@
       // Ready-made company colour pairs. The first matches the Premium Gate & Frame website.
       const PRESETS = [['Ink and silver', '#1B1C1E', '#A8A9AD'], ['Navy and brass', '#1E2A3B', '#B08D57'], ['Forest and sand', '#1F3D2B', '#C8B68A'], ['Oxblood and stone', '#5B1A1A', '#BFB8AE'], ['Cobalt and ice', '#1D4ED8', '#BFDBFE']];
       const GLOW = [['match', 'Match my colours'], ['signature', 'Liquid pink and blue'], ['custom', 'My own pair']];
-      const l = Object.assign({ glow: 'match' }, s.look); let logo = s.company.logo;
+      const l = Object.assign({ glow: 'match' }, s.look); let logo = s.company.logo, logoInfo = s.company.logoInfo || null;
       const draw = async () => {
         const glowNow = A.glowFor(l, l.mode === 'liquid' || l.theme === 'dark');
         el.innerHTML = '<div class="cols-2" style="align-items:start"><div class="card stack"><h3>Company design</h3>' +
           '<p class="small muted" style="margin-top:-6px">Everyone in the business sees this. Changes show straight away; press Save to keep them.</p>' +
-          '<div><div class="eyebrow" style="margin-bottom:8px">Logo</div><div class="dropzone" id="lg">' + (logo ? '<img src="' + A.esc(logo) + '" alt="Logo">' : A.icon('upload', 28) + '<div><b>Add your logo</b></div>') + '</div><input type="file" id="lgf" accept="image/*" class="hidden">' +
-          (logo ? '<button class="btn ghost small" id="lgx" style="margin-top:6px">Remove logo</button>' : '') + '</div>' +
+          '<div><div class="eyebrow" style="margin-bottom:8px">Logo</div><div class="dropzone" id="lg">' + (logo ? '<img src="' + A.esc(logo) + '" alt="Logo">' : A.icon('upload', 28) + '<div><b>Add your logo</b></div><div class="small muted">PNG with a see-through background</div>') + '</div>' +
+          (logo && !logoInfo ? '<p class="small lnote">This logo was added before Liquid checked logos, so it is shown plainly. Upload it again as a PNG with a see-through background and Liquid will take it into its water and colours.</p>' : '') +
+          (logo ? '<div class="row" style="margin-top:6px"><button class="btn small" id="lgc">' + A.icon('upload', 15) + ' Change logo</button><button class="btn ghost small" id="lgx">Remove logo</button></div>' : '') +
+          '<details class="small muted" style="margin-top:8px"><summary>What logo works best</summary><ul style="margin:6px 0 0 18px;padding:0">' + A.LOGO_RULES.map(x => '<li>' + A.esc(x) + '</li>').join('') + '</ul></details></div>' +
           '<div><div class="eyebrow" style="margin-bottom:8px">Company colours</div><div class="swatches">' +
             PRESETS.map(p => '<button class="preset" data-pp="' + p[1] + '" data-pa="' + p[2] + '"><span class="sw" style="background:linear-gradient(135deg,' + p[1] + ' 0 58%,' + p[2] + ' 58%)"></span><span class="small"><b>' + p[0] + '</b>' + (p[1] === '#1B1C1E' ? '<br><span class="muted">Like the PGF website</span>' : '') + '</span></button>').join('') + '</div>' +
             '<div id="sugg" class="swatches" style="margin-top:10px"></div>' +
@@ -143,7 +145,7 @@
           '<p class="small muted" style="margin:8px 0 0">' + (l.glow === 'match' ? 'The glass box takes its light from your company colours, so the logo looks like part of your brand.' : l.glow === 'signature' ? 'The original Liquid colours: pink on the left, blue on the right.' : 'Pick any two colours.') + '</p></div>' +
           '<div class="row"><button class="btn primary" id="lk-save">Save design</button><button class="btn ghost" id="lk-undo">Undo changes</button></div></div>' +
           '<div class="stack"><div class="card"><h3>Preview</h3>' +
-            '<div class="plate-dark" style="padding:18px;display:flex;align-items:center;gap:16px;margin-bottom:14px">' + A.liquid(84, { onDark: true }) + '<div style="position:relative;z-index:1"><div class="eyebrow" style="color:#A3A6AC">Point of sale</div><div style="font-family:var(--f-display);font-size:24px" class="metal-text" data-silver>' + A.esc(s.company.name) + '</div>' +
+            '<div class="plate-dark" style="padding:18px;display:flex;align-items:center;gap:16px;margin-bottom:14px">' + (logo && logoInfo ? A.liquidCo(84, { onDark: true, settings: { company: { name: s.company.name, logo, logoInfo } } }) : A.liquid(84, { onDark: true })) + '<div style="position:relative;z-index:1"><div class="eyebrow" style="color:#A3A6AC">Point of sale</div><div style="font-family:var(--f-display);font-size:24px" class="metal-text" data-silver>' + A.esc(s.company.name) + '</div>' +
             '<button class="btn small" id="pv-water" style="margin-top:8px">Play the water</button></div></div>' +
             '<div class="row" style="margin-bottom:12px"><button class="btn primary">Main button</button><button class="btn">Normal button</button><span class="pill info">New stock</span><span class="pill out">Out</span><span class="pill ok">In stock</span></div>' +
             '<div class="row" style="margin-bottom:12px"><div class="seg"><button class="on">Today</button><button>Week</button><button>Month</button></div></div>' +
@@ -151,10 +153,15 @@
             '<p class="small muted" style="margin:12px 0 0">Light on the logo now: <span class="pill" style="background:linear-gradient(90deg,' + glowNow[0] + ' 0 50%,' + glowNow[1] + ' 50%);width:46px;height:18px;padding:0"></span></p>' +
           '</div></div></div>';
         if (logo) { const cs = await A.coloursFromImage(logo); A.$('#sugg').innerHTML = cs.length ? '<span class="small muted" style="width:100%">From your logo: tap for the main colour, Shift-tap for the second</span>' + cs.map(c => '<div class="swatch" data-c="' + c + '" style="background:' + c + '"></div>').join('') : ''; A.$$('[data-c]').forEach(w => w.onclick = e => { l[e.shiftKey ? 'accent' : 'primary'] = w.dataset.c; preview(); draw(); }); }
-        const setLogo = d => { logo = d; draw(); };
-        A.$('#lg').onclick = async () => { if (window.adaptable) { const f = await window.adaptable.openFile('image'); if (f && f.dataUrl) setLogo(f.dataUrl); } else A.$('#lgf').click(); };
-        A.$('#lgf').onchange = e => { const f = e.target.files[0]; if (f) { const r = new FileReader(); r.onload = () => setLogo(r.result); r.readAsDataURL(f); } };
-        const lx = A.$('#lgx'); if (lx) lx.onclick = () => setLogo('');
+        const upload = async () => {
+          const res = await A.uploadLogo(); if (!res) return;
+          logo = res.logo; logoInfo = res.info; l.primary = res.theme.primary; l.accent = res.theme.accent; l.glow = 'match';
+          preview(); await draw(); A.toast('Logo and colours set. Press Save to keep them.', 'ok');
+          if (A.motion) setTimeout(() => A.motion.pour(), 200);
+        };
+        A.$('#lg').onclick = upload;
+        const lc = A.$('#lgc'); if (lc) lc.onclick = upload;
+        const lx = A.$('#lgx'); if (lx) lx.onclick = () => { logo = ''; logoInfo = null; draw(); };
         A.$$('[data-pp]').forEach(b => b.onclick = () => { l.primary = b.dataset.pp; l.accent = b.dataset.pa; preview(); draw(); });
         A.$('#c1').oninput = e => { l.primary = e.target.value; preview(); };
         A.$('#c2').oninput = e => { l.accent = e.target.value; preview(); };
@@ -167,7 +174,7 @@
         const g1 = A.$('#g1'), g2 = A.$('#g2');
         if (g1) { g1.onchange = e => { l.glowLeft = e.target.value.toUpperCase(); preview(); draw(); }; g2.onchange = e => { l.glowRight = e.target.value.toUpperCase(); preview(); draw(); }; }
         A.$('#pv-water').onclick = () => { if (A.motion) A.motion.pour(); };
-        A.$('#lk-save').onclick = async () => { if (await saveSettings({ look: l, company: { logo } }, 'Your new design is saved.')) A.go(A.state.view); };
+        A.$('#lk-save').onclick = async () => { if (await saveSettings({ look: l, company: logo === s.company.logo ? {} : { logo, logoInfo } }, 'Your new design is saved.')) A.renderShell(); };
         A.$('#lk-undo').onclick = () => { A.applyLook(s.look); A.go(A.state.view); };
       };
       // The preview shows the company look as staff will see it: this person's own choice is set aside here.

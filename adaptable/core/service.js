@@ -29,7 +29,7 @@ const BUSINESS_TYPES = {
 };
 
 const DEFAULT_SETTINGS = {
-  company: { name: '', tagline: '', logo: '', kraPin: '', phone: '', email: '', address: '' },
+  company: { name: '', tagline: '', logo: '', logoInfo: null, kraPin: '', phone: '', email: '', address: '' },
   look: { primary: '#1B1C1E', accent: '#A8A9AD', theme: 'light', animation: 'full', mode: 'normal', lockMode: false, glow: 'match', glowLeft: '#FF3D9A', glowRight: '#2F7BFF' },
   businessType: 'hardware',
   features: BUSINESS_TYPES.hardware.features.slice(),
@@ -96,6 +96,26 @@ function cleanReceipt(r) {
   if (o.order !== undefined) o.order = (Array.isArray(o.order) ? o.order : []).filter((id, i, a) => RECEIPT_BLOCKS.indexOf(id) >= 0 && a.indexOf(id) === i);
   if (o.hidden !== undefined) o.hidden = (Array.isArray(o.hidden) ? o.hidden : []).filter((id, i, a) => ['logo', 'business', 'header', 'vat', 'etr', 'socials', 'qrs', 'footer'].indexOf(id) >= 0 && a.indexOf(id) === i);
   return o;
+}
+
+/* The company logo standard, checked again here so no screen can skip it (the screen does the full check).
+ * A PNG with see-through pixels, at least 500 pixels on its longest side, at most 1024 after the screen trims it. */
+function checkCompanyLogo(dataUrl) {
+  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
+  if (!m) fail('The logo must be a PNG file with a see-through background.');
+  const b = Buffer.from(m[1], 'base64');
+  if (b.length > 4 * 1024 * 1024) fail('The logo file is too large.');
+  if (b.length < 33 || b.readUInt32BE(0) !== 0x89504E47 || b.toString('latin1', 12, 16) !== 'IHDR') fail('The logo must be a PNG file with a see-through background.');
+  const w = b.readUInt32BE(16), h = b.readUInt32BE(20), colourType = b[25];
+  const alpha = colourType === 4 || colourType === 6 || b.indexOf(Buffer.from('tRNS')) > 0;
+  if (!alpha) fail('The logo must have a see-through background.');
+  if (Math.max(w, h) < 500 || Math.max(w, h) > 1100) fail('The logo must be between 500 and 1024 pixels on its longest side. Upload it again so Liquid can prepare it.');
+  return { w, h };
+}
+function cleanLogoInfo(i, size) {
+  const hex = /^#[0-9a-fA-F]{6}$/;
+  return { w: size.w, h: size.h, tone: ['light', 'dark', 'mixed'].indexOf(i && i.tone) >= 0 ? i.tone : 'mixed',
+    colours: (Array.isArray(i && i.colours) ? i.colours : []).filter(c => hex.test(c)).slice(0, 6) };
 }
 
 function createService(db, opts) {
@@ -205,6 +225,12 @@ function createService(db, opts) {
         p.tax.vatRate = r;
       }
       if (p.receipt) p.receipt = cleanReceipt(p.receipt);
+      if (p.company) {
+        p.company = Object.assign({}, p.company);
+        if (p.company.logo !== undefined && p.company.logo !== getSettings().company.logo) {
+          p.company.logoInfo = p.company.logo ? cleanLogoInfo(p.company.logoInfo, checkCompanyLogo(p.company.logo)) : null;
+        } else delete p.company.logoInfo;
+      }
       if (p.website) {
         p.website = { feed: !!p.website.feed, branchId: p.website.branchId ? branchRow(p.website.branchId).id : '' };
         // The feed address is a long random id, made once, so nobody can guess another shop's feed.
@@ -250,7 +276,7 @@ function createService(db, opts) {
     const type = BUSINESS_TYPES[input.businessType] ? input.businessType : 'other';
     return db.tx(() => {
       const s = deepMerge(JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), {
-        company: { name: clean(c.name, 80), tagline: clean(c.tagline, 120), logo: c.logo || '', kraPin: clean(c.kraPin, 20).toUpperCase(),
+        company: { name: clean(c.name, 80), tagline: clean(c.tagline, 120), logo: c.logo || '', logoInfo: c.logo ? cleanLogoInfo(c.logoInfo, checkCompanyLogo(c.logo)) : null, kraPin: clean(c.kraPin, 20).toUpperCase(),
           phone: clean(c.phone, 40), email: clean(c.email, 120), address: clean(c.address, 200) },
         look: Object.assign({}, DEFAULT_SETTINGS.look, input.look || {}),
         businessType: type,

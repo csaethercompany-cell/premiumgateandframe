@@ -152,3 +152,10 @@ Settings > Receipt is now a full designer with a live preview that shows exactly
 - ETR and tax details: KRA PIN, CU serial number and a note. Liquid is not connected to KRA eTIMS yet, so no KRA invoice number or KRA check QR prints.
 
 QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.
+
+## Liquid takes on the company logo 0.10
+
+- Logo standard (ui/brandfit.js, checked again in core/service.js): a real PNG with a see-through background, at least 500 pixels on its longest side once empty edges are cut off, no wider than 5:1 or taller than 1:3, crisp edges (no soft shadow or glow), and enough solid logo to see. A refused logo gets plain reasons and what to ask the designer for. Painted-on checkerboards and JPGs renamed to .png are caught.
+- An accepted logo is trimmed and saved at up to 1024 pixels with what Liquid learned (light/dark, colours). Its colours become the company colours (still editable).
+- The company mark: the logo inside the Liquid glass box, dipped into living water of the company colour. The water level adapts to each logo's shape. Used in the sidebar, sign-in screen, Design preview and setup.
+- Logos added before 0.10 keep working as plain pictures until uploaded again.

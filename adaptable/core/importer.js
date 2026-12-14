@@ -131,7 +131,7 @@ function createImporter(service, db) {
     }));
     const catalogue = {
       format: 'adaptable-catalogue', version: 1, exportedAt: new Date().toISOString(),
-      company: { name: settings.company.name, tagline: settings.company.tagline, logo: settings.company.logo },
+      company: { name: settings.company.name, tagline: settings.company.tagline, logo: settings.company.logo, logoInfo: settings.company.logoInfo || null },
       look: settings.look, receipt: settings.receipt, currency: settings.currency,
       products, suppliers: service.listSuppliers().map(x => ({ name: x.name, phone: x.phone || '', note: x.note || '' }))
     };
@@ -177,7 +177,7 @@ function createImporter(service, db) {
       if (opts && opts.look && c.look) {
         const patch = { look: c.look };
         if (c.receipt) patch.receipt = c.receipt;
-        if (c.company && c.company.logo) patch.company = { logo: c.company.logo };
+        if (c.company && c.company.logo && c.company.logoInfo) patch.company = { logo: c.company.logo, logoInfo: c.company.logoInfo };
         service.updateSettings(actor, patch);
         res.look = true;
       }

@@ -29,7 +29,7 @@
   A.startSetup = function (settings, onDone) {
     const types = settings.businessTypes;
     const st = {
-      step: 0, name: '', tagline: '', logo: '', suggested: [],
+      step: 0, name: '', tagline: '', logo: '', logoInfo: null, suggested: [],
       look: { primary: '#1B1C1E', accent: '#A8A9AD', theme: 'light', animation: 'liquid' },
       type: 'hardware', features: types.hardware.features.slice(),
       owner: { name: '', pin: '', pin2: '', email: '' }, branches: [''], kraPin: '', vat: false,
@@ -41,7 +41,7 @@
     function preview() {
       return '<div class="preview"><div class="blob"></div>' +
         '<div style="color:#fff;opacity:.8;font-weight:600;position:relative">Live preview</div>' +
-        '<div class="mini"><div class="bar">' + (st.logo ? '<img src="' + A.esc(st.logo) + '" alt="">' : A.liquid(26)) +
+        '<div class="mini"><div class="bar">' + (st.logo ? A.liquidCo(30, { settings: { company: { name: st.name, logo: st.logo, logoInfo: st.logoInfo } }, primary: st.look.primary }) : A.liquid(26)) +
         '<span>' + A.esc(st.name || 'Your business') + '</span></div>' +
         '<div class="body">' + '<div></div>'.repeat(6) + '</div><div class="pay">Pay KSh 2,450</div></div>' +
         '<div style="color:#fff;position:relative;font-size:14px;opacity:.85">' + A.esc(st.tagline || 'Everything here changes as you choose.') + '</div></div>';
@@ -92,8 +92,7 @@
         '<input id="nm" class="huge" type="text" maxlength="80" placeholder="e.g. Premium Gate & Frame" value="' + A.esc(st.name) + '" autofocus>' +
         '<label class="field" style="margin-top:18px"><span>Short line under the name (optional)</span><input id="tg" type="text" maxlength="120" placeholder="e.g. Gates, frames and hardware" value="' + A.esc(st.tagline) + '"></label>';
       if (key === 'look') return '<h1>Make it look like you</h1><p class="lead">Add your logo and Liquid picks colours from it. Or choose your own.</p>' +
-        '<div class="dropzone" data-logo>' + (st.logo ? '<img src="' + A.esc(st.logo) + '" alt="Logo">' : A.icon('upload', 28) + '<div><b>Add your logo</b></div><div class="muted small">PNG, JPG or SVG</div>') + '</div>' +
-        '<input type="file" id="logofile" accept="image/*" class="hidden">' +
+        '<div class="dropzone' + (st.logo ? ' has-co' : '') + '" data-logo>' + (st.logo ? A.liquidCo(120, { settings: { company: { name: st.name, logo: st.logo, logoInfo: st.logoInfo } }, primary: st.look.primary }) + '<div class="small muted">Tap to choose another</div>' : A.icon('upload', 28) + '<div><b>Add your logo</b></div><div class="muted small">PNG with a see-through background, at least 500 pixels</div>') + '</div>' +
         (st.suggested.length ? '<p class="small muted" style="margin:14px 0 6px">Colours from your logo</p><div class="swatches">' + st.suggested.map(c => '<div class="swatch" data-sug="' + c + '" style="background:' + c + '" title="' + c + '"></div>').join('') + '</div>' : '') +
         '<p class="small muted" style="margin:14px 0 6px">Ready-made colour pairs</p><div class="swatches">' + PALETTES.map((p, i) => '<div class="swatch' + (p[0] === st.look.primary && p[1] === st.look.accent ? ' on' : '') + '" data-pal="' + i + '" style="background:linear-gradient(135deg,' + p[0] + ' 55%,' + p[1] + ' 55%)"></div>').join('') + '</div>' +
         '<div class="row" style="margin-top:16px"><label class="row small"><input type="color" id="c1" value="' + st.look.primary + '"> Main colour</label><label class="row small"><input type="color" id="c2" value="' + st.look.accent + '"> Highlight colour</label></div>' +
@@ -142,11 +141,13 @@
       return true;
     }
 
-    async function setLogo(dataUrl) {
-      st.logo = dataUrl;
-      st.suggested = await A.coloursFromImage(dataUrl);
-      if (st.suggested[0]) { st.look.primary = st.suggested[0]; if (st.suggested[1]) st.look.accent = st.suggested[1]; }
+    function setLogo(res) {
+      st.logo = res.logo; st.logoInfo = res.info;
+      st.suggested = res.info.colours.slice();
+      st.look.primary = res.theme.primary; st.look.accent = res.theme.accent;
+      A.applyLook(st.look);
       render();
+      if (A.motion) setTimeout(() => A.motion.pour(), 200);
     }
 
     function bind(key) {
@@ -159,12 +160,7 @@
         nm.onkeydown = e => { if (e.key === 'Enter' && save(key)) { st.step++; render(); } };
       }
       if (key === 'look') {
-        const pick = async () => {
-          if (window.adaptable) { const f = await window.adaptable.openFile('image'); if (f && f.dataUrl) setLogo(f.dataUrl); else if (f && f.error) A.toast(f.error, 'err'); }
-          else A.$('#logofile').click();
-        };
-        A.$('[data-logo]').onclick = pick;
-        A.$('#logofile').onchange = e => { const f = e.target.files[0]; if (!f) return; if (f.size > 3e6) { A.toast('Please use a logo under 3 MB.', 'err'); return; } const rd = new FileReader(); rd.onload = () => setLogo(rd.result); rd.readAsDataURL(f); };
+        A.$('[data-logo]').onclick = async () => { const res = await A.uploadLogo(); if (res) setLogo(res); };
         A.$$('[data-sug]').forEach((s, i) => s.onclick = () => { if (i === 0 || !st.suggested[0]) st.look.primary = s.dataset.sug; else st.look.accent = s.dataset.sug; render(); });
         A.$$('[data-pal]').forEach(s => s.onclick = () => { const p = PALETTES[+s.dataset.pal]; st.look.primary = p[0]; st.look.accent = p[1]; render(); });
         A.$('#c1').oninput = e => { st.look.primary = e.target.value; A.applyLook(st.look); };
@@ -216,7 +212,7 @@
       const branches = st.branches.filter(Boolean);
       if (!branches.length) return A.toast('Please name at least one branch.', 'err');
       const res = await A.try('setup', {
-        company: { name: st.name, tagline: st.tagline, logo: st.logo, kraPin: st.kraPin, email: st.owner.email },
+        company: { name: st.name, tagline: st.tagline, logo: st.logo, logoInfo: st.logoInfo, kraPin: st.kraPin, email: st.owner.email },
         look: st.look, businessType: st.type, features: st.features,
         owner: { name: st.owner.name, pin: st.owner.pin, email: st.owner.email }, branches, tax: { vatRegistered: st.vat }
       });
