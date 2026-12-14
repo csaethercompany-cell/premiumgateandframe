@@ -254,3 +254,9 @@ QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.
 - Tables stay on one line per row and slide sideways inside their card.
 - The month chart labels every fifth day.
 - Sign-in on a phone: the logo sits small in the corner, long company names wrap under it, and the name cards fit two across.
+
+## Liquid HQ 0.21
+
+- **Settings, HQ** links a shop computer to Liquid HQ. The computer sends a locked update every minute while it is online, and carries out approvals made on the HQ phone app. See `../hq/README.md` for the relay and the setup steps.
+- **Settings, Phone, from anywhere** is a second door that opens this computer's own Liquid through a Cloudflare Tunnel (off unless turned on). The Wi-Fi door refuses anything that came through a tunnel or proxy.
+- `core/hq.js` builds and locks the update. `test/hq.test.js` checks that locking, phone approvals (carried out once), joining, and lost-phone links all work.

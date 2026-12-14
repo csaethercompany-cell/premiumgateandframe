@@ -119,7 +119,7 @@
   let setTab = 'business';
   A.views.settings = async function (el) {
     const s = A.state.settings = await A.call('publicSettings');
-    const TABS = [['business', 'Business'], ['look', 'Look'], ['receipt', 'Receipt'], ['tax', 'VAT'], ['pay', 'Payments'], ['expenses', 'Expenses'], ['users', 'Staff'], ['branches', 'Branches'], ['cloud', 'Cloud'], ['backup', 'Backup'], ['phone', 'Phone'], ['licence', 'Licence'], ['log', 'Activity']];
+    const TABS = [['business', 'Business'], ['look', 'Look'], ['receipt', 'Receipt'], ['tax', 'VAT'], ['pay', 'Payments'], ['expenses', 'Expenses'], ['users', 'Staff'], ['branches', 'Branches'], ['cloud', 'Cloud'], ['backup', 'Backup'], ['phone', 'Phone'], ['hq', 'HQ'], ['licence', 'Licence'], ['log', 'Activity']];
     el.innerHTML = '<div class="tabs">' + TABS.map(t => '<button data-st="' + t[0] + '" class="' + (t[0] === setTab ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div><div id="sbody" class="enter"></div>';
     A.$$('[data-st]').forEach(b => b.onclick = () => { setTab = b.dataset.st; A.go('settings'); });
     await SET[setTab](A.$('#sbody'), s);
@@ -614,6 +614,74 @@
         A.toast(b.dataset.v === 'on' ? 'Phone access is on. Scan the code with your phone.' : 'Phone access is off. Phones are signed out.', 'ok');
         A.go('settings');
       });
+    },
+    /* Liquid HQ: this computer sends a locked update to the company's HQ, which the owner's phone app opens. */
+    async hq(el) {
+      if (!window.adaptable || !window.adaptable.hq) { el.innerHTML = '<div class="card" style="max-width:680px"><h3>Liquid HQ</h3><p class="muted">Liquid HQ is set up from Liquid on the computer.</p></div>'; return; }
+      const r = await window.adaptable.hq('status');
+      if (!r.ok) { el.innerHTML = '<div class="card"><p class="bad">' + A.esc(r.error) + '</p></div>'; return; }
+      const st = r.value, me = this;
+      const intro = '<p class="muted">See every branch live on your phone: money taken, sales, stock that is low, and requests to approve. While this computer is online it sends a short update every minute. The update is locked on this computer with your company\'s own key, so the HQ server only ever holds locked text. Only your linked computers and your phone can open it.</p>';
+      if (!st.linked) {
+        el.innerHTML = '<div class="card" style="max-width:680px"><h3>Liquid HQ</h3>' + intro +
+          '<div class="cols-2" style="margin-top:8px"><div class="card" style="box-shadow:inset 0 0 0 1px var(--line);margin:0"><h3>Start HQ</h3><p class="small muted">On the first computer. Use the HQ address and setup key from your HQ setup.</p>' +
+            '<label class="field"><span>HQ address</span><input id="hq-relay" type="text" placeholder="liquid-hq.yourname.workers.dev"></label>' +
+            '<label class="field"><span>Setup key</span><input id="hq-key" type="password" autocomplete="off"></label>' +
+            '<button class="btn primary" id="hq-create">Start HQ</button></div>' +
+          '<div class="card" style="box-shadow:inset 0 0 0 1px var(--line);margin:0"><h3>Join HQ</h3><p class="small muted">On every other shop computer. Paste the computer code from a computer that is already linked (Settings, HQ).</p>' +
+            '<label class="field"><span>Computer code</span><textarea id="hq-code" rows="3" style="font-family:monospace;font-size:12px"></textarea></label>' +
+            '<button class="btn primary" id="hq-join">Join HQ</button></div></div></div>';
+        A.$('#hq-create').onclick = async () => {
+          const b = A.$('#hq-create'); b.disabled = true;
+          const x = await window.adaptable.hq('create', { relay: A.$('#hq-relay').value, setupKey: A.$('#hq-key').value });
+          b.disabled = false;
+          if (!x.ok) { A.toast(x.error, 'err'); return; }
+          A.toast('Liquid HQ is started. Now link your phone.', 'ok'); me.hq(el);
+        };
+        A.$('#hq-join').onclick = async () => {
+          const b = A.$('#hq-join'); b.disabled = true;
+          const x = await window.adaptable.hq('join', { code: A.$('#hq-code').value });
+          b.disabled = false;
+          if (!x.ok) { A.toast(x.error, 'err'); return; }
+          A.toast('This computer is linked to Liquid HQ.', 'ok'); me.hq(el);
+        };
+        return;
+      }
+      const sent = st.lastSentAt ? 'Last update sent ' + A.time(st.lastSentAt) + '.' : 'No update sent yet.';
+      el.innerHTML = '<div class="card" style="max-width:680px"><h3>Liquid HQ</h3>' + intro +
+        '<div class="g-pref"><div><b>Linked</b><div class="small muted">' + A.esc(st.deviceName || '') + ', linked by ' + A.esc(st.linkedBy || '?') + '. ' + A.esc(sent) + '</div>' +
+          (st.lastError ? '<div class="small bad" style="margin-top:4px">' + A.esc(st.lastError) + '</div>' : '') + '</div><button class="btn" id="hq-send">Send now</button></div>' +
+        '<h3 style="margin-top:18px">Your phone</h3><div id="hq-phone"><button class="btn primary" id="hq-showphone">Show the phone code</button>' +
+          '<p class="small muted">Only show it to the owner\'s phone. Anyone with that phone link sees every branch.</p></div>' +
+        '<h3 style="margin-top:18px">Other shop computers</h3><div id="hq-comp"><button class="btn" id="hq-showcomp">Show the computer code</button>' +
+          '<p class="small muted">Type or paste it on the other computer, in Settings, HQ, Join HQ. Do not send it in a group chat.</p></div>' +
+        '<h3 style="margin-top:18px">If a phone is lost</h3><p class="small muted">Make a new phone link. The old link stops working at once, on every phone. Then show the new code to your phone.</p>' +
+          '<div class="row" style="gap:10px;flex-wrap:wrap"><button class="btn" id="hq-renew">Make a new phone link</button><button class="btn ghost" id="hq-leave">Stop sending from this computer</button></div></div>';
+      A.$('#hq-send').onclick = async () => { const x = await window.adaptable.hq('sendNow'); if (!x.ok) { A.toast(x.error, 'err'); return; } A.toast(x.value.lastError ? x.value.lastError : 'Update sent.', x.value.lastError ? 'err' : 'ok'); me.hq(el); };
+      const showPhone = (url) => {
+        const qr = window.Receipt ? window.Receipt.qrSvg(url, 52) : '';
+        A.$('#hq-phone').innerHTML = '<div class="row" style="align-items:flex-start;gap:22px;margin-top:6px"><div class="ph-qr">' + qr + '</div><div style="flex:1;min-width:240px">' +
+          '<ol class="ph-steps"><li>Open the iPhone\'s <b>Camera</b> and point it at the code. Tap the link: Liquid HQ opens in Safari.</li><li>Tap <b>Share</b>, then <b>Add to Home Screen</b>, then Add.</li><li>Open Liquid HQ from its new icon. It works from anywhere, on Wi-Fi or mobile data.</li></ol>' +
+          '<button class="btn ghost small" id="hq-hide">Hide the code</button></div></div>';
+        A.$('#hq-hide').onclick = () => me.hq(el);
+      };
+      A.$('#hq-showphone').onclick = async () => { const x = await window.adaptable.hq('phoneLink'); if (!x.ok) { A.toast(x.error, 'err'); return; } showPhone(x.value); };
+      A.$('#hq-showcomp').onclick = async () => {
+        const x = await window.adaptable.hq('computerCode'); if (!x.ok) { A.toast(x.error, 'err'); return; }
+        A.$('#hq-comp').innerHTML = '<code class="ph-url" style="display:block;margin-top:6px">' + A.esc(x.value) + '</code><div class="row" style="gap:8px;margin-top:8px"><button class="btn small" id="hq-copy">Copy</button><button class="btn ghost small" id="hq-hide2">Hide</button></div>';
+        A.$('#hq-copy').onclick = () => { navigator.clipboard.writeText(x.value).then(() => A.toast('Copied.', 'ok'), () => A.toast('Select the code and copy it.', 'err')); };
+        A.$('#hq-hide2').onclick = () => me.hq(el);
+      };
+      A.$('#hq-renew').onclick = async () => {
+        if (!(await A.confirm('Make a new phone link?', 'The old link stops working at once, on every phone that has it.', 'Make a new link'))) return;
+        const x = await window.adaptable.hq('renewPhone'); if (!x.ok) { A.toast(x.error, 'err'); return; }
+        A.toast('New phone link made. Scan the new code with your phone.', 'ok'); me.hq(el).then(() => showPhone(x.value));
+      };
+      A.$('#hq-leave').onclick = async () => {
+        if (!(await A.confirm('Stop sending from this computer?', 'Liquid HQ will no longer show this computer. You can join again later with a computer code.', 'Stop sending'))) return;
+        const x = await window.adaptable.hq('leave'); if (!x.ok) { A.toast(x.error, 'err'); return; }
+        A.toast('This computer no longer sends to Liquid HQ.', 'ok'); me.hq(el);
+      };
     },
     /* Phone from anywhere: a second door, through a free Cloudflare Tunnel on this computer. */
     async anywhere(el) {

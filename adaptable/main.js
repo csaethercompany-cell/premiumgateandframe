@@ -11,6 +11,7 @@ const fs = require('fs');
 const { openDb } = require('./core/db');
 const { createApi } = require('./core/api');
 const { createPhoneAccess, cleanAddress } = require('./core/phone');
+const { createHq } = require('./core/hq');
 
 let win = null, api = null, db = null;
 
@@ -220,6 +221,51 @@ ipcMain.handle('anywhere', async (e, action, arg) => {
   } catch (err) { return { ok: false, error: err.userError ? err.message : 'Phone access from anywhere could not start: ' + err.message }; }
 });
 
+/* Liquid HQ (Settings > HQ): owner or admin only. The HQ settings, including the company's HQ key, are kept
+ * in hq.json beside the data, locked with this computer's data key, so a copied file cannot be read elsewhere. */
+let hq = null;
+function hqFile() { return path.join(app.getPath('userData'), 'hq.json'); }
+function hqStore() {
+  const crypto = require('crypto');
+  return {
+    load() {
+      try {
+        const raw = fs.readFileSync(hqFile());
+        const k = dataKey();
+        if (!k) return raw[0] === 0x7b ? JSON.parse(raw.toString('utf8')) : null; // no Windows data protection: kept as the data file is
+        const d = crypto.createDecipheriv('aes-256-gcm', k, raw.subarray(0, 12)); d.setAuthTag(raw.subarray(raw.length - 16));
+        return JSON.parse(Buffer.concat([d.update(raw.subarray(12, raw.length - 16)), d.final()]).toString('utf8'));
+      } catch (e) { return null; }
+    },
+    save(conf) {
+      const f = hqFile();
+      if (!conf) { try { fs.unlinkSync(f); } catch (e) { /* already gone */ } return; }
+      const k = dataKey();
+      if (!k) { fs.writeFileSync(f + '.tmp', JSON.stringify(conf), { mode: 0o600 }); fs.renameSync(f + '.tmp', f); return; }
+      const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', k, iv);
+      const ct = Buffer.concat([c.update(JSON.stringify(conf)), c.final()]);
+      fs.writeFileSync(f + '.tmp', Buffer.concat([iv, ct, c.getAuthTag()]), { mode: 0o600 }); fs.renameSync(f + '.tmp', f);
+    }
+  };
+}
+function startHq() { if (!hq && api) { hq = createHq(api.service, { store: hqStore(), appVersion: app.getVersion() }); hq.startLoop(); } return hq; }
+ipcMain.handle('hq', async (e, action, arg) => {
+  if (['owner', 'admin'].indexOf(signedInRole()) < 0) return { ok: false, error: 'Only an owner or admin can use Liquid HQ settings.' };
+  const who = api.service.userById(api.signedInUserId());
+  const h = startHq();
+  try {
+    const x = arg || {};
+    if (action === 'create') return { ok: true, value: await h.create(who, { relay: x.relay, setupKey: x.setupKey, deviceName: x.deviceName || require('os').hostname() }) };
+    if (action === 'join') return { ok: true, value: await h.join(who, { code: x.code, deviceName: x.deviceName || require('os').hostname() }) };
+    if (action === 'phoneLink') { api.service.auditNote(who, 'hq.phone-link-shown', null, null); return { ok: true, value: h.phoneLink() }; }
+    if (action === 'computerCode') { api.service.auditNote(who, 'hq.computer-code-shown', null, null); return { ok: true, value: h.computerCode() }; }
+    if (action === 'renewPhone') return { ok: true, value: await h.renewPhone(who) };
+    if (action === 'leave') return { ok: true, value: await h.leave(who) };
+    if (action === 'sendNow') return { ok: true, value: await h.tick(true) };
+    return { ok: true, value: h.status() };
+  } catch (err) { return { ok: false, error: err.userError ? err.message : 'Liquid HQ: ' + err.message }; }
+});
+
 ipcMain.handle('backup', async () => {
   if (['owner', 'admin'].indexOf(signedInRole()) < 0) return { ok: false, error: 'Only an owner or admin can save a backup copy.' };
   const r = await dialog.showSaveDialog(win, { title: 'Save a backup copy', defaultPath: 'adaptable-backup-' + new Date().toISOString().slice(0, 10) + '.sqlite',
@@ -264,6 +310,7 @@ ipcMain.handle('restore-apply', async () => {
   await db.flush();
   fs.writeFileSync(keep, db.fileBytes());
   const owner = api.service.userById(api.signedInUserId());
+  if (hq) hq.stopLoop();
   db.close();
   // Write the backup in place (encrypted with this computer's key) and start again on it.
   const { seal } = require('./core/db');
@@ -346,6 +393,7 @@ else if (cloudMode) {
     dailyBackup();
     setInterval(dailyBackup, 60 * 60 * 1000);
     createWindow();
+    if (!smokeFile) startHq();
     if (!smokeFile) { const conf = anywhereRead(); if (conf.on && conf.address) anywhereStart(conf).catch(err => logError('phone from anywhere', err)); }
   }).catch(startupFailed);
   // Everything is written to disk before Liquid closes, however it is closed.
@@ -355,5 +403,5 @@ else if (cloudMode) {
     e.preventDefault(); quitting = true;
     db.flush().catch(err => logError('save on quit', err)).then(() => app.quit());
   });
-  app.on('window-all-closed', async () => { if (phone) phone.stop(); if (anywhere) anywhere.stop(); if (db) { try { await db.flush(); } catch (e) { logError('save on close', e); } db.close(); db = null; } app.quit(); });
+  app.on('window-all-closed', async () => { if (phone) phone.stop(); if (anywhere) anywhere.stop(); if (hq) hq.stopLoop(); if (db) { try { await db.flush(); } catch (e) { logError('save on close', e); } db.close(); db = null; } app.quit(); });
 }

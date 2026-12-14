@@ -14,5 +14,6 @@ contextBridge.exposeInMainWorld('adaptable', {
   saveFile: (name, base64) => ipcRenderer.invoke('save-file', name, base64),
   phone: action => ipcRenderer.invoke('phone', action),
   anywhere: (action, arg) => ipcRenderer.invoke('anywhere', action, arg),
+  hq: (action, arg) => ipcRenderer.invoke('hq', action, arg),
   isDesktop: true
 });
