@@ -795,6 +795,8 @@ table.hist tr.hist-change td { color: var(--muted); font-style: italic; }
   /* Tables keep each row on one line and slide sideways inside their card; only the first column wraps. */
   table.t th, table.t td { white-space: nowrap; }
   table.t td:first-child { white-space: normal; min-width: 140px; }
+  table.t td.sel { min-width: 0; width: 40px; }
+  table.t td.sel + td { white-space: normal; min-width: 150px; }
   /* A month of days: label every fifth day so the numbers never run together. */
   .bars { gap: 3px; }
   .bars:has(> .col:nth-child(11)) > .col:not(:nth-child(5n+1)):not(:last-child) .d { visibility: hidden; }

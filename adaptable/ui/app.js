@@ -323,6 +323,7 @@
       { label: 'Move stock to another branch', hint: 'Transfers', kw: 'transfer send branch move kamakis kariobangi', icon: 'transfers', run: () => A.go('transfers') },
       mgr && { label: 'Receive a delivery', hint: 'Goods from a supplier', kw: 'goods arrived supplier delivery grn receive purchase invoice', icon: 'box', run: click('purchases', '#direct') },
       mgr && { label: 'New purchase order', hint: 'Order from a supplier', kw: 'order lpo po buy supplier', icon: 'purchases', run: click('purchases', '#newpo') },
+      mgr && { label: 'What to order', hint: 'What is running out, worked out from sales', kw: 'reorder restock running out low stock buy order list suggest what to order', icon: 'purchases', run: () => A.openWhatToOrder() },
       mgr && { label: 'What we owe suppliers', hint: 'Deliveries on credit and payments', kw: 'owe supplier debt creditors payables pay supplier balance', icon: 'bank', run: () => A.go('purchases') },
       mgr && { label: 'New product', hint: 'Add one product', kw: 'add item create product price', icon: 'plus', run: click('products', '#addp') },
       mgr && { label: 'Change a price', hint: 'Products, then click the product', kw: 'price edit selling price wholesale cost', icon: 'products', run: () => A.go('products') },

@@ -248,7 +248,76 @@
   }
 
   /* ================= DELIVERIES (purchase orders and goods received) ================= */
-  function purTabs() { return '<div class="tabs" id="ptabs" style="margin-bottom:14px"><button data-pt="orders" class="' + (purTab === 'orders' ? 'on' : '') + '">Orders and deliveries</button><button data-pt="owed" class="' + (purTab === 'owed' ? 'on' : '') + '">Owed to suppliers</button></div>'; }
+  function purTabs() {
+    const t = (k, label) => '<button data-pt="' + k + '" class="' + (purTab === k ? 'on' : '') + '">' + label + '</button>';
+    return '<div class="tabs" id="ptabs" style="margin-bottom:14px">' + t('orders', 'Orders and deliveries') + t('toorder', 'What to order') + t('owed', 'Owed to suppliers') + '</div>';
+  }
+
+  /* What to order: from what this branch really sold and used, what it has and what is already on order.
+   * Grouped by supplier; each group becomes one purchase order, or a message to send the supplier. */
+  const toOrder = { branchId: null, days: 30, cover: 14, edits: {}, off: {} };
+  A.openWhatToOrder = () => { purTab = 'toorder'; A.go('purchases'); };
+  async function whatToOrder(el) {
+    if (!toOrder.branchId || !A.state.branches.find(b => b.id === toOrder.branchId)) toOrder.branchId = A.branchId() || (A.state.branches[0] || {}).id;
+    const w = await A.call('whatToOrder', { branchId: toOrder.branchId, days: toOrder.days, coverDays: toOrder.cover });
+    const key = l => w.branchId + '|' + l.code;
+    const qtyOf = l => (toOrder.edits[key(l)] !== undefined ? toOrder.edits[key(l)] : l.qty);
+    const on = l => !toOrder.off[key(l)] && qtyOf(l) > 0;
+    const groups = {};
+    w.lines.forEach(l => { (groups[l.supplier || ''] = groups[l.supplier || ''] || []).push(l); });
+    const names = Object.keys(groups).sort((a, b) => (a === '') - (b === '') || a.localeCompare(b));
+    const seg = (id, val, opts) => '<div class="seg" id="' + id + '">' + opts.map(o => '<button data-v="' + o[0] + '" class="' + (o[0] === val ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>';
+    const out = w.lines.filter(l => l.urgency === 'out').length, soon = w.lines.filter(l => l.urgency === 'soon').length;
+    const total = () => w.lines.filter(on).reduce((t, l) => t + Math.round(qtyOf(l) * l.unitCostCents), 0);
+    const left = l => l.urgency === 'out' ? '<span class="pill bad">Out now</span>' : l.daysLeft === null ? '<span class="pill low">At reorder level</span>' :
+      '<span class="pill ' + (l.urgency === 'soon' ? 'low' : '') + '">' + (l.daysLeft < 1 ? 'Under a day' : Math.floor(l.daysLeft) + (Math.floor(l.daysLeft) === 1 ? ' day' : ' days')) + '</span>';
+    el.innerHTML = purTabs() +
+      '<div class="row" style="gap:14px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px">' +
+        '<label class="field" style="margin:0"><span>Branch</span><select id="tobr">' + A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === w.branchId ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('') + '</select></label>' +
+        '<div><div class="small muted" style="margin-bottom:4px">Based on what sold in the last</div>' + seg('todays', toOrder.days, [[14, '2 weeks'], [30, 'Month'], [90, '3 months']]) + '</div>' +
+        '<div><div class="small muted" style="margin-bottom:4px">Order enough for</div>' + seg('tocover', toOrder.cover, [[7, '1 week'], [14, '2 weeks'], [30, 'Month']]) + '</div></div>' +
+      '<div class="kpis"><div class="kpi pop"><div class="l">Products to order</div><div class="v">' + w.lines.length + '</div></div>' +
+        '<div class="kpi pop"><div class="l">Out of stock now</div><div class="v ' + (out ? 'bad' : '') + '">' + out + '</div></div>' +
+        '<div class="kpi pop"><div class="l">Running low</div><div class="v ' + (soon ? 'warn' : '') + '">' + soon + '</div></div>' +
+        '<div class="kpi pop"><div class="l">Cost at last buying prices</div><div class="v" id="tototal">' + A.money(total()) + '</div></div></div>' +
+      '<p class="small muted">Worked out from what ' + A.esc(w.branch) + ' really sold (less voided sales) and sent to jobs, what it has now and what is already ordered but not delivered. Products with a reorder level never go below it. Change any amount, untick what you do not want, then make the order.</p>' +
+      (w.lines.length ? names.map((n, gi) => '<div class="card" style="padding:6px 8px;margin-bottom:14px"><div class="row" style="padding:10px 10px 6px;gap:10px;flex-wrap:wrap"><h3 class="grow" style="margin:0">' + (n ? A.esc(n) : 'No supplier yet') + '</h3>' +
+          '<button class="btn small" data-wa="' + gi + '">Copy for WhatsApp</button><button class="btn primary small" data-mk="' + gi + '">Make order</button></div>' +
+          '<table class="t"><tr><th></th><th>Product</th><th class="num">Used a day</th><th class="num">On hand</th><th class="num">On order</th><th>Lasts</th><th class="num">Order</th><th class="num">Cost</th></tr>' +
+          groups[n].map(l => '<tr><td class="sel"><input type="checkbox" data-on="' + A.esc(l.code) + '"' + (on(l) ? ' checked' : '') + '></td>' +
+            '<td><b>' + A.esc(l.name) + '</b><div class="small muted">' + A.esc(l.code) + (l.reorderLevel ? ' · reorder at ' + l.reorderLevel : '') + '</div></td>' +
+            '<td class="num">' + l.perDay + '</td><td class="num">' + l.onHand + '</td><td class="num">' + (l.onOrder || '') + '</td><td>' + left(l) + '</td>' +
+            '<td class="num"><input type="text" inputmode="decimal" data-q="' + A.esc(l.code) + '" value="' + qtyOf(l) + '" style="width:80px;text-align:right"> <span class="small muted">' + A.esc(l.unit) + '</span>' +
+              (l.pack ? '<div class="small muted">' + l.pack.count + ' x ' + A.esc(l.pack.name) + '</div>' : '') + '</td>' +
+            '<td class="num" data-c="' + A.esc(l.code) + '">' + (l.unitCostCents ? A.money(Math.round(qtyOf(l) * l.unitCostCents)) : '<span class="muted">No price yet</span>') + '</td></tr>').join('') +
+          '</table></div>').join('')
+        : '<div class="card empty">Nothing to order for ' + A.esc(w.branch) + ' right now. Everything that sells has enough stock for the time you chose.</div>');
+    wirePurTabs();
+    A.$('#tobr').onchange = e => { toOrder.branchId = e.target.value; A.go('purchases'); };
+    A.$$('#todays [data-v]').forEach(b => b.onclick = () => { toOrder.days = +b.dataset.v; toOrder.edits = {}; A.go('purchases'); });
+    A.$$('#tocover [data-v]').forEach(b => b.onclick = () => { toOrder.cover = +b.dataset.v; toOrder.edits = {}; A.go('purchases'); });
+    const find = code => w.lines.find(l => l.code === code);
+    const refresh = l => { const c = el.querySelector('[data-c="' + CSS.escape(l.code) + '"]'); if (c && l.unitCostCents) c.textContent = A.money(Math.round(qtyOf(l) * l.unitCostCents)); A.$('#tototal').textContent = A.money(total()); };
+    A.$$('[data-q]').forEach(i => i.oninput = () => { const l = find(i.dataset.q); toOrder.edits[key(l)] = Math.max(0, A.num(i.value)); refresh(l); });
+    A.$$('[data-on]').forEach(i => i.onchange = () => { const l = find(i.dataset.on); toOrder.off[key(l)] = !i.checked; refresh(l); });
+    const picked = gi => groups[names[gi]].filter(on);
+    A.$$('[data-wa]').forEach(b => b.onclick = async () => {
+      const ls = picked(+b.dataset.wa);
+      if (!ls.length) { A.toast('Tick at least one product.', 'err'); return; }
+      const co = (A.state.settings && A.state.settings.company && A.state.settings.company.name) || '';
+      const text = 'Order from ' + co + ', ' + w.branch + ':\n' + ls.map(l => '- ' + qtyOf(l) + ' ' + l.unit + ' ' + l.name + (l.pack ? ' (' + Math.round(qtyOf(l) / l.pack.factor * 100) / 100 + ' x ' + l.pack.name + ')' : '')).join('\n') + '\nThank you.';
+      try { await navigator.clipboard.writeText(text); A.toast('Copied. Paste it into WhatsApp to the supplier.', 'ok'); }
+      catch (e) { A.toast('Could not copy on this device.', 'err'); }
+    });
+    A.$$('[data-mk]').forEach(b => b.onclick = async () => {
+      const gi = +b.dataset.mk, ls = picked(gi);
+      if (!ls.length) { A.toast('Tick at least one product.', 'err'); return; }
+      b.disabled = true;
+      const r = await A.try('createPO', { supplier: names[gi], branchId: w.branchId, note: 'From What to order', lines: ls.map(l => ({ code: l.code, qty: qtyOf(l), unitCost: l.unitCostCents / 100 })) });
+      b.disabled = false;
+      if (r) { toOrder.edits = {}; A.toast('Order ' + r.number + ' saved. It counts as on order now.', 'ok'); A.go('purchases'); }
+    });
+  }
   function wirePurTabs() { A.$$('#ptabs [data-pt]').forEach(b => b.onclick = () => { purTab = b.dataset.pt; A.go('purchases'); }); }
 
   /* What the business owes each supplier for deliveries taken on credit, and paying them. */
@@ -305,6 +374,7 @@
   let purTab = 'orders';
   A.views.purchases = async function (el) {
     if (purTab === 'owed') return owedToSuppliers(el);
+    if (purTab === 'toorder') return whatToOrder(el);
     const [pos, products, suppliers] = [await A.call('listPOs'), await A.call('listProducts', {}), await A.call('listSuppliers')];
     const ST = { open: ['info', 'Waiting'], partial: ['low', 'Part delivered'], received: ['ok', 'Delivered'], cancelled: ['', 'Cancelled'] };
     el.innerHTML = purTabs() + '<div class="row" style="margin-bottom:14px"><p class="muted grow" style="margin:0">Every delivery becomes its own batch with its date and buying price, so profit is always worked out from what you really paid.</p>' +

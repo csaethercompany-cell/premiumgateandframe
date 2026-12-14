@@ -45,6 +45,7 @@ const SIGNED_IN = {
   addOpeningStock: (s, a, x) => s.addOpeningStock(a, x),
   createPO: (s, a, x) => s.createPO(a, x),
   listPOs: s => s.listPOs(),
+  whatToOrder: (s, a, x) => s.whatToOrder(a, x || {}),
   cancelPO: (s, a, x) => s.cancelPO(a, x && x.id),
   receiveGoods: (s, a, x) => s.receiveGoods(a, x),
   quote: (s, a, x) => s.quote(x && x.lines, { customerId: x && x.customerId, quoteId: x && x.quoteId }),

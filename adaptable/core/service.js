@@ -905,6 +905,72 @@ function createService(db, opts) {
     pos.forEach(po => { po.lines = db.all('SELECT l.*, p.name, p.unit FROM po_lines l JOIN products p ON p.code=l.product_code WHERE po_id=? ORDER BY line_no', [po.id]); });
     return pos;
   }
+  /* What to order for one branch, worked out from what it really used: sales (less voids and returns) and
+   * materials sent to jobs, over the last `days` days. Enough is suggested to last `coverDays` more days,
+   * never less than the product's reorder level, counting what is on hand and what is already ordered and
+   * not yet delivered. Products that sold nothing and have no reorder level are left out (no evidence), and so
+   * are products this branch has never stocked.
+   * Quantities are whole units, rounded up. Nothing changes: this only reads. */
+  function whatToOrder(actor, input) {
+    need(actor, MANAGERS, 'see what to order');
+    const x = input || {};
+    const branch = branchRow(x.branchId);
+    const days = Math.min(Math.max(parseInt(x.days, 10) || 30, 7), 365);
+    const cover = Math.min(Math.max(parseInt(x.coverDays, 10) || 14, 1), 180);
+    const since = new Date(Date.parse(now()) - days * 86400000).toISOString();
+    const used = {}, have = {}, coming = {}, cost = {}, supplier = {};
+    db.all("SELECT product_code AS c, -SUM(qty) AS q FROM movements WHERE branch_id=? AND at>=? AND kind IN ('sale','void','return','job_out','job_back') GROUP BY product_code", [branch.id, since])
+      .forEach(r => { used[r.c] = Math.max(0, round3(r.q)); });
+    db.all('SELECT product_code AS c, ROUND(SUM(qty),3) AS q FROM movements WHERE branch_id=? GROUP BY product_code', [branch.id]).forEach(r => { have[r.c] = r.q; });
+    db.all("SELECT l.product_code AS c, SUM(l.qty - l.received_qty) AS q FROM po_lines l JOIN purchase_orders po ON po.id=l.po_id WHERE po.branch_id=? AND po.status IN ('open','partial') GROUP BY l.product_code", [branch.id])
+      .forEach(r => { coming[r.c] = Math.max(0, round3(r.q)); });
+    // The last buying price and supplier, from the newest delivery of each product (any branch).
+    db.all("SELECT product_code AS c, unit_cost_cents AS u, supplier FROM batches WHERE source='receipt' ORDER BY received_at, created_at").forEach(r => { cost[r.c] = r.u; if (r.supplier) supplier[r.c] = r.supplier; });
+    const packs = {};
+    db.all('SELECT product_code, name, factor FROM product_packs WHERE active=1 ORDER BY factor DESC').forEach(k => { if (!packs[k.product_code]) packs[k.product_code] = { name: k.name, factor: k.factor }; });
+    const lines = [];
+    db.all('SELECT * FROM products WHERE active=1').forEach(p => {
+      const u = used[p.code] || 0, level = p.reorder_level || 0, rq = p.reorder_qty || 0;
+      if (!u && !level) return;
+      if (have[p.code] === undefined) return; // never stocked at this branch: its reorder level is for the branches that keep it
+      const onHand = have[p.code] || 0, onOrder = coming[p.code] || 0;
+      const perDay = u / days;
+      const want = Math.max(perDay * cover, level);
+      let qty = Math.ceil(round3(want - onHand - onOrder));
+      if (qty <= 0) return;
+      if (rq > qty) qty = Math.ceil(rq);
+      const daysLeft = perDay > 0 ? Math.max(0, onHand) / perDay : null;
+      const unitCostCents = cost[p.code] || 0;
+      const pk = packs[p.code];
+      lines.push({ code: p.code, name: p.name, unit: p.unit, category: p.category, supplier: p.supplier || supplier[p.code] || '',
+        usedQty: round3(u), perDay: Math.round(perDay * 100) / 100, onHand, onOrder, reorderLevel: level, reorderQty: rq,
+        daysLeft: daysLeft === null ? null : Math.floor(daysLeft * 10) / 10, qty, unitCostCents, costCents: Math.round(qty * unitCostCents),
+        pack: pk ? { name: pk.name, factor: pk.factor, count: Math.round(qty / pk.factor * 100) / 100 } : null,
+        urgency: onHand <= 0 ? 'out' : (daysLeft !== null && daysLeft < 7) || (level && onHand <= level) ? 'soon' : 'later' });
+    });
+    const rank = { out: 0, soon: 1, later: 2 };
+    lines.sort((a, b) => rank[a.urgency] - rank[b.urgency] || (a.daysLeft === null ? 1e9 : a.daysLeft) - (b.daysLeft === null ? 1e9 : b.daysLeft) || a.name.localeCompare(b.name));
+    return { branchId: branch.id, branch: branch.name, days, coverDays: cover, since, lines, totalCents: lines.reduce((t, l) => t + l.costCents, 0) };
+  }
+  /* For Liquid HQ, kept cheap so a year of data never slows the till: a mark that changes whenever anything
+   * is recorded, and stock moved since a movement number (movements are append-only, so adding these to the
+   * earlier totals gives exactly today's totals). */
+  function changeMark() {
+    const r = db.get("SELECT (SELECT COALESCE(MAX(seq),0) FROM movements) AS m, (SELECT COALESCE(MAX(seq),0) FROM audit) AS a, (SELECT COUNT(*) FROM sales) AS s, (SELECT COUNT(*) FROM sales WHERE status<>'complete') AS v");
+    return [r.m, r.a, r.s, r.v, localDay(new Date(now()))].join('|');
+  }
+  function stockSince(seq) {
+    const from = Math.max(0, parseInt(seq, 10) || 0);
+    const maxSeq = db.get('SELECT COALESCE(MAX(seq),0) AS m FROM movements').m;
+    const out = { maxSeq, levels: [], values: [],
+      products: db.all('SELECT code, name, unit, reorder_level AS level FROM products WHERE active=1'),
+      lastSale: db.all('SELECT branch_id AS b, MAX(at) AS at FROM sales GROUP BY branch_id') };
+    if (maxSeq > from) {
+      out.levels = db.all('SELECT product_code AS code, branch_id AS b, SUM(qty) AS q FROM movements WHERE seq>? AND seq<=? GROUP BY product_code, branch_id', [from, maxSeq]);
+      out.values = db.all('SELECT m.branch_id AS b, SUM(m.qty * bt.unit_cost_cents) AS v FROM movements m JOIN batches bt ON bt.id=m.batch_id WHERE m.seq>? AND m.seq<=? GROUP BY m.branch_id', [from, maxSeq]);
+    }
+    return out;
+  }
   function cancelPO(actor, poId) {
     need(actor, MANAGERS, 'cancel purchase orders');
     return db.tx(() => {
@@ -2212,7 +2278,7 @@ function createService(db, opts) {
     listUsersForLogin, listUsers, addUser, updateUser, login, setMyPrefs, meInfo, requestAccount, listAccountRequests, decideAccount, approverByPin, userById, markTourDone, resetTour,
     upsertProduct, listProducts, productDetail, addSupplier, listSuppliers,
     openBatches, onHand, addOpeningStock,
-    createPO, listPOs, cancelPO, receiveGoods,
+    createPO, listPOs, cancelPO, receiveGoods, whatToOrder, changeMark, stockSince,
     productHistory, checkNumbers, supplierBalances, supplierStatement, paySupplier,
     quote, completeSale, getSale, listSales, salesBook, saveQuote, getQuote, listQuotes, cancelQuote, packsOf,
     takeOverShift, staffOverview,

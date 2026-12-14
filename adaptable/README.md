@@ -260,3 +260,9 @@ QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.
 - **Settings, HQ** links a shop computer to Liquid HQ. The computer sends a locked update every minute while it is online, and carries out approvals made on the HQ phone app. See `../hq/README.md` for the relay and the setup steps.
 - **Settings, Phone, from anywhere** is a second door that opens this computer's own Liquid through a Cloudflare Tunnel (off unless turned on). The Wi-Fi door refuses anything that came through a tunnel or proxy.
 - `core/hq.js` builds and locks the update. `test/hq.test.js` checks that locking, phone approvals (carried out once), joining, and lost-phone links all work.
+
+## What to order 0.22
+
+- **Deliveries, What to order** lists, for one branch, what to buy. It is worked out from what the branch really used (sales less voided sales, plus materials sent to jobs) over the last 2 weeks, month or 3 months. It orders enough for 1 week, 2 weeks or a month, never goes below a product's reorder level, and counts what is on hand and what is already on order.
+- Products are grouped by supplier (the product's supplier, or the newest delivery's). Each group becomes a purchase order in one tap, or a message copied for WhatsApp. It only reads: nothing changes until an order is made.
+- Liquid HQ updates now keep running stock totals (movements are append-only) and are only rebuilt when something was recorded. On a year of data that is about 50 ms a minute while selling, and 3 ms when nothing changed.

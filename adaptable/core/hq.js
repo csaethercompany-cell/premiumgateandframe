@@ -54,8 +54,15 @@ function cleanRelay(input) {
 }
 
 /* Everything the HQ phone shows for the branches this computer holds. Amounts are in cents. */
-function buildUpdate(service, user, device, deviceName, appVersion, decisions) {
+function buildUpdate(service, user, device, deviceName, appVersion, decisions, cache) {
   const s = service;
+  // Stock and its value are kept as running totals: only movements since the last update are read.
+  const c = cache || {};
+  if (!c.levels) { c.seq = 0; c.levels = {}; c.values = {}; }
+  const fresh = s.stockSince(c.seq);
+  fresh.levels.forEach(r => { const k = r.code + '|' + r.b; c.levels[k] = (c.levels[k] || 0) + r.q; });
+  fresh.values.forEach(r => { c.values[r.b] = (c.values[r.b] || 0) + r.v; });
+  c.seq = fresh.maxSeq;
   const today = s.daySheet(user, {});
   const ps = s.publicSettings();
   const now = new Date();
@@ -71,16 +78,18 @@ function buildUpdate(service, user, device, deviceName, appVersion, decisions) {
   });
   const dayList = [];
   for (let i = 0; i < 14; i++) { const d = new Date(from14); d.setDate(d.getDate() + i); dayList.push(localDay(d)); }
-  const products = s.listProducts({});
+  const products = fresh.products;
   const low = [];
   products.forEach(p => branches.forEach(b => {
-    const q = p.stock[b.id] || 0;
-    const level = p.reorderLevel || 0;
+    const q = Math.round((c.levels[p.code + '|' + b.id] || 0) * 1000) / 1000;
+    const level = p.level || 0;
     if (q <= 0 || (level > 0 && q <= level)) low.push({ code: p.code, name: p.name, unit: p.unit, branch: b.name, qty: q, level });
   }));
   low.sort((a, b) => a.qty - b.qty);
   const value = {};
-  s.stockValuation().forEach(r => { value[r.branch] = (value[r.branch] || 0) + r.value_cents; });
+  branches.forEach(b => { value[b.name] = Math.round(c.values[b.id] || 0); });
+  const lastSale = {};
+  fresh.lastSale.forEach(r => { lastSale[r.b] = r.at; });
   const requests = s.listRequests({ status: 'pending' }).slice(0, 60).map(r => ({
     id: r.id, number: r.number, kind: r.kind, branch: r.branch, toBranch: r.to_branch || null, by: r.requested_by_name, at: r.at, reason: r.reason,
     lines: (r.lines || []).slice(0, 30).map(l => ({ name: l.name || l.number || '', code: l.code || '', unit: l.unit || '', qty: l.qty, from: l.from, to: l.to, change: l.change, totalCents: l.totalCents, refundCents: l.refundCents })),
@@ -91,7 +100,7 @@ function buildUpdate(service, user, device, deviceName, appVersion, decisions) {
     v: VERSION, at: now.toISOString(), device, deviceName, appVersion, company: (ps.company && ps.company.name) || '', currency: ps.currency || 'KSh',
     vat: !!(ps.tax && ps.tax.enabled),
     // The newest sale per branch: when two computers both hold a branch, HQ shows the one that is selling there.
-    branches: branches.map(b => { const last = s.listSales({ branchId: b.id, limit: 1 })[0]; return { id: b.id, name: b.name, lastSaleAt: last ? last.at : null }; }),
+    branches: branches.map(b => ({ id: b.id, name: b.name, lastSaleAt: lastSale[b.id] || null })),
     today,
     days: dayList, daily: branches.map(b => ({ branch: b.name, cents: dayList.map(d => days[b.name + '|' + d] || 0) })),
     sales: s.listSales({ from: dayStart.toISOString(), limit: 80 }).map(x => ({ number: x.number, at: x.at, branch: x.branch, cashier: x.cashier, payment: x.payment, cents: x.total_cents, status: x.status })),
@@ -109,7 +118,9 @@ function createHq(service, opts) {
   let conf = o.store.load();
   let timer = null, busy = false;
   const st = { lastSentAt: null, lastError: null, lastCheckAt: null };
-  let lastHash = null, lastSentMs = 0;
+  let lastHash = null, lastSentMs = 0, lastMark = null;
+  const cache = {};
+  const breathe = () => new Promise(r => setImmediate(r)); // lets a sale on the till go first
   const decisions = (conf && conf.decisions) || [];
 
   function save() { o.store.save(conf); }
@@ -172,7 +183,7 @@ function createHq(service, opts) {
     conf = Object.assign(c, { device: crypto.randomBytes(8).toString('hex'), deviceName: String(deviceName || 'Computer').slice(0, 60), userId: user.id, since: new Date().toISOString(), decisions: [] });
     try { save(); } catch (e) { conf = null; throw e; }
     service.auditNote(user, 'hq.link', null, { relay: conf.relay, device: conf.device });
-    lastHash = null;
+    lastHash = null; lastMark = null;
     await tick().catch(() => {});
     return status();
   }
@@ -199,7 +210,7 @@ function createHq(service, opts) {
     if (!conf) return status();
     try { await call('DELETE', '/api/c/' + conf.company + '/snap/' + conf.device, conf.computerToken); } catch (e) { /* offline: the relay keeps the last update */ }
     service.auditNote(user, 'hq.leave', null, { device: conf.device });
-    conf = null; save(); lastHash = null;
+    conf = null; save(); lastHash = null; lastMark = null;
     return status();
   }
 
@@ -226,14 +237,20 @@ function createHq(service, opts) {
         }
         await call('DELETE', '/api/c/' + conf.company + '/inbox/' + conf.device + '/' + m.id, conf.computerToken);
       }
-      const update = buildUpdate(service, u, conf.device, conf.deviceName, o.appVersion || '', decisions);
+      // Nothing recorded since the last update and no heartbeat due: nothing to build.
+      const mark = service.changeMark() + '|' + (decisions.length ? decisions[decisions.length - 1].at : '');
+      if (!force && mark === lastMark && Date.now() - lastSentMs < HEARTBEAT_MS) { st.lastError = null; return status(); }
+      await breathe();
+      const update = buildUpdate(service, u, conf.device, conf.deviceName, o.appVersion || '', decisions, cache);
       const h = sha256(JSON.stringify(Object.assign({}, update, { at: null })));
       if (force || h !== lastHash || Date.now() - lastSentMs > HEARTBEAT_MS) {
         await call('PUT', '/api/c/' + conf.company + '/snap/' + conf.device, conf.computerToken, seal(key(), aadSnap(conf.company, conf.device), update));
         lastHash = h; lastSentMs = Date.now(); st.lastSentAt = new Date().toISOString();
       }
+      lastMark = mark;
       st.lastError = null;
     } catch (e) {
+      lastMark = null;
       st.lastError = e.userError ? e.message : 'Liquid HQ: ' + e.message;
     } finally { busy = false; }
     return status();
