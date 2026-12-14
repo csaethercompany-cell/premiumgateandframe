@@ -131,7 +131,7 @@
     const u = A.state.user, l = s.look, eff = A.effectiveLook(l, u), admin = A.isApprover(u);
     const locked = l.lockMode && !admin;
     el.innerHTML = '<div class="card" style="margin-bottom:16px"><h3>My look</h3><p class="small muted" style="margin-top:-6px">Just for you. ' + (locked ? 'Your admin has set one look for everyone.' : 'Pick the one that is easiest for you to work with.') + '</p>' +
-      '<div class="modes" style="max-width:760px">' + A.MODE_INFO.map(x => '<button class="mode-card' + (eff.mode === x[0] ? ' on' : '') + '" data-my="' + x[0] + '"' + (locked ? ' disabled' : '') + '><span class="mode-prev" data-prev="' + x[0] + '"></span><b>' + x[1] + '</b><span class="small muted">' + x[2] + '</span></button>').join('') + '</div>' +
+      '<div class="modes">' + A.MODE_INFO.map(x => '<button class="mode-card' + (eff.mode === x[0] ? ' on' : '') + '" data-my="' + x[0] + '"' + (locked ? ' disabled' : '') + '><span class="mode-prev" data-prev="' + x[0] + '"></span><b>' + x[1] + '</b><span class="small muted">' + x[2] + '</span></button>').join('') + '</div>' +
       (u.prefs && u.prefs.mode && !locked ? '<button class="btn ghost small" data-my="">Use the company look</button>' : '') +
       '<div class="g-pref" style="max-width:760px;margin-top:8px;border-top:1px solid var(--line)"><div><b>Animations</b><div class="small muted">The moving water, sheens and sliding highlights. Off freezes everything; colours stay.</div></div>' +
       '<div class="seg" id="myMot"><button data-v="1" class="' + (eff.motion ? 'on' : '') + '">On</button><button data-v="0" class="' + (eff.motion ? '' : 'on') + '">Off</button></div></div></div>' +
@@ -165,7 +165,23 @@
     },
     look(el, s) {
       // Ready-made company colour pairs. The first matches the Premium Gate & Frame website.
-      const PRESETS = [['Ink and silver', '#1B1C1E', '#A8A9AD'], ['Navy and brass', '#1E2A3B', '#B08D57'], ['Forest and sand', '#1F3D2B', '#C8B68A'], ['Oxblood and stone', '#5B1A1A', '#BFB8AE'], ['Cobalt and ice', '#1D4ED8', '#BFDBFE']];
+      // Ready-made themes: colours, light or dark, and the side menu, chosen to sit well together.
+      // [name, main colour, second colour, light/dark, side menu, note]. The first matches the Premium Gate & Frame website.
+      const PRESETS = [
+        ['Ink and silver', '#1B1C1E', '#A8A9AD', 'light', 'classic', 'Like the PGF website'],
+        ['Paper', '#111827', '#9CA3AF', 'light', 'light', 'All light, very calm'],
+        ['Graphite', '#2A2B2E', '#C9CBCF', 'dark', 'dark', 'All dark'],
+        ['Navy and brass', '#1E2A3B', '#B08D57', 'light', 'brand', 'Navy menu'],
+        ['Forest and sand', '#1F3D2B', '#C8B68A', 'light', 'brand', 'Green menu'],
+        ['Oxblood and stone', '#5B1A1A', '#BFB8AE', 'light', 'brand', 'Deep red menu'],
+        ['Cobalt and ice', '#1D4ED8', '#BFDBFE', 'light', 'light', 'Fresh blue'],
+        ['Midnight teal', '#0F5E59', '#7DD3C8', 'dark', 'brand', 'Teal at night'],
+        ['Espresso and cream', '#4A2F22', '#E7D3B8', 'light', 'brand', 'Warm brown'],
+        ['Plum and rose', '#4A1D3F', '#E8B4C8', 'light', 'brand', 'Rich and soft'],
+        ['Slate and mint', '#334155', '#A7E8C8', 'light', 'light', 'Clean and fresh'],
+        ['Charcoal and gold', '#1C1C1E', '#C9A24B', 'dark', 'dark', 'Dark with gold']
+      ];
+      const SIDES = [['classic', 'Classic'], ['light', 'Light'], ['dark', 'Dark'], ['brand', 'Company colour']];
       const GLOW = [['match', 'Match my colours'], ['signature', 'Liquid pink and blue'], ['custom', 'My own pair']];
       const l = Object.assign({ glow: 'match' }, s.look); let logo = s.company.logo, logoInfo = s.company.logoInfo || null;
       const draw = async () => {
@@ -176,10 +192,12 @@
           (logo && !logoInfo ? '<p class="small lnote">This logo was added before Liquid checked logos, so it is shown plainly. Upload it again as a PNG with a see-through background and Liquid will take it into its water and colours.</p>' : '') +
           (logo ? '<div class="row" style="margin-top:6px"><button class="btn small" id="lgc">' + A.icon('upload', 15) + ' Change logo</button><button class="btn ghost small" id="lgx">Remove logo</button></div>' : '') +
           '<details class="small muted" style="margin-top:8px"><summary>What logo works best</summary><ul style="margin:6px 0 0 18px;padding:0">' + A.LOGO_RULES.map(x => '<li>' + A.esc(x) + '</li>').join('') + '</ul></details></div>' +
-          '<div><div class="eyebrow" style="margin-bottom:8px">Company colours</div><div class="swatches">' +
-            PRESETS.map(p => '<button class="preset" data-pp="' + p[1] + '" data-pa="' + p[2] + '"><span class="sw" style="background:linear-gradient(135deg,' + p[1] + ' 0 58%,' + p[2] + ' 58%)"></span><span class="small"><b>' + p[0] + '</b>' + (p[1] === '#1B1C1E' ? '<br><span class="muted">Like the PGF website</span>' : '') + '</span></button>').join('') + '</div>' +
+          '<div><div class="eyebrow" style="margin-bottom:8px">Themes</div><div class="swatches">' +
+            PRESETS.map((p, i) => '<button class="preset theme-card' + (l.primary === p[1] && l.accent === p[2] && (l.theme || 'light') === p[3] && (l.side || 'classic') === p[4] ? ' on' : '') + '" data-ti="' + i + '"><span class="th-prev th-' + p[3] + '" style="--tp:' + p[1] + ';--ta:' + p[2] + '"><i class="th-side th-side-' + p[4] + '"></i><i class="th-main"><b></b><b></b><b></b></i></span><span class="small"><b>' + p[0] + '</b><br><span class="muted">' + p[5] + '</span></span></button>').join('') + '</div>' +
             '<div id="sugg" class="swatches" style="margin-top:10px"></div>' +
             '<div class="row" style="margin-top:10px"><label class="row small"><input type="color" id="c1" value="' + l.primary + '"> Main colour</label><label class="row small"><input type="color" id="c2" value="' + l.accent + '"> Second colour</label></div></div>' +
+          '<div><div class="eyebrow" style="margin-bottom:8px">Side menu</div><div class="seg" data-k="side">' + SIDES.map(o => '<button data-v="' + o[0] + '" class="' + ((l.side || 'classic') === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>' +
+            '<p class="small muted" style="margin:6px 0 0">Classic: a light menu with dark name plates. Company colour paints the whole side menu in your main colour.</p></div>' +
           '<div><div class="eyebrow" style="margin-bottom:8px">Light, dark or adaptable</div><div class="seg" data-k="theme">' + [['light', 'Light'], ['dark', 'Dark'], ['adaptable', 'Adaptable']].map(o => '<button data-v="' + o[0] + '" class="' + ((l.theme || 'light') === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>' +
             '<p class="small muted" style="margin:6px 0 0">Adaptable paints the whole app in your company colours: a deep colour gives a rich tinted room, a light colour a soft tinted one.</p>' +
             ((l.theme || 'light') === 'adaptable' ? '<div class="eyebrow" style="margin:12px 0 8px">Motion with Adaptable</div><div class="seg" data-k="adaptMotion">' + [['still', 'Still'], ['normal', 'Normal'], ['liquid', 'Liquid']].map(o => '<button data-v="' + o[0] + '" class="' + ((l.adaptMotion || 'normal') === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>' +
@@ -191,7 +209,7 @@
           '<p class="small muted" style="margin:8px 0 0">' + (l.glow === 'match' ? 'The glass box takes its light from your company colours, so the logo looks like part of your brand.' : l.glow === 'signature' ? 'The original Liquid colours: pink on the left, blue on the right.' : 'Pick any two colours.') + '</p></div>' +
           '<div class="row"><button class="btn primary" id="lk-save">Save design</button><button class="btn ghost" id="lk-undo">Undo changes</button></div></div>' +
           '<div class="stack"><div class="card"><h3>Preview</h3>' +
-            '<div class="plate-dark" style="padding:18px;display:flex;align-items:center;gap:16px;margin-bottom:14px">' + (logo && logoInfo ? A.liquidCo(84, { onDark: true, settings: { company: { name: s.company.name, logo, logoInfo } } }) : A.liquid(84, { onDark: true })) + '<div style="position:relative;z-index:1"><div class="eyebrow" style="color:#A3A6AC">Point of sale</div><div style="font-family:var(--f-display);font-size:24px" class="metal-text" data-silver>' + A.esc(s.company.name) + '</div>' +
+            '<div class="plate-dark" style="padding:18px;display:flex;align-items:center;gap:16px;margin-bottom:14px">' + (logo && logoInfo ? A.liquidCo(84, { onDark: true, settings: { company: { name: s.company.name, logo, logoInfo } } }) : !logo ? A.liquidCo(84, { onDark: true, monogram: true, settings: { company: { name: s.company.name } } }) : A.liquid(84, { onDark: true })) + '<div style="position:relative;z-index:1"><div class="eyebrow" style="color:#A3A6AC">Point of sale</div><div style="font-family:var(--f-display);font-size:24px" class="metal-text" data-silver>' + A.esc(s.company.name) + '</div>' +
             '<button class="btn small" id="pv-water" style="margin-top:8px">Play the water</button></div></div>' +
             '<div class="row" style="margin-bottom:12px"><button class="btn primary">Main button</button><button class="btn">Normal button</button><span class="pill info">New stock</span><span class="pill out">Out</span><span class="pill ok">In stock</span></div>' +
             '<div class="row" style="margin-bottom:12px"><div class="seg"><button class="on">Today</button><button>Week</button><button>Month</button></div></div>' +
@@ -208,7 +226,7 @@
         A.$('#lg').onclick = upload;
         const lc = A.$('#lgc'); if (lc) lc.onclick = upload;
         const lx = A.$('#lgx'); if (lx) lx.onclick = () => { logo = ''; logoInfo = null; draw(); };
-        A.$$('[data-pp]').forEach(b => b.onclick = () => { l.primary = b.dataset.pp; l.accent = b.dataset.pa; preview(); draw(); });
+        A.$$('[data-ti]').forEach(b => b.onclick = () => { const p = PRESETS[+b.dataset.ti]; l.primary = p[1]; l.accent = p[2]; l.theme = p[3]; l.side = p[4]; preview(); draw(); });
         A.$('#c1').oninput = e => { l.primary = e.target.value; preview(); };
         A.$('#c2').oninput = e => { l.accent = e.target.value; preview(); };
         A.$('#c1').onchange = A.$('#c2').onchange = () => draw();
@@ -252,7 +270,7 @@
         group('Paper and text', 'Match the paper roll in your receipt printer.',
           '<div class="row"><div><div class="eyebrow">Paper width</div>' + seg('rw', r.width, [[58, '58 mm'], [80, '80 mm']]) + '</div>' +
           '<div><div class="eyebrow">Text size</div>' + seg('rfs', r.fontSize || 'normal', [['small', 'Small'], ['normal', 'Normal'], ['large', 'Large']]) + '</div></div>' +
-          '<label class="field"><span>Printer</span><select id="rp"><option value="">Ask each time</option></select></label>') +
+          '<label class="field"><span>Printer</span><select id="rp"><option value="">Ask each time</option></select></label><p class="small" id="rpState"></p>') +
         group('Layout', 'Move parts up or down, and switch off the ones you do not want. The sale itself always prints.', '<div id="rorder" class="rd-order"></div>') +
         group('Logo', 'Printed at the top of every receipt. Thermal printers print in black only.',
           sw('rl-show', r.logo.show, 'Print the logo') +
@@ -372,8 +390,16 @@
         const add = A.$('#rqr-add'); if (add) add.onclick = () => { r.qrs.push({ label: '', content: '', size: 'M' }); drawQr(); const last = A.$$('[data-qc]', box).pop(); if (last) last.focus(); };
       };
       drawOrder(); drawPic(); drawSoc(); drawQr(); upd(true);
-      if (window.adaptable) window.adaptable.printers().then(list => { const sel = A.$('#rp'); if (!sel) return; list.forEach(p => { const o = document.createElement('option'); o.value = p.name; o.textContent = p.name; if (p.name === r.printer) o.selected = true; sel.appendChild(o); }); });
-      A.$('#rp').onchange = e => { r.printer = e.target.value; };
+      // Every printer Windows knows (USB, network or Wi-Fi) is listed. A saved printer that is missing is shown as not connected.
+      let printers = [];
+      const rpState = () => { const st = A.$('#rpState'); if (!st) return; const found = printers.some(p => p.name === r.printer);
+        st.className = 'small ' + (!r.printer ? 'muted' : found ? 'good' : 'bad');
+        st.textContent = !r.printer ? 'Windows asks which printer each time. ' + (printers.length ? printers.length + ' printer' + (printers.length === 1 ? '' : 's') + ' found.' : 'No printers found on this computer yet.')
+          : found ? 'Connected. Press Print a test receipt to check the paper and layout.' : 'Not connected now. Switch it on and check the cable or Wi-Fi, or pick another printer.'; };
+      if (window.adaptable) window.adaptable.printers().then(list => { printers = list; const sel = A.$('#rp'); if (!sel) return; list.forEach(p => { const o = document.createElement('option'); o.value = p.name; o.textContent = p.name + (p.isDefault ? ' (Windows default)' : ''); if (p.name === r.printer) o.selected = true; sel.appendChild(o); });
+        if (r.printer && !list.some(p => p.name === r.printer)) { const o = document.createElement('option'); o.value = r.printer; o.textContent = r.printer + ' (not connected)'; o.selected = true; sel.appendChild(o); }
+        rpState(); });
+      A.$('#rp').onchange = e => { r.printer = e.target.value; rpState(); };
       const clean = () => Object.assign({}, out(), { socials: r.socials.filter(x => x.handle.trim()), qrs: r.qrs.filter(x => x.content.trim()) });
       A.$('#r-save').onclick = async () => { const saved = await saveSettings({ receipt: clean() }, 'Receipt saved. Every receipt prints like this now.'); if (saved) { s = saved; } };
       A.$('#r-test').onclick = () => A.printReceipt(sample, Object.assign({}, s, { receipt: clean() }));

@@ -185,7 +185,7 @@
     const modal = document.querySelector('#overlay .modal');
     if (modal) {
       const h = (modal.querySelector('h2') || {}).textContent || 'this window';
-      if (modal.querySelector('.pin-dots')) return { key: 'pin', text: 'Type your PIN with the keyboard or the number pad, then press the tick. Forgot it? An admin can reset it in Settings, Staff.' };
+      if (modal.querySelector('.pin-form')) return { key: 'pin', text: 'Type your PIN and press Enter. Forgot it? An owner or admin can set a new one in Settings, Staff.' };
       if (modal.querySelector('.spinner')) return null; // waiting on M-Pesa; the window already explains itself
       return { key: 'modal:' + h, text: '“' + h + '” is open. Fill in the boxes, then press the main (coloured) button. Press Cancel or Esc to go back without saving.', target: modal.querySelector('.btn.primary') };
     }
@@ -201,15 +201,20 @@
     const g = GUIDE[v];
     return g ? { key: 'view:' + v, text: g.nudge, target: g.nudgeTarget && document.querySelector(g.nudgeTarget) } : null;
   }
+  /* Someone left Liquid alone, or has been moving around without doing anything: offer help once. */
+  function lostContext() {
+    if (!A.state || !A.state.user || !document.querySelector('#view') || document.querySelector('#overlay, #drawer, #palette, .tour-tip')) return null;
+    return { key: 'lost:' + A.state.view, text: 'Do you need any help? Search for anything: a product, a customer, or what you want to do.', search: true };
+  }
   function hideNudge() { if (nudgeEl) { nudgeEl.remove(); nudgeEl = null; } A.$$('.g-pulse').forEach(x => x.classList.remove('g-pulse')); }
-  function showNudge() {
-    const c = context();
-    if (!c || c.key === dismissedOn) return;
+  function showNudge(lost) {
+    const c = lost ? lostContext() : context();
+    if (!c || c.key === dismissedOn || (nudgeEl && nudgeEl.dataset.key === c.key)) return;
     hideNudge();
     nudgeEl = document.createElement('div');
-    nudgeEl.className = 'nudge';
-    nudgeEl.innerHTML = '<div class="nudge-ic">' + A.icon('help', 22) + '</div><div class="grow"><b>Need a hand?</b><p>' + A.esc(c.text) + '</p>' +
-      '<div class="row">' + (c.target ? '<button class="btn small primary" data-n="show">Show me</button>' : '') +
+    nudgeEl.className = 'nudge'; nudgeEl.dataset.key = c.key;
+    nudgeEl.innerHTML = '<div class="nudge-ic">' + A.icon('help', 22) + '</div><div class="grow"><b>' + (c.search ? 'Need any help?' : 'Need a hand?') + '</b><p>' + A.esc(c.text) + '</p>' +
+      '<div class="row">' + (c.search ? '<button class="btn small primary" data-n="search">' + A.icon('search', 15) + ' Search</button>' : '') + (c.target ? '<button class="btn small primary" data-n="show">Show me</button>' : '') +
       (A.state && A.state.user ? '<button class="btn small" data-n="guide">Open the guide</button>' : '') +
       '<button class="btn small ghost" data-n="later">Not now</button></div></div>';
     document.body.appendChild(nudgeEl);
@@ -218,15 +223,26 @@
       const n = b.dataset.n;
       if (n === 'show' && c.target && c.target.isConnected) { c.target.scrollIntoView({ block: 'center', behavior: 'smooth' }); c.target.classList.add('g-pulse'); setTimeout(() => c.target.classList.remove('g-pulse'), 4000); if (nudgeEl) nudgeEl.remove(); nudgeEl = null; return; }
       if (n === 'guide') A.openGuide();
+      if (n === 'search') { dismissedOn = c.key; hideNudge(); A.openSearch(); return; }
       dismissedOn = c.key; hideNudge();
     });
   }
+  // Moving the pointer is not doing something: a person who only wanders around is offered help too.
+  let lostTimer = null;
   function resetIdle(e) {
     if (e && nudgeEl && nudgeEl.contains(e.target)) return;
-    clearTimeout(idleTimer);
-    if (e && e.type !== 'mousemove' && nudgeEl) hideNudge();
+    if (e && e.type === 'mousemove') { if (!idleTimer) armIdle(); return; }
+    clearTimeout(idleTimer); idleTimer = null;
+    clearTimeout(lostTimer); lostTimer = null;
+    if (e && nudgeEl) hideNudge();
+    armIdle();
+  }
+  function armIdle() {
     const s = A.guidePrefs().nudge;
-    if (s > 0) idleTimer = setTimeout(showNudge, s * 1000);
+    if (!(s > 0)) return;
+    if (!idleTimer) idleTimer = setTimeout(() => { idleTimer = null; showNudge(false); }, s * 1000);
+    // Twice as long with nothing done at all: offer search, whatever the screen.
+    if (!lostTimer) lostTimer = setTimeout(() => { lostTimer = null; if (!nudgeEl) showNudge(true); }, s * 2000);
   }
   ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'].forEach(ev => document.addEventListener(ev, resetIdle, true));
   A.guideViewChanged = function () { dismissedOn = null; hideNudge(); resetIdle(); };
@@ -314,7 +330,7 @@
       '<p class="g-what">' + A.esc(g.what) + '</p>' +
       '<h3>Step by step</h3><ol class="g-steps">' + g.steps.map(s => '<li>' + A.esc(s) + '</li>').join('') + '</ol>' +
       '<h3>Good to know</h3><ul class="g-good">' + g.good.map(s => '<li>' + A.esc(s) + '</li>').join('') + '</ul>' +
-      '<div class="row" style="margin:18px 0 8px"><button class="btn primary" id="gTour">' + A.icon('sell', 18) + ' Show me around</button></div>' +
+      '<div class="row" style="margin:18px 0 8px"><button class="btn primary" id="gTour">' + A.icon('sell', 18) + ' Show me around</button><button class="btn" id="gHelp">' + A.icon('help', 18) + ' Get help or report a problem</button></div>' +
       '<div class="card g-prefs"><h3>Guide settings for this computer</h3>' +
       '<div class="g-pref"><div><b>Hover tips</b><div class="small muted">Short explanations when you rest the pointer on a button.</div></div>' + seg('tips', [[true, 'On'], [false, 'Off']], p.tips) + '</div>' +
       '<div class="g-pref"><div><b>How fast tips appear</b></div>' + seg('tipWait', [['quick', 'Quick'], ['normal', 'Normal'], ['slow', 'Slow']], p.tipWait) + '</div>' +
@@ -322,6 +338,7 @@
       '<div class="g-pref"><div><b>Pause help on the till</b><div class="small muted">Only while a sale is unfinished. Never between customers.</div></div>' + seg('nudgeOnSell', [[true, 'On'], [false, 'Off']], p.nudgeOnSell) + '</div>' +
       '<p class="small muted">Tip: press F1 on any screen to open this guide.</p></div>');
     d.querySelector('#gTour').onclick = () => { A.closeDrawer(); A.startTour(true); };
+    d.querySelector('#gHelp').onclick = () => { A.closeDrawer(); A.openHelpDesk(); };
     d.querySelectorAll('.seg[data-gk] button').forEach(b => b.onclick = () => {
       const k = b.parentNode.dataset.gk, raw = b.dataset.v;
       const val = raw === 'true' ? true : raw === 'false' ? false : /^\d+$/.test(raw) ? +raw : raw;
@@ -330,6 +347,49 @@
     });
   };
   document.addEventListener('keydown', e => { if (e.key === 'F1' && A.state && A.state.user && document.querySelector('#view')) { e.preventDefault(); A.openGuide(); } });
+
+  /* ---------- 4. Get help: Liquid support contacts and reporting a problem ----------
+   * The contacts are filled in by Csaether Vision. A blank one is simply not shown. */
+  const SUPPORT = { name: 'Csaether Vision', email: '', phone: '', hours: '' };
+  A.SUPPORT = SUPPORT;
+  A.openHelpDesk = function (prefill) {
+    hideNudge();
+    const screen = (A.$('#title') || {}).textContent || '';
+    const wa = SUPPORT.phone ? SUPPORT.phone.replace(/\D/g, '').replace(/^0/, '254') : '';
+    const d = A.drawer('<div class="mh row"><h2 class="grow" style="margin:0">' + A.icon('help', 22) + ' Get help</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="g-what">Stuck, or something is not working? Search first: it finds products, screens and how to do things. If that does not solve it, tell us here.</p>' +
+      '<p><button class="btn primary" id="hdSearch">' + A.icon('search', 18) + ' Search for anything</button> <button class="btn" id="hdGuide">Guide for this screen</button></p>' +
+      '<div class="card"><h3>Liquid support</h3><p class="small muted" style="margin-top:-6px">By ' + A.esc(SUPPORT.name) + (SUPPORT.hours ? ', ' + A.esc(SUPPORT.hours) : '') + '</p>' +
+        (SUPPORT.email ? '<p class="hd-c">' + A.icon('quote', 16) + ' <b>' + A.esc(SUPPORT.email) + '</b></p>' : '') +
+        (SUPPORT.phone ? '<p class="hd-c">' + A.icon('phone', 16) + ' <b>' + A.esc(SUPPORT.phone) + '</b> (call or WhatsApp)</p>' : '') +
+        (!SUPPORT.email && !SUPPORT.phone ? '<p class="small muted">Support contacts will appear here.</p>' : '') + '</div>' +
+      '<div class="card" style="margin-top:12px"><h3>Report a problem</h3>' +
+        '<label class="field"><span>What went wrong?</span><textarea id="hdText" rows="5" style="width:100%" placeholder="For example: the receipt did not print after the sale">' + A.esc(prefill || '') + '</textarea></label>' +
+        '<p class="small muted">Liquid adds the screen you were on (' + A.esc(screen) + '), your name, the branch and the Liquid version, so support can see what happened. No passwords or PINs are ever included.</p>' +
+        '<div class="row">' + (SUPPORT.email ? '<button class="btn primary" data-hd="mail">Send by email</button>' : '') + (wa ? '<button class="btn primary" data-hd="wa">Send on WhatsApp</button>' : '') +
+        '<button class="btn" data-hd="copy">Copy the message</button></div></div>');
+    d.querySelector('#hdSearch').onclick = () => { A.closeDrawer(); A.openSearch(prefill); };
+    d.querySelector('#hdGuide').onclick = () => { A.closeDrawer(); A.openGuide(); };
+    d.querySelectorAll('[data-hd]').forEach(b => b.onclick = async () => {
+      const text = d.querySelector('#hdText').value.trim();
+      if (!text) { A.toast('Write what went wrong first.', 'err'); return; }
+      const u = A.state.user || {}, co = (A.state.settings && A.state.settings.company.name) || '';
+      const body = text + '\n\n---\nBusiness: ' + co + '\nPerson: ' + (u.name || '') + ' (' + (u.role || '') + ')\nBranch: ' + A.branchName() + '\nScreen: ' + screen + '\nLiquid ' + ((A.state.device && A.state.device.version) || '') + '\nTime: ' + new Date().toLocaleString('en-KE');
+      await A.try('reportProblem', { text, screen });
+      if (b.dataset.hd === 'mail') window.open('mailto:' + SUPPORT.email + '?subject=' + encodeURIComponent('Liquid problem: ' + co) + '&body=' + encodeURIComponent(body));
+      else if (b.dataset.hd === 'wa') window.open('https://wa.me/' + wa + '?text=' + encodeURIComponent(body));
+      else { try { await navigator.clipboard.writeText(body); } catch (e) { const t = document.createElement('textarea'); t.value = body; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); } A.toast('Copied. Paste it into an email or WhatsApp to support.', 'ok'); return; }
+      A.toast('Your email or WhatsApp opens with the message ready. Press send there.', 'ok');
+    });
+  };
+
+  /* Other words people use for each screen, so search finds it. */
+  A.SEARCH_WORDS = {
+    sell: 'till checkout cashier sale pos', quotes: 'quotation estimate proforma', customers: 'debtors credit owes client buyer',
+    stock: 'inventory stock take count shelf quantity', products: 'items prices catalogue price list', purchases: 'supplier delivery grn order lpo goods',
+    transfers: 'move send branch', approvals: 'requests approve pending', expenses: 'expense rent lunch fuel fare salary bills paid out petty cash',
+    reports: 'report profit sales summary accountant excel csv day sheet', design: 'colour color theme logo look font dark light', settings: 'setup configure staff vat receipt printer backup'
+  };
 
   /* One sentence under each screen's title. */
   A.SCREEN_HINTS = {

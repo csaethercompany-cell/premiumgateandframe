@@ -6,6 +6,7 @@ const { createService } = require('./service');
 const { createImporter } = require('./importer');
 const { createSyncClient } = require('./sync');
 const { createMpesa } = require('./mpesa');
+const APP_VERSION = require('../package.json').version;
 
 /* Methods anyone may call before signing in. */
 const PUBLIC = {
@@ -87,6 +88,8 @@ const SIGNED_IN = {
   expenseSummary: (s, a, x) => s.expenseSummary(a, x),
   expensesWaiting: (s, a) => (['owner', 'admin', 'accountant'].indexOf(a.role) >= 0 ? s.expensesWaiting() : 0),
   daySheet: (s, a, x) => s.daySheet(a, x),
+  /* A problem someone reported from the Help desk is kept in the activity record, so the owner can see it too. */
+  reportProblem: (s, a, x) => { const t = String((x && x.text) || '').trim().slice(0, 1000); if (!t) throw new s.UserError('Write what went wrong.'); s.auditNote(a, 'support.problem', null, { text: t, screen: String((x && x.screen) || '').slice(0, 40) }); return true; },
   stockValuation: s => s.stockValuation(),
   expiryReport: (s, a, x) => s.expiryReport(x),
   inTransit: s => s.inTransit(),
@@ -150,7 +153,7 @@ function createApi(db, opts) {
     previewCatalogue: (s, x) => { actor(); return importer.previewCatalogue(x.base64); },
     importCatalogue: (s, x) => importer.importCatalogue(actor(), x.base64, { look: !!x.look }),
     /* Which branch this computer serves, if it is linked to the cloud. Needed before sign-in. */
-    deviceInfo: () => { const st = cloud.status(); return { linked: st.linked, branchId: st.linked ? st.branchId : null }; },
+    deviceInfo: () => { const st = cloud.status(); return { linked: st.linked, branchId: st.linked ? st.branchId : null, version: APP_VERSION }; },
     /* A fresh computer joins an existing business with a code. */
     cloudJoin: (s, x) => cloud.join({ cloudUrl: x.cloudUrl, code: x.code, deviceName: x.deviceName }).then(() => status()),
     syncStatus: () => { actor(); return status(); },

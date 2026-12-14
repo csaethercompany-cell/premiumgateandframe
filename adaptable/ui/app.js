@@ -18,7 +18,7 @@
     { id: 'design', label: 'Design', icon: 'brush', roles: ['owner', 'admin', 'accountant', 'cashier'] },
     { id: 'settings', label: 'Settings', icon: 'settings', roles: ['owner', 'admin'] }
   ];
-  const TITLES = { design: 'Design', sell: 'Sell', quotes: 'Quotations', customers: 'Customers', stock: 'Stock', products: 'Products', purchases: 'Deliveries and orders', transfers: 'Transfers between branches', approvals: 'Approvals', expenses: 'Expenses', reports: 'Reports', settings: 'Settings' };
+  const TITLES = { design: 'Design', sell: 'Sell', quotes: 'Quotations', customers: 'Customers', stock: 'Stock', products: 'Products', purchases: 'Deliveries', transfers: 'Transfers', approvals: 'Approvals', expenses: 'Expenses', reports: 'Reports', settings: 'Settings' };
 
   /* This computer's branch. Kept on the computer, since each shop has its own computer. */
   A.branchId = function () {
@@ -156,7 +156,7 @@
     // Expenses can be switched off by the business (Settings > Expenses).
     const items = NAV.filter(n => n.roles.indexOf(u.role) >= 0 && !(n.id === 'expenses' && s.expenses && s.expenses.on === false));
     root.innerHTML = '<div class="app"><nav class="side">' +
-      '<div class="co plate-dark">' + (A.hasBrandMark(s) ? A.liquidCo(44, { onDark: true }) : s.company.logo ? '<img src="' + A.esc(s.company.logo) + '" alt="">' : '<span class="co-mark">' + A.esc(A.initials(s.company.name)) + '</span>') + '<div class="nm">' + A.esc(s.company.name) + '<span class="eb">Point of sale</span></div></div><div class="navs">' +
+      '<div class="co plate-dark">' + (A.hasBrandMark(s) ? A.liquidCo(44, { onDark: true }) : s.company.logo ? '<img src="' + A.esc(s.company.logo) + '" alt="">' : A.liquidCo(44, { onDark: true, monogram: true })) + '<div class="nm">' + A.esc(s.company.name) + '<span class="eb">Point of sale</span></div></div><div class="navs">' +
       items.map(n => '<button class="nav" data-nav="' + n.id + '">' + A.icon(n.icon) + '<span>' + (n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '</span>' + (n.id === 'approvals' ? '<span class="badge hidden" id="pendingBadge"></span>' : '') + (n.id === 'expenses' ? '<span class="badge hidden" data-xbadge></span>' : '') + '</button>').join('') +
       '</div><div class="grow"></div><button class="brand plate-dark" id="brandBtn" data-tip="Liquid, your point of sale. Click for the guide.">' + A.liquid(44, { onDark: true }) + '<span><span class="wm">Liquid</span><span class="eb">Guide and help</span></span></button></nav>' +
       '<div class="main"><header class="topbar"><div class="ttl"><div class="title" id="title"></div><div class="subtitle" id="subtitle"></div></div><div class="sp"></div>' +
@@ -167,8 +167,8 @@
       (A.isApprover(u) && A.state.branches.length > 1 && !A.state.device.linked
         ? '<label class="chip">Branch <select id="branchSel" style="border:0;background:transparent;padding:0 4px;font-weight:700;width:auto">' + A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === A.branchId() ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('') + '</select></label>'
         : '<span class="chip">' + A.icon('box', 16) + A.esc(A.branchName()) + '</span>') +
-      '<button class="btn guide-btn" id="guideBtn" data-tour="help">' + A.icon('help', 18) + ' Guide</button>' +
-      '<button class="chip me" id="meBtn" data-tip="Your look, animations and sign out."><span class="avatar">' + A.esc(A.initials(u.name)) + '</span>' + A.esc(u.name) + '<span class="muted small" style="text-transform:capitalize">' + A.esc(u.role) + '</span></button>' +
+      '<button class="btn guide-btn" id="guideBtn" data-tour="help" aria-label="Guide">' + A.icon('help', 18) + '<span>Guide</span></button>' +
+      '<button class="chip me" id="meBtn" data-tip="Your look, animations and sign out."><span class="avatar">' + A.esc(A.initials(u.name)) + '</span><span class="me-nm">' + A.esc(u.name) + '</span><span class="muted small me-role" style="text-transform:capitalize">' + A.esc(u.role) + '</span></button>' +
       '<button class="icon-btn" title="Sign out" id="signout">' + A.icon('out', 22) + '</button></header>' +
       '<section class="view" id="view"></section></div>' + tabbar(items, u) + '</div>';
     A.$$('[data-nav]').forEach(b => b.onclick = () => A.go(b.dataset.nav));
@@ -190,6 +190,8 @@
 
   /* ---------- your look: mode and animations, per person ---------- */
   const MODE_INFO = [
+    ['executive', 'Executive', 'Boardroom calm: clean type, fine lines, figures first. What a CEO expects to see.'],
+    ['functional', 'Functional', 'Nothing to distract you. Large, clear text and big buttons. The easiest to read.'],
     ['professional', 'Professional', 'Calm and sharp. Nothing moves. For factories, offices and wholesalers.'],
     ['normal', 'Normal', 'Clean, with small quiet movement. For most shops.'],
     ['liquid', 'Liquid', 'Glass and light, and a logo that is alive. For clubs, lounges and fashion.']
@@ -257,41 +259,123 @@
   A.userMenu = userMenu;
   A.savePrefs = savePrefs;
 
-  /* ---------- search everything (Ctrl+K) ---------- */
-  A.openSearch = async function () {
+  /* ---------- search everything (Ctrl+K) ----------
+   * One box for anything: products, customers, screens, settings, actions and help. Words that mean the
+   * same thing find the same place ("rent" finds expenses, "logo" finds Design), and a typing mistake
+   * still finds the closest match ("hinj" finds Hinge). */
+  function lev(a, b) {
+    if (a === b) return 0;
+    const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
+    let prev = Array.from({ length: n + 1 }, (_, k) => k);
+    for (let x = 1; x <= m; x++) {
+      const cur = [x];
+      for (let y = 1; y <= n; y++) cur[y] = Math.min(prev[y] + 1, cur[y - 1] + 1, prev[y - 1] + (a[x - 1] === b[y - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[n];
+  }
+  /* How well the typed words match a text: 1 is perfect, 0 is nothing. Exported for tests. */
+  function matchScore(query, text) {
+    const qs = query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    if (!qs.length) return 0;
+    const ws = text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    const whole = text.toLowerCase();
+    let total = 0;
+    for (const q of qs) {
+      let best = 0;
+      for (const w of ws) {
+        let sc = 0;
+        if (w === q) sc = 1;
+        else if (w.indexOf(q) === 0) sc = 0.95;
+        else if (q.length >= 3 && w.indexOf(q) > 0) sc = 0.8;
+        else if (q.length >= 3) {
+          // A typing mistake: compare with the start of the word, of the same length.
+          const d = Math.min(lev(q, w.slice(0, q.length)), lev(q, w));
+          const allowed = q.length <= 4 ? 1 : q.length <= 7 ? 2 : 3;
+          if (d <= allowed) sc = 0.7 - d * 0.08;
+        }
+        if (sc > best) best = sc;
+      }
+      if (!best && /^\d+$/.test(q) && whole.indexOf(q) >= 0) best = 0.9;
+      if (!best) return 0;          // every word typed must find something
+      total += best;
+    }
+    return total / qs.length;
+  }
+  A.matchScore = matchScore;
+  A.openSearch = async function (initial) {
     if (!A.state.user || A.$('#palette')) return;
-    const u = A.state.user;
-    const screens = NAV.filter(n => n.roles.indexOf(u.role) >= 0).map(n => ({ kind: 'Screen', label: n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label, hint: (A.SCREEN_HINTS || {})[n.id] || '', icon: n.icon, run: () => A.go(n.id) }));
+    const u = A.state.user, mgr = A.isManager(u), adm = A.isApprover(u);
+    const expOn = !(A.state.settings.expenses && A.state.settings.expenses.on === false);
+    const screens = NAV.filter(n => n.roles.indexOf(u.role) >= 0 && !(n.id === 'expenses' && !expOn)).map(n => ({ kind: 'Screen', label: n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label, hint: (A.SCREEN_HINTS || {})[n.id] || '', kw: (A.SEARCH_WORDS || {})[n.id] || '', icon: n.icon, run: () => A.go(n.id) }));
     const click = (view, sel) => async () => { await A.go(view); const b = A.$(sel); if (b) b.click(); };
+    const setTab = (t) => async () => { await A.go('settings'); const b = A.$('[data-st=' + t + ']'); if (b) b.click(); };
+    const repTab = (t) => async () => { await A.go('reports'); const b = A.$('#rtabs [data-t=' + t + ']'); if (b) b.click(); };
     const actions = [
-      { label: 'New sale', hint: 'Open the till', icon: 'sell', run: () => A.go('sell') },
-      { label: 'Count stock', hint: 'Send a stock count', icon: 'check', run: click('stock', '#count') },
-      A.isManager(u) && { label: 'Receive a delivery', hint: 'Goods from a supplier', icon: 'box', run: click('purchases', '#direct') },
-      A.isManager(u) && { label: 'New product', hint: 'Add one product', icon: 'plus', run: click('products', '#addp') },
-      { label: 'Open the guide', hint: 'Help for this screen (F1)', icon: 'help', run: () => A.openGuide() },
-      { label: 'Design: colours, look, logo and animations', hint: 'Change how Liquid looks', icon: 'brush', run: () => A.go('design') },
-      { label: 'My look and animations', hint: 'Professional, Normal or Liquid', icon: 'user', run: userMenu },
-      { label: 'Sign out', hint: '', icon: 'out', run: A.logout }
+      { label: 'New sale', hint: 'Open the till', kw: 'sell till checkout customer buy', icon: 'sell', run: () => A.go('sell') },
+      { label: 'Count stock', hint: 'Send a stock count', kw: 'stock take stocktake count shelf wrong missing adjust', icon: 'check', run: click('stock', '#count') },
+      { label: 'Return or refund a sale', hint: 'Open recent sales and pick the sale', kw: 'refund return give back money customer returned', icon: 'sell', run: click('sell', '#recent') },
+      { label: 'Cancel (void) a sale', hint: 'Open recent sales and pick the sale', kw: 'void cancel wrong sale mistake delete sale', icon: 'close', run: click('sell', '#recent') },
+      { label: 'Hold this sale', hint: 'Park it and serve the next customer', kw: 'park wait pause', icon: 'sell', run: click('sell', '#holdBtn') },
+      { label: 'Make a quotation', hint: 'Prices for a customer, no stock moves', kw: 'quote quotation estimate proforma invoice price list', icon: 'quote', run: () => A.go('quotes') },
+      { label: 'Start or end my shift', hint: 'Cash in the drawer, Z report', kw: 'shift z report close day end of day cash drawer float open', icon: 'cash', run: () => { const c = A.$('#shiftChip'); if (c) c.click(); } },
+      { label: 'Move stock to another branch', hint: 'Transfers', kw: 'transfer send branch move kamakis kariobangi', icon: 'transfers', run: () => A.go('transfers') },
+      mgr && { label: 'Receive a delivery', hint: 'Goods from a supplier', kw: 'goods arrived supplier delivery grn receive purchase invoice', icon: 'box', run: click('purchases', '#direct') },
+      mgr && { label: 'New purchase order', hint: 'Order from a supplier', kw: 'order lpo po buy supplier', icon: 'purchases', run: click('purchases', '#newpo') },
+      mgr && { label: 'What we owe suppliers', hint: 'Deliveries on credit and payments', kw: 'owe supplier debt creditors payables pay supplier balance', icon: 'bank', run: () => A.go('purchases') },
+      mgr && { label: 'New product', hint: 'Add one product', kw: 'add item create product price', icon: 'plus', run: click('products', '#addp') },
+      mgr && { label: 'Change a price', hint: 'Products, then click the product', kw: 'price edit selling price wholesale cost', icon: 'products', run: () => A.go('products') },
+      expOn && { label: 'Ask to be paid for an expense', hint: 'Lunch, fare, transport', kw: 'expense ask pay lunch fare bus transport money', icon: 'wallet', run: click('expenses', '#x-ask') },
+      expOn && mgr && { label: 'Record an expense', hint: 'Rent, fuel, salaries, commission', kw: 'expense rent fuel salary wages commission bills electricity water pay paid mpesa', icon: 'wallet', run: click('expenses', '#x-add') },
+      mgr && { label: 'Day sheet', hint: 'Each branch’s day, ready for WhatsApp', kw: 'daily report end of day whatsapp paybill cash deposit summary today', icon: 'reports', run: repTab('day') },
+      mgr && { label: 'Profit and loss', hint: 'Reports', kw: 'profit loss p&l income money made margin', icon: 'reports', run: () => A.go('reports') },
+      mgr && { label: 'Download the sales book', hint: 'For the accountant', kw: 'csv excel export accountant download sales', icon: 'down', run: () => A.go('reports') },
+      mgr && { label: 'Number check', hint: 'Checks every count and total', kw: 'check numbers accuracy wrong stock audit verify', icon: 'check', run: repTab('check') },
+      { label: 'Customers and who owes money', hint: 'Credit, statements', kw: 'debt debtors owes credit unpaid balance statement customer', icon: 'users', run: () => A.go('customers') },
+      { label: 'Open the guide', hint: 'Help for this screen (F1)', kw: 'help how manual explain lost', icon: 'help', run: () => A.openGuide() },
+      { label: 'Get help or report a problem', hint: 'Contact Liquid support', kw: 'problem issue bug error broken support contact help call email whatsapp not working', icon: 'help', run: () => A.openHelpDesk() },
+      { label: 'Design: themes, colours, look and logo', hint: 'Change how Liquid looks', kw: 'design colour color theme logo dark light font look style appearance executive functional', icon: 'brush', run: () => A.go('design') },
+      { label: 'My look and animations', hint: 'Executive, Functional, Professional, Normal or Liquid', kw: 'my look animation motion still', icon: 'user', run: userMenu },
+      adm && { label: 'Receipt design and printer', hint: 'Settings, Receipt', kw: 'receipt printer print paper logo qr footer etr kra thermal', icon: 'print', run: setTab('receipt') },
+      adm && { label: 'VAT', hint: 'Settings, VAT', kw: 'vat tax kra 16', icon: 'settings', run: setTab('tax') },
+      adm && { label: 'Staff and PINs', hint: 'Settings, Staff', kw: 'staff user employee cashier pin password reset role permission', icon: 'users', run: setTab('users') },
+      adm && { label: 'Branches', hint: 'Settings, Branches', kw: 'branch shop store add branch', icon: 'box', run: setTab('branches') },
+      adm && { label: 'Backup', hint: 'Settings, Backup', kw: 'backup restore copy save data', icon: 'upload', run: setTab('backup') },
+      adm && { label: 'Use Liquid on a phone', hint: 'Settings, Phone', kw: 'phone iphone mobile android wifi qr', icon: 'phone', run: setTab('phone') },
+      adm && { label: 'M-Pesa payments', hint: 'Settings, Payments', kw: 'mpesa m-pesa stk paybill till daraja payment', icon: 'cash', run: setTab('pay') },
+      adm && expOn && { label: 'Expense categories', hint: 'Settings, Expenses', kw: 'expense category categories switch off', icon: 'wallet', run: setTab('expenses') },
+      { label: 'Sign out', hint: '', kw: 'logout log out exit leave', icon: 'out', run: A.logout }
     ].filter(Boolean).map(a => Object.assign({ kind: 'Action' }, a));
-    let products = [];
+    let products = [], customers = [];
     try { products = await A.call('listProducts', {}); } catch (e) { products = []; }
+    try { customers = await A.call('listCustomers', {}); } catch (e) { customers = []; }
     const back = document.createElement('div'); back.className = 'overlay palette-back'; back.id = 'palette';
-    back.innerHTML = '<div class="palette" role="dialog" aria-label="Search"><div class="search">' + A.icon('search') + '<input id="palQ" type="search" placeholder="Search products, screens and actions" autocomplete="off"></div><div class="pal-list" id="palList"></div>' +
-      '<div class="pal-foot small muted">Up and down to move, Enter to open, Esc to close</div></div>';
+    back.innerHTML = '<div class="palette" role="dialog" aria-label="Search"><div class="search">' + A.icon('search') + '<input id="palQ" type="search" placeholder="Search for anything: a product, a customer, a screen, or what you want to do" autocomplete="off"></div><div class="pal-list" id="palList"></div>' +
+      '<div class="pal-foot small muted">Lost? Type what you want to do, like “pay rent”, “refund” or “change logo”. Up and down to move, Enter to open, Esc to close.</div></div>';
     document.body.appendChild(back);
     const q = back.querySelector('#palQ'), list = back.querySelector('#palList');
+    if (initial) q.value = initial;
     let items = [], at = 0;
     const close = () => { back.parentNode && back.parentNode.removeChild(back); document.removeEventListener('keydown', keys, true); };
+    const others = screens.concat(actions);
     const draw = () => {
-      const t = q.value.trim().toLowerCase(), words = t.split(/\s+/).filter(Boolean);
-      const hit = s => words.every(w => s.indexOf(w) >= 0);
-      const prods = (t ? products.filter(p => hit((p.name + ' ' + p.code + ' ' + (p.category || '')).toLowerCase())) : []).slice(0, 8).map(p => ({
-        kind: 'Product', label: p.name, hint: p.code + ' · ' + A.money(p.priceCents) + ' · ' + A.qty((p.stock || {})[A.branchId()] || 0) + ' here', icon: 'products', run: () => A.sellSearch(p.code) }));
-      items = prods.concat(screens.concat(actions).filter(x => !t || hit((x.label + ' ' + x.hint).toLowerCase())));
+      const t = q.value.trim();
+      if (!t) {
+        items = actions.slice(0, 6).concat(screens);
+      } else {
+        const scored = [];
+        products.forEach(p => { const sc = matchScore(t, p.name + ' ' + p.code + ' ' + (p.category || '') + ' ' + (p.barcode || '')); if (sc) scored.push({ sc: sc + 0.02, x: { kind: 'Product', label: p.name, hint: p.code + ' · ' + A.money(p.priceCents) + ' · ' + A.qty((p.stock || {})[A.branchId()] || 0) + ' here', icon: 'products', run: () => A.sellSearch(p.code) } }); });
+        customers.forEach(c => { const sc = matchScore(t, c.name + ' ' + (c.phone || '')); if (sc) scored.push({ sc, x: { kind: 'Customer', label: c.name, hint: (c.phone || '') + (c.balanceCents > 0 ? ' · owes ' + A.money(c.balanceCents) : ''), icon: 'user', run: () => A.go('customers') } }); });
+        others.forEach(x => { const sc = matchScore(t, x.label + ' ' + x.hint + ' ' + (x.kw || '')); if (sc) scored.push({ sc: sc + (x.kind === 'Action' ? 0.03 : 0.01), x }); });
+        scored.sort((a, b) => b.sc - a.sc);
+        items = scored.slice(0, 14).map(r => r.x);
+        items.close = scored.length && scored[0].sc < 0.8;
+      }
       at = Math.min(at, Math.max(0, items.length - 1));
-      list.innerHTML = items.length ? items.map((x, i) => '<button class="pal-item' + (i === at ? ' on' : '') + '" data-i="' + i + '">' + A.icon(x.icon, 18) + '<span class="grow"><b>' + A.esc(x.label) + '</b><span class="small muted"> ' + A.esc(x.hint) + '</span></span><span class="pal-kind small">' + x.kind + '</span></button>').join('')
-        : '<div class="empty small">Nothing matches "' + A.esc(q.value) + '". Try part of a name or a product code.</div>';
+      list.innerHTML = (items.close ? '<div class="pal-note small muted">No exact match. Closest matches:</div>' : '') + (items.length ? items.map((x, i) => '<button class="pal-item' + (i === at ? ' on' : '') + '" data-i="' + i + '">' + A.icon(x.icon, 18) + '<span class="grow"><b>' + A.esc(x.label) + '</b><span class="small muted"> ' + A.esc(x.hint) + '</span></span><span class="pal-kind small">' + x.kind + '</span></button>').join('')
+        : '<div class="empty small">Nothing found for “' + A.esc(q.value) + '”. Try another word, or <button class="btn small" data-help>ask for help</button>.</div>');
       A.$$('[data-i]', list).forEach(b => b.onclick = () => go(+b.dataset.i));
+      const hb = list.querySelector('[data-help]'); if (hb) hb.onclick = () => { close(); A.openHelpDesk(q.value); };
     };
     const go = i => { const x = items[i]; if (!x) return; close(); x.run(); };
     const keys = e => {
@@ -347,8 +431,17 @@
     const s = settings || A.state.settings;
     if (window.adaptable) {
       const r = await window.adaptable.print(html, { printer: s.receipt.printer, widthMm: s.receipt.width });
-      if (!r.ok && r.reason && r.reason !== 'cancelled') A.toast('Printing failed: ' + r.reason, 'err');
-      return;
+      if (r.ok || r.reason === 'cancelled') return r;
+      // The chosen printer is missing or failed: say so plainly and offer any other printer.
+      const missing = r.reason === 'not-found';
+      const m = A.modal('<div class="mh"><h2>' + (missing ? 'Printer not found' : 'Printing did not work') + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+        '<p>' + (missing ? 'The receipt printer <b>' + A.esc(s.receipt.printer) + '</b> is not connected to this computer. Check that it is switched on and its cable (or Wi-Fi) is connected, then try again.'
+          : 'The printer said: ' + A.esc(r.reason || 'unknown problem') + '. Check that it is switched on, has paper and is connected.') + '</p>' +
+        '<p class="small muted">Nothing was lost: the sale is saved. You can print it again from Recent sales.</p>' +
+        '<div class="row end"><button class="btn" data-close>Close</button><button class="btn" id="prAgain">Try again</button><button class="btn primary" id="prOther">' + A.icon('print', 18) + ' Choose another printer</button></div>');
+      m.querySelector('#prAgain').onclick = () => { A.closeModal(); A.printHtml(html, settings); };
+      m.querySelector('#prOther').onclick = async () => { A.closeModal(); const r2 = await window.adaptable.print(html, { widthMm: s.receipt.width }); if (!r2.ok && r2.reason !== 'cancelled') A.toast('Printing did not work: ' + r2.reason, 'err'); };
+      return r;
     }
     const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;width:0;height:0;border:0';
     document.body.appendChild(f);

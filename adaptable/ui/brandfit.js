@@ -164,8 +164,13 @@
   let seq = 0;
   A.hasBrandMark = s => !!(s && s.company && s.company.logo && s.company.logoInfo);
   A.liquidCo = function (size, opts) {
-    const s = (opts && opts.settings) || A.state.settings || {}, co = s.company || {}, info = co.logoInfo;
-    if (!co.logo || !info) return '';
+    const s = (opts && opts.settings) || A.state.settings || {}, co = s.company || {};
+    // No logo (or an old one never checked): the company's initials are set in the glass instead, as a
+    // monogram, so every company still gets its own living mark in its own colours.
+    const mono = !(co.logo && co.logoInfo);
+    if (mono && (co.logo || !(opts && opts.monogram))) return '';
+    const ini = mono ? A.initials(co.name || '?').slice(0, 2) : '';
+    const info = mono ? { w: ini.length > 1 ? 520 : 330, h: 330, tone: 'dark' } : co.logoInfo;
     const p = 'lc' + (++seq) + '_';
     const prim = (opts && opts.primary) || A.lookState.primary || (s.look && s.look.primary) || '#1B1C1E';
     const L = (opts && opts.glow && opts.glow[0]) || A.lookState.glowLeft || prim, R = (opts && opts.glow && opts.glow[1]) || A.lookState.glowRight || prim;
@@ -177,7 +182,9 @@
     // The water takes the company colour; the glass inside is light behind a dark logo and dark behind a light one.
     const wTop = A.mixHex(prim, '#FFFFFF', 0.55), wMid = A.mixHex(prim, '#FFFFFF', 0.18), wBot = A.mixHex(prim, '#000000', 0.3);
     const glass = info.tone === 'light' ? ['#2A2C31', '#121316'] : ['#FFFFFF', '#E4E6EB'];
-    const img = '<image href="' + A.esc(co.logo) + '" x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) + '" width="' + lw.toFixed(1) + '" height="' + lh.toFixed(1) + '" preserveAspectRatio="xMidYMid meet"/>';
+    const img = mono
+      ? '<text x="512" y="' + (ly + lh * 0.86).toFixed(1) + '" text-anchor="middle" font-family="Inter, Segoe UI, Arial, sans-serif" font-weight="700" font-size="' + Math.round(lh * 1.05) + '" letter-spacing="-8" fill="' + A.mixHex(prim, '#000000', 0.45) + '">' + A.esc(ini) + '</text>'
+      : '<image href="' + A.esc(co.logo) + '" x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) + '" width="' + lw.toFixed(1) + '" height="' + lh.toFixed(1) + '" preserveAspectRatio="xMidYMid meet"/>';
     const water = 'M 150 900 L 150 ' + top + ' ' + SURF + ' L 880 900 Z', air = 'M 150 -420 L 150 ' + top + ' ' + SURF + ' L 880 -420 Z';
     const label = A.esc((opts && opts.label) || co.name || 'Company logo');
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="120 120 784 784" role="img" aria-label="' + label + '"><defs>' +
@@ -203,7 +210,7 @@
       '</g>' +
       '<g id="' + p + 'droplet" opacity="0"><circle cx="668" cy="' + (level - 212) + '" r="22" fill="url(#' + p + 'dr)"/><circle cx="661" cy="' + (level - 220) + '" r="5" fill="#FFFFFF"/></g>' +
       '</svg>';
-    return '<span class="lq-logo lq-co" data-co="1" data-p="' + p + '"' + (opts && opts.onDark ? ' data-dark="1"' : '') + ' style="width:' + (size || 24) + 'px;height:' + (size || 24) + 'px">' + svg + '</span>';
+    return '<span class="lq-logo lq-co" data-co="' + (mono ? 'mono' : '1') + '" data-p="' + p + '"' + (opts && opts.onDark ? ' data-dark="1"' : '') + ' style="width:' + (size || 24) + 'px;height:' + (size || 24) + 'px">' + svg + '</span>';
   };
   /* Picks a logo file, checks it, and shows the result. Resolves with { logo, info, theme } when the person
    * chooses to use it, or null. A refused logo is explained in plain words with what to ask the designer for. */

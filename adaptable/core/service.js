@@ -245,6 +245,8 @@ function createService(db, opts) {
       }
       if (p.receipt) p.receipt = cleanReceipt(p.receipt);
       if (p.look && p.look.theme !== undefined && ['light', 'dark', 'adaptable'].indexOf(p.look.theme) < 0) p.look = Object.assign({}, p.look, { theme: 'light' });
+      if (p.look && p.look.side !== undefined && ['classic', 'light', 'dark', 'brand'].indexOf(p.look.side) < 0) p.look = Object.assign({}, p.look, { side: 'classic' });
+      if (p.look && p.look.mode !== undefined && MODES.indexOf(p.look.mode) < 0) p.look = Object.assign({}, p.look, { mode: 'normal' });
       if (p.look && p.look.adaptMotion !== undefined && ['still', 'normal', 'liquid'].indexOf(p.look.adaptMotion) < 0) p.look = Object.assign({}, p.look, { adaptMotion: 'normal' });
       if (p.company) {
         p.company = Object.assign({}, p.company);
@@ -355,7 +357,7 @@ function createService(db, opts) {
     return id;
   }
   function publicUser(u) { return u && { id: u.id, name: u.name, role: u.role, email: u.email, active: !!u.active, tourDone: !!u.tour_done, webPassword: !!u.web_hash, pending: !!u.signup_pending, prefs: userPrefs(u) }; }
-  const MODES = ['professional', 'normal', 'liquid'];
+  const MODES = ['professional', 'executive', 'functional', 'normal', 'liquid'];
   function userPrefs(u) {
     let p = {}; try { p = JSON.parse(u.ui_prefs || '{}') || {}; } catch (e) { p = {}; }
     return { mode: MODES.indexOf(p.mode) >= 0 ? p.mode : null, motion: p.motion === false ? false : true };

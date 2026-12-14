@@ -106,27 +106,110 @@
     });
   };
 
-  /* A PIN pad that resolves with the typed PIN, or null if cancelled. */
+  /* Asks for a PIN and resolves with it, or null if cancelled. On a computer it is a normal sign-in box:
+   * type the PIN and press Enter. A keypad is there for touch screens (shown at once on a phone or tablet). */
   A.pinPad = function (title, subtitle) {
     return new Promise(resolve => {
-      const m = A.modal('<div class="c" style="text-align:center"><h2>' + A.esc(title) + '</h2><p class="muted">' + A.esc(subtitle || '') + '</p>' +
-        '<div class="pin-dots">' + '<i></i>'.repeat(4) + '</div><div class="pad">' +
-        [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => '<button data-d="' + n + '">' + n + '</button>').join('') +
-        '<button data-back aria-label="Delete">' + A.icon('backspace', 24) + '</button><button data-d="0">0</button><button data-ok class="ok" aria-label="Done" style="background:var(--primary);color:#fff">' + A.icon('check', 24) + '</button></div>' +
-        '<p><button class="btn ghost" data-cancel>Cancel</button></p></div>', { sticky: true });
-      let pin = '';
-      if (document.activeElement) document.activeElement.blur();
-      const dots = () => { const box = m.querySelector('.pin-dots'); const n = Math.max(4, pin.length); box.innerHTML = Array.from({ length: n }, (_, i) => '<i class="' + (i < pin.length ? 'on' : '') + '"></i>').join(''); };
-      const done = v => { document.removeEventListener('keydown', key); A.closeModal(); resolve(v); };
-      const key = e => { if (/^\d$/.test(e.key)) { e.preventDefault(); add(e.key); } else if (e.key === 'Backspace') { e.preventDefault(); pin = pin.slice(0, -1); dots(); } else if (e.key === 'Enter') { e.preventDefault(); if (pin.length >= 4) done(pin); } };
-      const add = d => { if (pin.length < 8) { pin += d; dots(); } };
-      m.querySelectorAll('[data-d]').forEach(b => b.onclick = () => add(b.dataset.d));
-      m.querySelector('[data-back]').onclick = () => { pin = pin.slice(0, -1); dots(); };
-      m.querySelector('[data-ok]').onclick = () => { if (pin.length >= 4) done(pin); };
+      const m = A.modal('<form class="pin-form" autocomplete="off"><div class="pin-head"><span class="avatar big">' + A.esc(A.initials(String(title).replace(/^Hi\s+/, ''))) + '</span>' +
+        '<div><h2>' + A.esc(title) + '</h2><p class="muted">' + A.esc(subtitle || '') + '</p></div></div>' +
+        '<label class="field"><span>PIN</span><input id="pinIn" type="password" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="4 to 8 numbers" autofocus></label>' +
+        '<div class="pad' + (A.touch ? '' : ' hidden') + '">' +
+        [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => '<button type="button" data-d="' + n + '">' + n + '</button>').join('') +
+        '<button type="button" data-back aria-label="Delete">' + A.icon('backspace', 20) + '</button><button type="button" data-d="0">0</button><span></span></div>' +
+        '<div class="row pin-actions"><button type="button" class="btn ghost small" data-padtoggle>' + (A.touch ? 'Hide keypad' : 'Use on-screen keypad') + '</button><span class="grow"></span>' +
+        '<button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">Sign in</button></div></form>', { sticky: true });
+      const inp = m.querySelector('#pinIn'), pad = m.querySelector('.pad'), form = m.querySelector('form');
+      if (m.querySelector('h2').textContent.indexOf('Hi ') !== 0) m.querySelector('[type=submit]').textContent = 'Approve';
+      if (A.touch && inp) inp.readOnly = true;   // on a phone the keypad types, so the phone keyboard does not cover it
+      const clean = () => { inp.value = inp.value.replace(/\D/g, '').slice(0, 8); };
+      inp.addEventListener('input', clean);
+      const done = v => { document.removeEventListener('keydown', esc); A.closeModal(); resolve(v); };
+      const esc = e => { if (e.key === 'Escape') { e.preventDefault(); done(null); } };
+      form.onsubmit = e => {
+        e.preventDefault(); clean();
+        if (inp.value.length < 4) { form.classList.remove('shake'); void form.offsetWidth; form.classList.add('shake'); inp.focus(); return; }
+        done(inp.value);
+      };
+      m.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { if (inp.value.length < 8) inp.value += b.dataset.d; });
+      m.querySelector('[data-back]').onclick = () => { inp.value = inp.value.slice(0, -1); };
+      m.querySelector('[data-padtoggle]').onclick = e => { const on = pad.classList.toggle('hidden'); e.target.textContent = on ? 'Use on-screen keypad' : 'Hide keypad'; if (!A.touch) inp.focus(); };
       m.querySelector('[data-cancel]').onclick = () => done(null);
-      document.addEventListener('keydown', key);
+      document.addEventListener('keydown', esc);
+      if (!A.touch) setTimeout(() => inp.focus(), 40);
     });
   };
+
+  /* ---------- dropdowns ----------
+   * The Windows list that a plain <select> opens looks decades old, so on a computer every select opens
+   * Liquid's own list instead. The select itself stays the real control: its value, change events and
+   * keyboard arrows all work as before. Phones keep their own picker, which suits them. */
+  (function () {
+    let open = null;
+    function close() { if (!open) return; open.list.remove(); open.sel.classList.remove('dd-open'); open = null; document.removeEventListener('keydown', key, true); }
+    function choose(i) {
+      const sel = open.sel, o = open.opts[i];
+      close();
+      if (!o || o.disabled) return;
+      if (sel.selectedIndex !== o.index) { sel.selectedIndex = o.index; sel.dispatchEvent(new Event('input', { bubbles: true })); sel.dispatchEvent(new Event('change', { bubbles: true })); }
+      sel.focus();
+    }
+    function mark(i) {
+      if (!open) return;
+      open.at = Math.max(0, Math.min(open.opts.length - 1, i));
+      open.items.forEach((el, k) => el.classList.toggle('at', k === open.at));
+      const el = open.items[open.at]; if (el) el.scrollIntoView({ block: 'nearest' });
+    }
+    function key(e) {
+      if (!open) return;
+      if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); const s = open.sel; close(); s.focus(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); mark(open.at + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); mark(open.at - 1); }
+      else if (e.key === 'Home') { e.preventDefault(); mark(0); }
+      else if (e.key === 'End') { e.preventDefault(); mark(open.opts.length - 1); }
+      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(open.at); }
+      else if (e.key.length === 1) {
+        // Type the first letters to jump, like the Windows list.
+        open.typed = (Date.now() - (open.typedAt || 0) < 800 ? open.typed || '' : '') + e.key.toLowerCase(); open.typedAt = Date.now();
+        const k = open.opts.findIndex(o => o.text.toLowerCase().indexOf(open.typed) === 0); if (k >= 0) mark(k);
+      }
+      e.stopPropagation();
+    }
+    function show(sel) {
+      close();
+      const opts = Array.from(sel.options).map((o, index) => ({ index, text: o.textContent, disabled: o.disabled, hidden: o.hidden })).filter(o => !o.hidden);
+      if (!opts.length) return;
+      const list = document.createElement('div'); list.className = 'dd-list'; list.setAttribute('role', 'listbox');
+      list.innerHTML = opts.map((o, k) => '<div class="dd-it' + (o.index === sel.selectedIndex ? ' on' : '') + (o.disabled ? ' off' : '') + '" role="option" data-k="' + k + '">' + A.esc(o.text) + '</div>').join('');
+      document.body.appendChild(list);
+      const r = sel.getBoundingClientRect(), vh = innerHeight, below = vh - r.bottom - 10, above = r.top - 10;
+      const h = Math.min(list.scrollHeight, 320), up = below < Math.min(h, 200) && above > below;
+      list.style.minWidth = Math.max(r.width, 160) + 'px';
+      list.style.left = Math.min(r.left, innerWidth - Math.max(r.width, 160) - 8) + 'px';
+      list.style.maxHeight = Math.max(120, Math.min(320, up ? above : below)) + 'px';
+      if (up) list.style.bottom = (vh - r.top + 4) + 'px'; else list.style.top = (r.bottom + 4) + 'px';
+      list.classList.add(up ? 'up' : 'down');
+      open = { sel, list, opts, items: Array.from(list.children), at: Math.max(0, opts.findIndex(o => o.index === sel.selectedIndex)) };
+      sel.classList.add('dd-open');
+      mark(open.at);
+      list.addEventListener('mousedown', e => { e.preventDefault(); const it = e.target.closest('.dd-it'); if (it) choose(+it.dataset.k); });
+      list.addEventListener('mousemove', e => { const it = e.target.closest('.dd-it'); if (it) mark(+it.dataset.k); });
+      document.addEventListener('keydown', key, true);
+    }
+    document.addEventListener('mousedown', e => {
+      if (open && !open.list.contains(e.target)) { const same = e.target === open.sel; close(); if (same) { e.preventDefault(); return; } }
+      const sel = e.target.closest && e.target.closest('select');
+      if (!sel || A.touch || sel.disabled || sel.multiple || sel.size > 1 || e.button !== 0) return;
+      e.preventDefault(); sel.focus(); show(sel);
+    }, true);
+    // Alt+Down or F4 opens the list from the keyboard, as Windows does.
+    document.addEventListener('keydown', e => {
+      const sel = document.activeElement;
+      if (!open && sel && sel.tagName === 'SELECT' && !A.touch && ((e.altKey && e.key === 'ArrowDown') || e.key === 'F4')) { e.preventDefault(); show(sel); }
+    });
+    addEventListener('resize', close);
+    document.addEventListener('scroll', e => { if (open && !open.list.contains(e.target)) close(); }, true);
+    A.closeDropdown = close;
+  })();
 
   /* ---------- icons (simple line icons) ---------- */
   const P = {

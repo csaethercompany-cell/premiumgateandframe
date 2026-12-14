@@ -5,7 +5,7 @@
  * Options, for trying several branches and the cloud on one computer:
  *   --profile=NAME   keep this copy's data apart (one profile acts as one shop computer)
  *   --cloud          run Adaptable Cloud on this computer (http://127.0.0.1:8787) instead of a shop */
-const { app, BrowserWindow, ipcMain, dialog, Menu, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, Notification, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { openDb } = require('./core/db');
@@ -87,7 +87,12 @@ function createWindow() {
   if (profile) win.on('page-title-updated', e => e.preventDefault());
   win.once('ready-to-show', () => { win.maximize(); win.show(); });
   // Screens may not open other sites or windows.
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Only two kinds of link leave the app: an email to support and a WhatsApp chat. They open in the
+  // computer's own email app or browser; nothing else can open a window.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^mailto:/i.test(url) || /^https:\/\/wa\.me\/\d+/i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.loadFile(path.join(__dirname, 'ui', 'index.html'));
   if (smokeFile) {
@@ -114,18 +119,35 @@ ipcMain.handle('api', (e, method, args) => api.call(String(method), args));
 ipcMain.handle('printers', async () => (await win.webContents.getPrintersAsync()).map(p => ({ name: p.name, isDefault: p.isDefault })));
 
 /* Prints a receipt. widthMm is 58 or 80. With a printer name it prints straight away;
- * without one Windows asks which printer to use. */
-ipcMain.handle('print', (e, html, opts) => new Promise(resolve => {
-  const o = opts || {};
-  const pw = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, javascript: false } });
-  pw.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
-  pw.webContents.once('did-finish-load', () => {
-    pw.webContents.print({
-      silent: !!o.printer, deviceName: o.printer || undefined, printBackground: true,
-      margins: { marginType: 'none' }, pageSize: { width: (o.widthMm || 80) * 1000, height: 297000 }
-    }, (ok, reason) => { pw.destroy(); resolve({ ok, reason: ok ? null : reason }); });
+ * without one Windows asks which printer to use.
+ * Answers { ok, reason }: reason 'not-found' when the chosen printer is not installed or not connected,
+ * 'cancelled' when the person closed the Windows print window, otherwise the printer's own message. */
+function printOnce(html, o, withSize) {
+  return new Promise(resolve => {
+    const pw = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, javascript: false } });
+    let done = false;
+    const finish = r => { if (done) return; done = true; clearTimeout(timer); if (!pw.isDestroyed()) pw.destroy(); resolve(r); };
+    // A printer that never answers (switched off, cable out) must not leave the till waiting.
+    const timer = setTimeout(() => finish({ ok: false, reason: 'The printer did not answer. Check that it is switched on and connected.' }), o.printer ? 45000 : 600000);
+    pw.webContents.once('did-finish-load', () => {
+      const opt = { silent: !!o.printer, deviceName: o.printer || undefined, printBackground: true, margins: { marginType: 'none' } };
+      if (withSize) opt.pageSize = { width: (o.widthMm || 80) * 1000, height: 297000 };
+      pw.webContents.print(opt, (ok, reason) => finish({ ok, reason: ok ? null : String(reason || 'failed').toLowerCase().indexOf('cancel') >= 0 ? 'cancelled' : reason }));
+    });
+    pw.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(err => finish({ ok: false, reason: err.message }));
   });
-}));
+}
+ipcMain.handle('print', async (e, html, opts) => {
+  const o = opts || {};
+  if (o.printer) {
+    const list = await win.webContents.getPrintersAsync();
+    if (!list.some(p => p.name === o.printer)) return { ok: false, reason: 'not-found' };
+  }
+  let r = await printOnce(html, o, true);
+  // Some office printers refuse a receipt-sized page: print again on the printer's own paper size.
+  if (!r.ok && r.reason !== 'cancelled' && !/did not answer/.test(r.reason || '')) r = await printOnce(html, o, false);
+  return r;
+});
 
 /* Only an owner or admin who is signed in may take a readable copy of the whole business, or put one back. */
 function signedInRole() { const id = api && api.signedInUserId(); const u = id && api.service.userById(id); return u && u.active ? u.role : null; }

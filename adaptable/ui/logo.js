@@ -11,7 +11,10 @@
  * Every screen asks this one motion layer to move things ("nudge", "navigate", "success", "error", "pour"). */
 (function () {
   const A = window.A;
-  const MODES = ['professional', 'normal', 'liquid'];
+  const MODES = ['professional', 'executive', 'functional', 'normal', 'liquid'];
+  /* The still looks: nothing moves, flat and sharp. Executive and Functional build on Professional. */
+  const STILL = ['professional', 'executive', 'functional'];
+  A.isStill = m => STILL.indexOf(m || A.lookState.mode) >= 0;
 
   /* ---------- tunable feel (one place) ---------- */
   const FEEL = {
@@ -35,7 +38,7 @@
     // The in-app Animations switch decides. (Windows "animation effects" no longer silently stops it.)
     return { mode, motion: p.motion !== false };
   };
-  A.motionOn = () => A.lookState.mode !== 'professional' && A.lookState.motion;
+  A.motionOn = () => !A.isStill() && A.lookState.motion;
 
   /* Edge light colours. "match" takes them from the company colours so the mark belongs to the brand:
    * a grey or black brand gets brushed silver, a coloured brand gets its own colour and accent. */
@@ -93,10 +96,13 @@
     const eff = A.effectiveLook(l, user === undefined ? A.state && A.state.user : user);
     A.lookState.mode = eff.mode; A.lookState.motion = eff.motion;
     root.dataset.mode = eff.mode;
+    if (A.isStill(eff.mode)) root.dataset.pro = ''; else delete root.dataset.pro;
+    // The side menu: classic (light menu, dark plates), light, dark, or in the company colour.
+    root.dataset.side = ['light', 'dark', 'brand'].indexOf(l.side) >= 0 ? l.side : 'classic';
     root.dataset.motion = A.motionOn() ? 'on' : 'off';
     // How figures appear: each look has its own style; Adaptable lets the company pick Still, Normal or Liquid.
     A.lookState.fx = !eff.motion ? 'still' : l.theme === 'adaptable' ? (['still', 'normal', 'liquid'].indexOf(l.adaptMotion) >= 0 ? l.adaptMotion : 'normal')
-      : eff.mode === 'professional' ? 'pro' : eff.mode === 'liquid' ? 'liquid' : 'normal';
+      : A.isStill(eff.mode) ? 'pro' : eff.mode === 'liquid' ? 'liquid' : 'normal';
     root.dataset.fx = A.lookState.fx;
     // Light (the default), Dark, or Adaptable: every surface tinted from the company colour.
     const adapt = l.theme === 'adaptable' ? adaptable(l) : null;
@@ -127,7 +133,7 @@
     const dark = opts && opts.onDark !== undefined ? !!opts.onDark : document.documentElement.dataset.theme === 'dark';
     // The full Liquid mark carries soft-focus layers that are costly to redraw while the water moves; at small
     // sizes (the sidebar) they cannot be seen anyway, so small logos use the lighter drawing of the same mark.
-    const src = mode === 'liquid' ? ((size || 24) < 64 ? M.normal : M.liquid) : mode === 'normal' ? M.normal : (dark ? M.proWhite : M.proBlack);
+    const src = mode === 'liquid' ? ((size || 24) < 64 ? M.normal : M.liquid) : mode === 'normal' ? M.normal : (dark ? M.proWhite : M.proBlack);  // still looks use the one-colour mark
     if (!src) return '';
     const p = 'lq' + (++seq) + '_';
     const svg = src.split('{{P}}').join(p).split('{{L}}').join(A.lookState.glowLeft || '#FF3D9A').split('{{R}}').join(A.lookState.glowRight || '#2F7BFF')
@@ -138,7 +144,7 @@
     // A mode change swaps every logo on screen for the right version.
     A.$$('.lq-logo').forEach(el => {
       const w = parseInt(el.style.width, 10) || 24, o = el.dataset.dark || el.closest('.on-dark') ? { onDark: true } : {};
-      const tmp = document.createElement('div'); tmp.innerHTML = el.dataset.co && A.liquidCo ? A.liquidCo(w, o) : A.liquid(w, o);
+      const tmp = document.createElement('div'); tmp.innerHTML = el.dataset.co && A.liquidCo ? A.liquidCo(w, Object.assign(o, { monogram: el.dataset.co === 'mono' })) : A.liquid(w, o);
       if (tmp.firstChild) el.replaceWith(tmp.firstChild);
     });
   }

@@ -220,3 +220,14 @@ QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.
 - Each expense can carry a branch (or All branches for a shared cost), who was paid, and a site or job (for example Mwihoko). Month totals by category, branch, payment method and site; a CSV for the accountant with a total line.
 - Reports > Day sheet: each branch's day the way the accountant reports it (sales by payment method, unpaid customers, debts paid back, refunds, expenses, shift counts, cash to take to the bank, "No sales"), with Copy for WhatsApp.
 - Deliveries keep the supplier's invoice number; when the invoice total is typed, the lines must add up to it to the cent.
+
+## Looks, search and help 0.18
+
+- App icon is the original Liquid render (ui/brand/liquid-app-icon.png), not a redrawn copy.
+- Sign-in PIN is a normal password box with Enter to sign in; the on-screen keypad shows on touch screens or when asked for.
+- Dropdowns open a Liquid list (keyboard arrows, Enter, Esc, type to jump) instead of the Windows one.
+- Design: 12 themes that change the whole POS (side menu, page, buttons), a side menu choice (classic, light, dark, company colour), and two new looks: Executive (boardroom calm) and Functional (large clear text, nothing moving). Both are still looks, like Professional.
+- A company without a logo gets its initials set inside the Liquid glass box, with water in its own colour.
+- Search (Ctrl+K) finds anything, even misspelt ("hinj" finds hinges); when nothing matches exactly it shows the closest matches. If someone seems lost or idle, Liquid offers "Need any help?", which opens search.
+- Get help (Guide panel or search): support contacts and a problem report sent by email or WhatsApp from the person's own app; nothing is sent automatically.
+- Printing: a missing printer says "Printer not found" and offers Try again or Choose another printer; a printer that refuses the receipt page size is tried again on its own paper size.
