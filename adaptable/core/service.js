@@ -30,7 +30,7 @@ const BUSINESS_TYPES = {
 
 const DEFAULT_SETTINGS = {
   company: { name: '', tagline: '', logo: '', kraPin: '', phone: '', email: '', address: '' },
-  look: { primary: '#0f766e', accent: '#f59e0b', theme: 'light', animation: 'full', mode: 'normal', lockMode: false, glowLeft: '#FF3D9A', glowRight: '#2F7BFF' },
+  look: { primary: '#1B1C1E', accent: '#A8A9AD', theme: 'light', animation: 'full', mode: 'normal', lockMode: false, glow: 'match', glowLeft: '#FF3D9A', glowRight: '#2F7BFF' },
   businessType: 'hardware',
   features: BUSINESS_TYPES.hardware.features.slice(),
   tax: { vatRegistered: false, vatRate: 16, pricesIncludeVat: true },

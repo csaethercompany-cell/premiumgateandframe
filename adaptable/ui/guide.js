@@ -243,7 +243,7 @@
     stock: {
       what: 'How much of every product is at each branch, worked out from every sale, delivery, transfer and approved count.',
       steps: ['Search for a product, or scroll the list.', 'Click a product to see its batches: when each delivery came, its buying price and what is left.', 'If the shelf and the screen disagree, press Count stock and type what you really have.'],
-      good: ['Green means in stock, orange means at or below the product\u2019s reorder level, red means none left.', 'A count from staff goes to an admin first. Stock only changes when they approve.', '“2 prices” means the stock came in on deliveries with different buying prices.'],
+      good: ['A number with a green dot is in stock, a dark filled number is at or below the product\u2019s reorder level, and red means none left.', 'A count from staff goes to an admin first. Stock only changes when they approve.', '“2 prices” means the stock came in on deliveries with different buying prices.'],
       nudge: 'Looking for something? Search above, click a product to see its batches, or press Count stock if the shelf is different.',
       nudgeTarget: '#count'
     },

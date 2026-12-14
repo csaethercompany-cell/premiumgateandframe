@@ -13,9 +13,10 @@
     { id: 'transfers', label: 'Transfers', icon: 'transfers', roles: ['owner', 'admin', 'accountant', 'cashier'] },
     { id: 'approvals', label: 'Approvals', icon: 'approvals', roles: ['owner', 'admin', 'accountant', 'cashier'] },
     { id: 'reports', label: 'Reports', icon: 'reports', roles: ['owner', 'admin', 'accountant'] },
+    { id: 'design', label: 'Design', icon: 'brush', roles: ['owner', 'admin', 'accountant', 'cashier'] },
     { id: 'settings', label: 'Settings', icon: 'settings', roles: ['owner', 'admin'] }
   ];
-  const TITLES = { sell: 'Sell', customers: 'Customers', stock: 'Stock', products: 'Products', purchases: 'Deliveries and orders', transfers: 'Transfers between branches', approvals: 'Approvals', reports: 'Reports', settings: 'Settings' };
+  const TITLES = { design: 'Design', sell: 'Sell', customers: 'Customers', stock: 'Stock', products: 'Products', purchases: 'Deliveries and orders', transfers: 'Transfers between branches', approvals: 'Approvals', reports: 'Reports', settings: 'Settings' };
 
   /* This computer's branch. Kept on the computer, since each shop has its own computer. */
   A.branchId = function () {
@@ -45,13 +46,18 @@
   async function showLogin() {
     const s = A.state.settings, users = await A.call('listUsersForLogin');
     A.applyLook(s.look);
-    root.innerHTML = '<div class="login"><div class="box enter">' +
-      (s.company.logo ? '<img class="logo" src="' + A.esc(s.company.logo) + '" alt="">' : '<div class="hero-logo">' + A.liquid(132) + '</div>') +
-      '<h1 style="margin-top:16px">' + A.esc(s.company.name) + '</h1><p class="muted">Who is signing in?</p>' +
+    const words = String(s.company.name || 'Liquid').trim().split(/\s+/);
+    root.innerHTML = '<div class="login"><div class="box">' +
+      '<div class="login-hero plate-dark enter">' + (s.company.logo ? '<img class="co-logo" src="' + A.esc(s.company.logo) + '" alt="">' : '') +
+        '<div class="float">' + A.liquid(170, { onDark: true }) + '</div>' +
+        '<p class="eyebrow">Point of sale</p><h1><span class="big">' + A.esc(words[0]) + '</span>' + A.esc(words.slice(1).join(' ')) + '</h1>' +
+        '<p class="tagline">' + A.esc(s.company.tagline || 'Powered by Liquid') + '</p></div>' +
+      '<div class="who enter" style="animation-delay:120ms"><p class="eyebrow">Welcome</p><h2>Who is signing in?</h2><p class="muted" style="margin:0">Tap your name, then type your PIN.</p>' +
       '<div class="users">' + users.map((u, i) => '<button class="user-tile pop" style="animation-delay:' + (i * 50) + 'ms" data-user="' + u.id + '"><div class="avatar">' + A.esc(A.initials(u.name)) + '</div>' +
         '<div class="nm">' + A.esc(u.name) + '</div><div class="rl">' + A.esc(u.role) + '</div></button>').join('') + '</div>' +
-      '<p><button class="btn ghost" id="newAcct">' + A.icon('user', 18) + ' New here? Create my account</button></p>' +
-      '<div class="powered-by">' + A.liquid(s.company.logo ? 40 : 22) + ' Powered by <b>Liquid</b></div></div></div>';
+      '<p style="margin:0"><button class="btn ghost" id="newAcct">' + A.icon('user', 18) + ' New here? Create my account</button></p>' +
+      '<div class="powered-by">' + A.liquid(22) + ' Powered by <b>Liquid</b></div></div></div></div>';
+    if (A.motion) setTimeout(() => A.motion.pour(), 350);
     A.$('#newAcct').onclick = createAccount;
     A.$$('[data-user]').forEach(b => b.onclick = async () => {
       const u = users.find(x => x.id === b.dataset.user);
@@ -136,6 +142,7 @@
     A.state.view = 'sell';
     shellAsked = false;
     renderShell();
+    if (A.motion) setTimeout(() => A.motion.pour(), 450);
     watchCloud();
     if (!A.state.user.tourDone) setTimeout(() => A.startTour(), 700);
   }
@@ -145,9 +152,9 @@
     const s = A.state.settings, u = A.state.user;
     const items = NAV.filter(n => n.roles.indexOf(u.role) >= 0);
     root.innerHTML = '<div class="app"><nav class="side">' +
-      '<div class="co">' + (s.company.logo ? '<img src="' + A.esc(s.company.logo) + '" alt="">' : '<span class="co-mark">' + A.esc(A.initials(s.company.name)) + '</span>') + '<div class="nm">' + A.esc(s.company.name) + '</div></div>' +
+      '<div class="co plate-dark">' + (s.company.logo ? '<img src="' + A.esc(s.company.logo) + '" alt="">' : '<span class="co-mark">' + A.esc(A.initials(s.company.name)) + '</span>') + '<div class="nm">' + A.esc(s.company.name) + '<span class="eb">Point of sale</span></div></div><div class="navs">' +
       items.map(n => '<button class="nav" data-nav="' + n.id + '">' + A.icon(n.icon) + '<span>' + (n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '</span>' + (n.id === 'approvals' ? '<span class="badge hidden" id="pendingBadge"></span>' : '') + '</button>').join('') +
-      '<div class="grow"></div><button class="brand" id="brandBtn" title="Liquid. Click for the guide.">' + A.liquid(38) + '<span class="wm">Liquid</span></button></nav>' +
+      '</div><div class="grow"></div><button class="brand plate-dark" id="brandBtn" data-tip="Liquid, your point of sale. Click for the guide.">' + A.liquid(44, { onDark: true }) + '<span><span class="wm">Liquid</span><span class="eb">Guide and help</span></span></button></nav>' +
       '<div class="main"><header class="topbar"><div class="ttl"><div class="title" id="title"></div><div class="subtitle" id="subtitle"></div></div><div class="sp"></div>' +
       '<button class="btn search-btn" id="searchBtn" data-tip="Search products, screens and actions from anywhere. Shortcut: Ctrl+K.">' + A.icon('search', 18) + '<span>Search</span><kbd>Ctrl K</kbd></button>' +
       '<button class="chip hidden" id="licChip"></button>' +
@@ -198,7 +205,7 @@
       '<div class="modes">' + MODE_INFO.map(x => '<button class="mode-card' + (eff.mode === x[0] ? ' on' : '') + '" data-mode="' + x[0] + '"' + (locked ? ' disabled' : '') + '>' +
         '<span class="mode-prev on-dark-' + (x[0] === 'liquid' ? 'yes' : 'no') + '" data-prev="' + x[0] + '"></span><b>' + x[1] + '</b><span class="small muted">' + x[2] + '</span></button>').join('') + '</div>' +
       (u.prefs && u.prefs.mode && !locked ? '<p class="small"><button class="btn ghost small" data-mode="">Use the company look (' + A.esc((MODE_INFO.find(x => x[0] === (l.mode || 'normal')) || MODE_INFO[1])[1]) + ')</button></p>' : '') +
-      '<div class="g-pref" style="border-top:1px solid var(--line);margin-top:10px"><div><b>Animations</b><div class="small muted">Off freezes everything at once. Colours and looks stay.' + (A.lookState.osReduced ? ' Windows has asked for less motion, so animations stay off.' : '') + '</div></div>' +
+      '<div class="g-pref" style="border-top:1px solid var(--line);margin-top:10px"><div><b>Animations</b><div class="small muted">Off freezes everything at once. Colours and looks stay.' + '</div></div>' +
       '<div class="seg" id="motSeg"><button data-v="1" class="' + (eff.motion ? 'on' : '') + '">On</button><button data-v="0" class="' + (eff.motion ? '' : 'on') + '">Off</button></div></div>' +
       '<div class="row end" style="margin-top:16px"><button class="btn" id="mmGuide">' + A.icon('help', 18) + ' Guide</button><button class="btn danger" id="mmOut">' + A.icon('out', 18) + ' Sign out</button></div>');
     A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
@@ -215,6 +222,7 @@
   }
   A.miniLogo = miniLogo;
   A.userMenu = userMenu;
+  A.savePrefs = savePrefs;
 
   /* ---------- search everything (Ctrl+K) ---------- */
   A.openSearch = async function () {
@@ -228,6 +236,7 @@
       A.isManager(u) && { label: 'Receive a delivery', hint: 'Goods from a supplier', icon: 'box', run: click('purchases', '#direct') },
       A.isManager(u) && { label: 'New product', hint: 'Add one product', icon: 'plus', run: click('products', '#addp') },
       { label: 'Open the guide', hint: 'Help for this screen (F1)', icon: 'help', run: () => A.openGuide() },
+      { label: 'Design: colours, look, logo and animations', hint: 'Change how Liquid looks', icon: 'brush', run: () => A.go('design') },
       { label: 'My look and animations', hint: 'Professional, Normal or Liquid', icon: 'user', run: userMenu },
       { label: 'Sign out', hint: '', icon: 'out', run: A.logout }
     ].filter(Boolean).map(a => Object.assign({ kind: 'Action' }, a));
@@ -276,6 +285,7 @@
     A.$('#subtitle').textContent = (A.SCREEN_HINTS || {})[view] || '';
     if (A.guideViewChanged) A.guideViewChanged();
     const el = A.$('#view');
+    const mainEl = A.$('.main'); if (mainEl) mainEl.scrollTop = 0;
     el.innerHTML = '';
     el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter');
     try { await A.views[view](el); } catch (e) { el.innerHTML = '<div class="card bad">' + A.esc(e.message) + '</div>'; if (/sign in/i.test(e.message)) A.logout(); }

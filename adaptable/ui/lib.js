@@ -158,8 +158,37 @@
     user: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
     users: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
     split: 'M16 3h5v5M8 3H3v5M21 3l-7 7M3 3l7 7M12 22v-8',
+    brush: 'M9.06 11.9l8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z',
     command: 'M18 3a3 3 0 0 0-3 3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 0 0 0-6z'
   };
   A.icon = (name, size) => '<svg width="' + (size || 20) + '" height="' + (size || 20) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + (P[name] || '') + '"/></svg>';
 
+})();
+
+/* One sliding highlight for segments, tabs, categories and the sidebar: when the chosen item changes,
+ * the metal pill glides to it and a sheen runs across, instead of the colour just jumping. */
+(function () {
+  const SEL = '.seg, .tabs, .cats, .navs';
+  let pending = false;
+  function place() {
+    pending = false;
+    document.querySelectorAll(SEL).forEach(c => {
+      const on = c.querySelector(':scope > button.on');
+      let ind = c.querySelector(':scope > .ind');
+      if (!on || !on.offsetWidth) { if (ind) ind.style.opacity = 0; return; }
+      if (!ind) { ind = document.createElement('span'); ind.className = 'ind'; ind.style.transition = 'none'; c.prepend(ind); c.classList.add('has-ind'); }
+      const key = [on.offsetLeft, on.offsetTop, on.offsetWidth, on.offsetHeight].join(',');
+      if (ind.dataset.k === key) return;
+      const first = !ind.dataset.k; ind.dataset.k = key;
+      ind.style.width = on.offsetWidth + 'px'; ind.style.height = on.offsetHeight + 'px';
+      ind.style.transform = 'translate(' + on.offsetLeft + 'px,' + on.offsetTop + 'px)'; ind.style.opacity = 1;
+      void ind.offsetWidth;
+      if (first) ind.style.transition = '';
+      else { ind.classList.remove('moved'); void ind.offsetWidth; ind.classList.add('moved'); }
+    });
+  }
+  const ask = () => { if (!pending) { pending = true; requestAnimationFrame(place); } };
+  new MutationObserver(ask).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+  window.addEventListener('resize', ask);
+  document.fonts && document.fonts.ready.then(ask);
 })();

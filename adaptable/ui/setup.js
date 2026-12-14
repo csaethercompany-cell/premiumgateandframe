@@ -24,13 +24,13 @@
     appointments: { t: 'Appointments', d: 'Book customers in.', later: true }
   };
   const TYPE_ICON = { hardware: 'wrench', shop: 'sell', restaurant: 'utensils', bar: 'glass', pharmacy: 'pill', salon: 'scissors', other: 'products' };
-  const PALETTES = [['#0f766e', '#f59e0b'], ['#1d4ed8', '#f97316'], ['#7c3aed', '#22c55e'], ['#b91c1c', '#facc15'], ['#0f172a', '#38bdf8'], ['#166534', '#eab308'], ['#9d174d', '#fb7185'], ['#334155', '#f59e0b']];
+  const PALETTES = [['#1B1C1E', '#A8A9AD'], ['#1E2A3B', '#B08D57'], ['#0f766e', '#f59e0b'], ['#1d4ed8', '#f97316'], ['#7c3aed', '#22c55e'], ['#b91c1c', '#facc15'], ['#0f172a', '#38bdf8'], ['#166534', '#eab308'], ['#9d174d', '#fb7185'], ['#334155', '#f59e0b']];
 
   A.startSetup = function (settings, onDone) {
     const types = settings.businessTypes;
     const st = {
       step: 0, name: '', tagline: '', logo: '', suggested: [],
-      look: { primary: '#0f766e', accent: '#f59e0b', theme: 'light', animation: 'liquid' },
+      look: { primary: '#1B1C1E', accent: '#A8A9AD', theme: 'light', animation: 'liquid' },
       type: 'hardware', features: types.hardware.features.slice(),
       owner: { name: '', pin: '', pin2: '', email: '' }, branches: [''], kraPin: '', vat: false,
       printer: '', width: 80, created: false

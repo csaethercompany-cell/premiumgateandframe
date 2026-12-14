@@ -131,3 +131,12 @@ The product is now shown as **Liquid** (data still lives in the `Adaptable` fold
 - **Take over**: the next person presses the open shift, both count the drawer, the old shift closes with a Z report on that count ("Handed over to ..."), and the new shift starts with that cash as its float. Admins can also just end someone's shift.
 - Z reports list **Sold by** (each person's sales in the shift).
 - Settings, Staff shows every user with role, sales this month, shifts, last sign-in and status, plus a table of **what each role can do**.
+
+## Design 0.8
+
+- New design system in `ui/style.css`, built to the standard of the PGF website: the company's main colour is finished like brushed metal for buttons, the selected item and badges; hairline cards with 22px corners; brushed dark plates for the company name, the Liquid mark and the sign-in screen; a glass top bar; light sweeps and sheens; Outfit and Manrope fonts bundled in `ui/fonts` (SIL Open Font Licence, works offline).
+- One sliding highlight (in `ui/lib.js`) moves between choices in the sidebar, tabs, segments and categories.
+- Animated tick boxes and switches.
+- The logo's water is simulated (`ui/logo.js`): a row of springs forms the surface, so taps ripple, page changes slosh, signing in pours the box full, and a paid sale drops the droplet in with a splash. The loop stops when the water is still. The in-app Animations switch is the only thing that turns motion off (the Windows "animation effects" setting no longer does).
+- Light on the logo follows the company colours by default (`look.glow = match`); "Liquid pink and blue" and a custom pair remain.
+- **Design** is in the sidebar for everyone: your own look and animations, and for owners and admins the company colours (with ready pairs such as Ink and silver), logo, light or dark, the look for everyone and the light on the logo.
