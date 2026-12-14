@@ -11,7 +11,7 @@
  *    the cloud sync arrives in Phase 2. Human numbers (receipt numbers) are separate.
  *  - Money is whole cents. Quantities are REAL rounded to 3 decimals.
  */
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 const SCHEMA = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -298,7 +298,22 @@ WHEN NEW.qty IS NOT OLD.qty OR NEW.product_code IS NOT OLD.product_code OR NEW.r
 BEGIN SELECT RAISE(ABORT, 'Refused: a returned line can never be changed'); END;
 CREATE TRIGGER guard_return_line_delete BEFORE DELETE ON return_lines BEGIN SELECT RAISE(ABORT, 'Refused: a returned line can never be deleted'); END;
 `;
-const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 9: V9 };
+/* V10: what the business owes its suppliers. A delivery can be taken on credit; payments to suppliers are recorded. */
+const V10 = `
+ALTER TABLE receipts ADD COLUMN total_cents INTEGER;
+ALTER TABLE receipts ADD COLUMN on_credit INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE receipts ADD COLUMN due_on TEXT;
+CREATE TABLE supplier_payments (
+  id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, at TEXT NOT NULL, supplier TEXT NOT NULL,
+  branch_id TEXT REFERENCES branches(id), method TEXT NOT NULL CHECK (method IN ('cash','mpesa','bank','cheque')),
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0), ref TEXT, note TEXT, user_id TEXT
+);
+CREATE TRIGGER guard_supplier_payment_edit BEFORE UPDATE ON supplier_payments
+WHEN NEW.amount_cents IS NOT OLD.amount_cents OR NEW.supplier IS NOT OLD.supplier
+BEGIN SELECT RAISE(ABORT, 'Refused: a supplier payment can never be changed'); END;
+CREATE TRIGGER guard_supplier_payment_delete BEFORE DELETE ON supplier_payments BEGIN SELECT RAISE(ABORT, 'Refused: a supplier payment can never be deleted'); END;
+`;
+const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 9: V9, 10: V10 };
 
 /* Runs after every open: (re)creates the triggers that record changes for the cloud. */
 function prepare(db) { require('./sync').installTriggers(db); }

@@ -191,3 +191,9 @@ QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.
 - Sync: the cloud address must be https://, except localhost and private shop-network addresses (test mode).
 - PIN lockout (since 0.2): five wrong PINs lock that person for five minutes, recorded in the activity record.
 - 0.14.1: "Save a backup copy" is for a signed-in owner or admin only (it is a readable copy of the whole business). Owners can put a backup back (Settings > Backup): Liquid shows what is in the copy first, keeps today's data as backups/before-restore-<time>.sqlite, writes the backup in place (encrypted), notes it in the activity record and restarts. Refused on a computer linked to the cloud.
+
+## What you owe suppliers 0.15
+
+- Schema v10: receipts (deliveries) keep their total, an on-credit flag and an optional pay-by date; new `supplier_payments` table (cash, M-Pesa, bank, cheque), which can never be edited or deleted. Synced like everything else.
+- Receiving a delivery (direct or against an order) asks "Paid now" or "On credit (pay later)". On credit needs a supplier.
+- Deliveries > Owed to suppliers: total owed, suppliers owed, overdue count; per supplier the oldest unpaid delivery (payments settle the oldest first), its pay-by date, last payment, a statement and Pay. A payment can never be more than what is owed. Owners, admins and accountants only. Nothing here changes stock or profit.

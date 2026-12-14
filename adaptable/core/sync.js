@@ -41,7 +41,8 @@ const TABLES = {
   shifts: { pk: ['id'] },
   product_packs: { pk: ['product_code', 'name'] },
   quotes: { pk: ['id'] },
-  quote_lines: { pk: ['quote_id', 'line_no'] }
+  quote_lines: { pk: ['quote_id', 'line_no'] },
+  supplier_payments: { pk: ['id'] }
 };
 /* Order used when copying everything up for the first time, parents before children. */
 const ORDER = Object.keys(TABLES);

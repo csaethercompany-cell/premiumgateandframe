@@ -264,7 +264,7 @@
     purchases: {
       what: 'Orders you send to suppliers and the deliveries you receive. Every delivery becomes its own batch with its own date and buying price.',
       steps: ['Press New order to list what you want from a supplier (optional).', 'When goods arrive, press Receive a delivery.', 'Pick the supplier, then type each product, how many came and what each one cost.', 'Save. The stock is added at once and the buying price is remembered for profit.'],
-      good: ['An order alone does not change stock. Only a received delivery does.', 'If expiry dates are switched on, type the expiry date for each line.'],
+      good: ['An order alone does not change stock. Only a received delivery does.', 'If expiry dates are switched on, type the expiry date for each line.', 'If you will pay the supplier later, choose On credit. Owed to suppliers then shows what you owe, by when, and lets you record each payment.'],
       nudge: 'When goods arrive from a supplier, press Receive a delivery and type what came and what it cost.',
       nudgeTarget: '#direct'
     },

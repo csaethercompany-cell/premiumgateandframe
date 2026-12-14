@@ -229,16 +229,73 @@
   }
 
   /* ================= DELIVERIES (purchase orders and goods received) ================= */
+  function purTabs() { return '<div class="tabs" id="ptabs" style="margin-bottom:14px"><button data-pt="orders" class="' + (purTab === 'orders' ? 'on' : '') + '">Orders and deliveries</button><button data-pt="owed" class="' + (purTab === 'owed' ? 'on' : '') + '">Owed to suppliers</button></div>'; }
+  function wirePurTabs() { A.$$('#ptabs [data-pt]').forEach(b => b.onclick = () => { purTab = b.dataset.pt; A.go('purchases'); }); }
+
+  /* What the business owes each supplier for deliveries taken on credit, and paying them. */
+  async function owedToSuppliers(el) {
+    const list = await A.call('supplierBalances');
+    const owed = list.reduce((t, x) => t + Math.max(0, x.owedCents), 0);
+    el.innerHTML = purTabs() + '<div class="kpis"><div class="kpi pop"><div class="l">Owed to suppliers</div><div class="v ' + (owed ? 'warn' : '') + '">' + A.money(owed) + '</div></div>' +
+      '<div class="kpi pop"><div class="l">Suppliers owed</div><div class="v">' + list.filter(x => x.owedCents > 0).length + '</div></div>' +
+      '<div class="kpi pop"><div class="l">Past their pay-by date</div><div class="v ' + (list.some(x => x.overdue) ? 'bad' : '') + '">' + list.filter(x => x.overdue).length + '</div></div></div>' +
+      '<p class="small muted" style="margin:12px 0">A delivery marked "On credit" adds its value here. Payments settle the oldest delivery first. Nothing here changes stock or profit; it is what you still have to pay.</p>' +
+      '<div class="card" style="padding:6px 8px"><table class="t" id="sowe"><tr><th>Supplier</th><th class="num">Owed</th><th>Oldest unpaid</th><th>Pay by</th><th>Last paid</th><th></th></tr>' +
+      (list.map(x => '<tr class="click" data-sst="' + A.esc(x.name) + '"><td><b>' + A.esc(x.name) + '</b></td><td class="num ' + (x.owedCents > 0 ? 'warn' : '') + '">' + A.money(x.owedCents) + '</td>' +
+        '<td class="small">' + (x.oldestNumber ? A.esc(x.oldestNumber) + ', ' + A.date(x.oldestAt) : '<span class="muted">All paid</span>') + '</td>' +
+        '<td class="small">' + (x.dueOn ? A.esc(A.dayText(x.dueOn)) + (x.overdue ? ' <span class="pill out">Overdue</span>' : '') : '') + '</td><td class="small">' + (x.lastPaidAt ? A.date(x.lastPaidAt) : '') + '</td>' +
+        '<td class="num">' + (x.owedCents > 0 ? '<button class="btn small primary" data-spay="' + A.esc(x.name) + '">Pay</button>' : '') + '</td></tr>').join('') ||
+        '<tr><td colspan="6" class="empty">Nothing owed. When a delivery comes on credit, choose "On credit (pay later)" while receiving it.</td></tr>') + '</table></div>';
+    wirePurTabs();
+    A.$$('[data-spay]').forEach(b => b.onclick = e => { e.stopPropagation(); paySupplier(list.find(x => x.name === b.dataset.spay)); });
+    A.$$('[data-sst]').forEach(r => r.onclick = () => supplierStatement(r.dataset.sst));
+  }
+  function paySupplier(x) {
+    const m = A.modal('<div class="mh"><h2>Pay ' + A.esc(x.name) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="muted">Owed now: <b>' + A.money(x.owedCents) + '</b></p>' +
+      '<div class="cols-2"><label class="field"><span>Amount KSh</span><input id="spa" inputmode="decimal" value="' + (x.owedCents / 100) + '"></label>' +
+      '<label class="field"><span>Paid by</span><select id="spm"><option value="bank">Bank</option><option value="mpesa">M-Pesa</option><option value="cash">Cash</option><option value="cheque">Cheque</option></select></label></div>' +
+      '<div class="cols-2"><label class="field"><span>Reference (optional)</span><input id="spr" type="text" placeholder="e.g. EFT or cheque number"></label><label class="field"><span>Note (optional)</span><input id="spn" type="text"></label></div>' +
+      '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="spgo">' + A.icon('check', 18) + ' Record payment</button></div>');
+    A.$('#spgo').onclick = async () => {
+      const r = await A.try('paySupplier', { supplier: x.name, amount: A.$('#spa').value, method: A.$('#spm').value, ref: A.$('#spr').value, note: A.$('#spn').value, branchId: A.branchId() });
+      if (!r) return;
+      A.closeModal(); A.toast('Payment ' + r.number + ' recorded. Still owed: ' + A.money(r.owedCents) + '.', 'ok'); A.go('purchases');
+    };
+  }
+  async function supplierStatement(name) {
+    const st = await A.try('supplierStatement', { supplier: name }); if (!st) return;
+    const m = A.modal('<div class="mh"><h2>' + A.esc(st.name) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="muted">Every delivery on credit and every payment, oldest first. Owed now: <b>' + A.money(st.owedCents) + '</b></p>' +
+      '<div style="max-height:60vh;overflow:auto"><table class="t small"><tr><th>Date</th><th>What</th><th class="num">Amount</th><th class="num">Owed after</th></tr>' +
+      st.rows.map(r => '<tr><td>' + A.date(r.at) + '</td><td>' + A.esc(r.what).replace(/due (\d{4}-\d{2}-\d{2})/, (x, d) => 'pay by ' + A.dayText(d)) + '</td><td class="num ' + (r.cents < 0 ? 'change-pos' : '') + '">' + A.money(r.cents) + '</td><td class="num"><b>' + A.money(r.balanceCents) + '</b></td></tr>').join('') + '</table></div>', { wide: true });
+    A.reveal && A.reveal(m);
+  }
+
+  /* Paid now, or on credit with an optional pay-by date. */
+  function payChoice(m) {
+    let credit = false;
+    A.$$('[data-pay-seg] button', m).forEach(b => b.onclick = () => {
+      credit = b.dataset.pv === 'credit';
+      A.$$('[data-pay-seg] button', m).forEach(x => x.classList.toggle('on', x === b));
+      m.querySelector('[data-due]').style.display = credit ? '' : 'none';
+    });
+    return { credit: () => credit, due: () => credit ? (A.$('#due', m).value || undefined) : undefined };
+  }
+
+  let purTab = 'orders';
   A.views.purchases = async function (el) {
+    if (purTab === 'owed') return owedToSuppliers(el);
     const [pos, products, suppliers] = [await A.call('listPOs'), await A.call('listProducts', {}), await A.call('listSuppliers')];
     const ST = { open: ['info', 'Waiting'], partial: ['low', 'Part delivered'], received: ['ok', 'Delivered'], cancelled: ['', 'Cancelled'] };
-    el.innerHTML = '<div class="row" style="margin-bottom:14px"><p class="muted grow" style="margin:0">Every delivery becomes its own batch with its date and buying price, so profit is always worked out from what you really paid.</p>' +
+    el.innerHTML = purTabs() + '<div class="row" style="margin-bottom:14px"><p class="muted grow" style="margin:0">Every delivery becomes its own batch with its date and buying price, so profit is always worked out from what you really paid.</p>' +
       '<button class="btn" id="newpo">' + A.icon('plus') + ' New order</button><button class="btn primary" id="direct">' + A.icon('box') + ' Receive a delivery</button></div>' +
       '<div class="card" style="padding:6px 8px"><table class="t"><tr><th>Order</th><th>Date</th><th>Supplier</th><th>Branch</th><th>Status</th><th class="num">Lines</th><th></th></tr>' +
       (pos.map(po => '<tr><td><b>' + A.esc(po.number) + '</b></td><td>' + A.date(po.at) + '</td><td>' + A.esc(po.supplier || '') + '</td><td>' + A.esc(po.branch) + '</td>' +
         '<td><span class="pill ' + ST[po.status][0] + '">' + ST[po.status][1] + '</span></td><td class="num">' + po.lines.length + '</td>' +
         '<td class="right">' + (po.status === 'open' || po.status === 'partial' ? '<button class="btn small" data-recv="' + po.id + '">Receive</button>' : '') + (po.status === 'open' ? ' <button class="btn ghost small" data-cancel="' + po.id + '">Cancel</button>' : '') + '</td></tr>').join('') ||
         '<tr><td colspan="7" class="empty">No orders yet.</td></tr>') + '</table></div>';
+    wirePurTabs();
     const supOpts = '<datalist id="sups">' + suppliers.map(s => '<option value="' + A.esc(s.name) + '">').join('') + '</datalist>';
     A.$('#newpo').onclick = () => {
       const ed = lineEditor(products, [{ label: 'Quantity', key: 'qty' }, { label: 'Buying price KSh, each', key: 'unitCost' }], null, { packs: true });
@@ -256,11 +313,14 @@
       const ed = lineEditor(products, [{ label: 'Quantity', key: 'qty' }, { label: 'Buying price KSh, each', key: 'unitCost' }].concat(A.usesExpiry() ? [{ label: 'Expires', key: 'expiry', type: 'date' }] : []), null, { packs: true });
       const m = A.modal('<div class="mh"><h2>Receive a delivery at ' + A.esc(A.branchName()) + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' + supOpts +
         '<div class="cols-2"><label class="field"><span>Supplier</span><input id="sup" list="sups" type="text"></label><label class="field"><span>Date it arrived</span><input id="dt" type="date" value="' + new Date().toISOString().slice(0, 10) + '"></label></div>' + ed.html +
+        '<div class="cols-2 paybox"><div class="field pay"><span>Payment for this delivery</span><div class="seg" data-pay-seg><button data-pv="paid" class="on">Paid now</button><button data-pv="credit">On credit (pay later)</button></div></div>' +
+        '<label class="field" data-due style="display:none"><span>Pay by (optional)</span><input id="due" type="date"></label></div>' +
         '<div class="row end" style="margin-top:14px"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>Add to stock</button></div>', { wide: true });
       ed.mount(m);
+      const pay = payChoice(m);
       m.querySelector('[data-go]').onclick = async () => {
-        const r = await A.try('receiveGoods', { branchId: A.branchId(), supplier: A.$('#sup').value, date: A.$('#dt').value, lines: ed.lines.map(l => ({ code: l.code, qty: A.num(l.qty), pack: l.pack || undefined, unitCost: l.unitCost, expiry: l.expiry || undefined })) });
-        if (r) { A.closeModal(); A.toast('Delivery ' + r.number + ' added to stock.', 'ok'); A.go('purchases'); }
+        const r = await A.try('receiveGoods', { branchId: A.branchId(), supplier: A.$('#sup').value, date: A.$('#dt').value, onCredit: pay.credit(), dueOn: pay.due(), lines: ed.lines.map(l => ({ code: l.code, qty: A.num(l.qty), pack: l.pack || undefined, unitCost: l.unitCost, expiry: l.expiry || undefined })) });
+        if (r) { A.closeModal(); A.toast('Delivery ' + r.number + ' added to stock' + (r.onCredit ? '. ' + A.money(r.totalCents) + ' is now owed to the supplier.' : '.'), 'ok'); A.go('purchases'); }
       };
     };
     A.$$('[data-recv]').forEach(b => b.onclick = () => {
@@ -270,10 +330,13 @@
         po.lines.map(l => { const due = Math.round((l.qty - l.received_qty) * 1000) / 1000; return '<tr><td>' + A.esc(l.name) + '</td><td class="num">' + A.qty(l.qty) + '</td><td class="num">' + A.qty(due) + '</td>' +
           '<td class="num"><input data-l="' + l.line_no + '" value="' + (due > 0 ? due : 0) + '" style="width:90px;text-align:right" inputmode="decimal"></td><td class="num"><input data-c="' + l.line_no + '" value="' + (l.unit_cost_cents / 100) + '" style="width:110px;text-align:right" inputmode="decimal"></td>' + (A.usesExpiry() ? '<td><input type="date" data-x="' + l.line_no + '" style="width:150px"></td>' : '') + '</tr>'; }).join('') + '</table>' +
         '<label class="field" style="margin-top:12px"><span>Date it arrived</span><input id="dt" type="date" value="' + new Date().toISOString().slice(0, 10) + '"></label>' +
+        '<div class="cols-2 paybox"><div class="field pay"><span>Payment for this delivery</span><div class="seg" data-pay-seg><button data-pv="paid" class="on">Paid now</button><button data-pv="credit">On credit (pay later)</button></div></div>' +
+        '<label class="field" data-due style="display:none"><span>Pay by (optional)</span><input id="due" type="date"></label></div>' +
         '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>Add to stock</button></div>', { wide: true });
+      const pay = payChoice(m);
       m.querySelector('[data-go]').onclick = async () => {
         const lines = A.$$('[data-l]', m).map(i => ({ lineNo: +i.dataset.l, qty: A.num(i.value), unitCost: A.$('[data-c="' + i.dataset.l + '"]', m).value, expiry: (A.$('[data-x="' + i.dataset.l + '"]', m) || {}).value || undefined })).filter(l => l.qty > 0);
-        const r = await A.try('receiveGoods', { poId: po.id, date: A.$('#dt').value, lines });
+        const r = await A.try('receiveGoods', { poId: po.id, date: A.$('#dt').value, onCredit: pay.credit(), dueOn: pay.due(), lines });
         if (r) { A.closeModal(); A.toast('Delivery ' + r.number + ' added to stock.', 'ok'); A.go('purchases'); }
       };
     });

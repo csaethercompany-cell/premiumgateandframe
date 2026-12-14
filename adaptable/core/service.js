@@ -195,6 +195,11 @@ function createService(db, opts) {
   }
   /* Today's date in Kenya, YYYY-MM-DD: a batch expiring today can still be sold today. */
   function today() { return new Date(Date.parse(now()) + 3 * 3600000).toISOString().slice(0, 10); }
+  function dayOnly(v, label) {
+    const s = clean(v, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) !== s) fail(label + ' must be a real date (YYYY-MM-DD).');
+    return s;
+  }
   function expiryDate(v, label) {
     const s = clean(v, 10);
     if (!s) return null;
@@ -585,6 +590,65 @@ function createService(db, opts) {
   }
   function listSuppliers() { return db.all('SELECT * FROM suppliers ORDER BY name'); }
 
+  /* ---------- what is owed to suppliers ---------- */
+  function supplierLedger(name) {
+    const credit = db.all('SELECT id, number, at, due_on, total_cents, branch_id FROM receipts WHERE on_credit=1 AND lower(supplier)=lower(?) ORDER BY at, number', [name]);
+    const paid = db.all('SELECT id, number, at, method, ref, amount_cents, note FROM supplier_payments WHERE lower(supplier)=lower(?) ORDER BY at, number', [name]);
+    return { credit, paid };
+  }
+  function supplierOwed(name) {
+    const r = db.get('SELECT COALESCE((SELECT SUM(total_cents) FROM receipts WHERE on_credit=1 AND lower(supplier)=lower(?)),0) - COALESCE((SELECT SUM(amount_cents) FROM supplier_payments WHERE lower(supplier)=lower(?)),0) AS owed', [name, name]);
+    return r.owed;
+  }
+  function supplierBalances() {
+    const names = db.all("SELECT supplier AS name FROM receipts WHERE on_credit=1 AND supplier IS NOT NULL UNION SELECT supplier FROM supplier_payments").map(r => r.name);
+    const seen = {};
+    const out = [];
+    names.forEach(n => {
+      const k = n.toLowerCase(); if (seen[k]) return; seen[k] = true;
+      const { credit, paid } = supplierLedger(n);
+      // Payments settle the oldest deliveries first; the first one not fully covered is the oldest still owed.
+      let left = paid.reduce((t, p) => t + p.amount_cents, 0), oldest = null;
+      for (const c of credit) { if (left >= c.total_cents) { left -= c.total_cents; continue; } oldest = c; break; }
+      const owed = credit.reduce((t, c) => t + c.total_cents, 0) - paid.reduce((t, p) => t + p.amount_cents, 0);
+      const t = today();
+      out.push({ name: n, owedCents: owed, deliveries: credit.length, oldestAt: oldest ? oldest.at : null, oldestNumber: oldest ? oldest.number : null,
+        dueOn: oldest ? oldest.due_on : null, overdue: !!(oldest && oldest.due_on && oldest.due_on < t), lastPaidAt: paid.length ? paid[paid.length - 1].at : null });
+    });
+    return out.sort((a, b) => b.owedCents - a.owedCents || a.name.localeCompare(b.name));
+  }
+  function supplierStatement(name) {
+    const n = clean(name, 80);
+    if (!n) fail('Choose a supplier.');
+    const { credit, paid } = supplierLedger(n);
+    const rows = credit.map(c => ({ at: c.at, what: 'Delivery ' + c.number + ' on credit' + (c.due_on ? ', due ' + c.due_on : ''), cents: c.total_cents }))
+      .concat(paid.map(p => ({ at: p.at, what: 'Paid ' + p.number + ' by ' + ({ cash: 'cash', mpesa: 'M-Pesa', bank: 'bank', cheque: 'cheque' }[p.method] || p.method) + (p.ref ? ' ' + p.ref : '') + (p.note ? ' (' + p.note + ')' : ''), cents: -p.amount_cents })))
+      .sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+    let bal = 0;
+    rows.forEach(r => { bal += r.cents; r.balanceCents = bal; });
+    return { name: n, owedCents: bal, rows };
+  }
+  function paySupplier(actor, input) {
+    need(actor, MANAGERS, 'pay suppliers');
+    const name = clean(input.supplier, 80);
+    if (!name) fail('Choose the supplier.');
+    const amount = M.toCents(input.amount);
+    if (!(amount > 0)) fail('Type the amount paid.');
+    const method = input.method || 'cash';
+    if (['cash', 'mpesa', 'bank', 'cheque'].indexOf(method) < 0) fail('Choose how it was paid.');
+    return db.tx(() => {
+      const owed = supplierOwed(name);
+      if (owed <= 0) fail('Nothing is owed to ' + name + '.');
+      if (amount > owed) fail(name + ' is owed ' + M.format(owed) + '. The payment cannot be more than that.');
+      const id = uuid(), number = nextNumber('supplier_payments', devicePrefix() + 'SPAY-');
+      const branchId = input.branchId ? branchRow(input.branchId).id : null;
+      db.run('INSERT INTO supplier_payments(id, number, at, supplier, branch_id, method, amount_cents, ref, note, user_id) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        [id, number, now(), name, branchId, method, amount, clean(input.ref, 60) || null, clean(input.note, 200) || null, actor.id]);
+      audit(actor, 'supplier.pay', id, { number, supplier: name, amount });
+      return { id, number, owedCents: owed - amount };
+    });
+  }
+
   /* ---------- stock ---------- */
   /* Batches of one product at one branch that still have stock, oldest first. */
   function openBatches(code, branchId) {
@@ -843,6 +907,11 @@ function createService(db, opts) {
       const at = input.date ? new Date(input.date).toISOString() : now();
       const id = uuid();
       const number = nextNumber('receipts', devicePrefix() + 'GRN-');
+      // Taken on credit: the supplier is owed the delivery's value until it is paid.
+      const onCredit = !!input.onCredit;
+      if (onCredit && !supplier) fail('A delivery on credit needs the supplier\'s name.');
+      const dueOn = onCredit && input.dueOn ? dayOnly(input.dueOn, 'The due date') : null;
+      let totalCents = 0;
       db.run('INSERT INTO receipts(id, number, at, po_id, supplier, branch_id, user_id, note) VALUES (?,?,?,?,?,?,?,?)',
         [id, number, at, po ? po.id : null, supplier, branch.id, actor.id, clean(input.note, 300) || null]);
       lines.forEach(l => {
@@ -863,6 +932,7 @@ function createService(db, opts) {
         }
         if (!po && l.pack) { const u = inUnits(code, l.pack, q, cost); q = u.qty; cost = u.cost; }
         const prod = productRow(code);
+        totalCents += M.lineCents(cost, q);
         const batch = newBatch({ product_code: code, branch_id: branch.id, received_at: at, unit_cost_cents: cost, source: 'receipt', source_id: id, supplier, expires_on: expiryDate(l.expiry, prod.name) });
         addMovement({ at, branch_id: branch.id, product_code: code, batch_id: batch, qty: q, kind: 'receive', ref_type: 'receipt', ref_id: id, user_id: actor.id });
       });
@@ -870,8 +940,9 @@ function createService(db, opts) {
         const left = db.get('SELECT COUNT(*) AS n FROM po_lines WHERE po_id=? AND received_qty < qty - ?', [po.id, EPS]).n;
         db.run('UPDATE purchase_orders SET status=? WHERE id=?', [left ? 'partial' : 'received', po.id]);
       }
-      audit(actor, 'goods.receive', id, { number, po: po && po.number, lines: lines.length });
-      return { id, number };
+      db.run('UPDATE receipts SET total_cents=?, on_credit=?, due_on=? WHERE id=?', [totalCents, onCredit ? 1 : 0, dueOn, id]);
+      audit(actor, 'goods.receive', id, { number, po: po && po.number, lines: lines.length, totalCents, onCredit });
+      return { id, number, totalCents, onCredit };
     });
   }
 
@@ -1700,7 +1771,7 @@ function createService(db, opts) {
     upsertProduct, listProducts, productDetail, addSupplier, listSuppliers,
     openBatches, onHand, addOpeningStock,
     createPO, listPOs, cancelPO, receiveGoods,
-    productHistory, checkNumbers,
+    productHistory, checkNumbers, supplierBalances, supplierStatement, paySupplier,
     quote, completeSale, getSale, listSales, saveQuote, getQuote, listQuotes, cancelQuote, packsOf,
     takeOverShift, staffOverview,
     listCustomers, saveCustomer, customerStatement, receiveCustomerPayment, customerBalance,
