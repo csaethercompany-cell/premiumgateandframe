@@ -159,3 +159,10 @@ QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.
 - An accepted logo is trimmed and saved at up to 1024 pixels with what Liquid learned (light/dark, colours). Its colours become the company colours (still editable).
 - The company mark: the logo inside the Liquid glass box, dipped into living water of the company colour. The water level adapts to each logo's shape. Used in the sidebar, sign-in screen, Design preview and setup.
 - Logos added before 0.10 keep working as plain pictures until uploaded again.
+
+## Speed and full looks 0.11
+
+- Speed: the logo water now stops as soon as it looks calm (it used to keep redrawing for ever), draws at most 30 times a second, and only stirs on everyday presses in Liquid mode. Endless light sweeps and floating loops are gone (each plays once), no live blur is used, and screens and product tiles appear in 0.24 s. Measured on a 6x slowed CPU: idle work went from about 70% to about 1%.
+- Professional, Normal and Liquid now each restyle the whole app (type, corners, buttons, sidebar, tables, tabs, cards). Liquid no longer forces dark: it works in light, dark and adaptable.
+- Themes: Light (default), Dark, and Adaptable, which tints every surface from the company colour (ui/logo.js adaptable()).
+- Reports: money-taken-each-day chart; A.reveal() makes rows slide in, totals count up and bars grow on every data screen.

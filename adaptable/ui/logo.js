@@ -18,7 +18,7 @@
     cols: 30,                 // springs across the surface
     wave: 1300,               // how fast a wave travels
     restore: 7,               // pull back to the drawn surface
-    damping: 3,             // how quickly the water calms
+    damping: 4,               // how quickly the water calms
     lean: { k: 120, c: 10 },  // the whole surface tilting (degrees)
     level: { k: 34, c: 5.2 }, // the level rising after a pour (svg units)
     drop: { k: 60, c: 9 },    // the droplet lagging behind (svg units)
@@ -53,6 +53,37 @@
     return [l.primary, l.accent || l.primary];
   };
 
+  function lumOf(hex) { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return 0; const n = parseInt(m[1], 16); return (0.299 * (n >> 16) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255; }
+  function mixHex(a, b, t) {
+    const x = parseInt(String(a || '#000000').slice(1), 16), y = parseInt(String(b || '#000000').slice(1), 16);
+    const c = (s) => Math.round(((x >> s) & 255) + (((y >> s) & 255) - ((x >> s) & 255)) * t);
+    return '#' + [16, 8, 0].map(s => ('0' + c(s).toString(16)).slice(-2)).join('');
+  }
+  /* Adaptable: the company colour becomes the room, not just the furniture. A deep brand colour gives a
+   * deep tinted room with its second colour (or silver) on the main buttons; a light brand colour gives
+   * a pale tinted room. Text stays near-white or near-black so it is always easy to read. */
+  const ADAPT_VARS = ['--bg', '--bg-2', '--panel', '--panel-2', '--plate', '--line', '--line-2', '--text', '--muted', '--soft', '--soft-2', '--metal', '--side-bg', '--side-text'];
+  function adaptable(l) {
+    const p = /^#[0-9a-f]{6}$/i.test(l.primary || '') ? l.primary : '#1B1C1E', a = /^#[0-9a-f]{6}$/i.test(l.accent || '') ? l.accent : '#A8A9AD';
+    const ink = '#0E0F11';
+    if (lumOf(p) < 0.5) {
+      const useAccent = lumOf(a) > 0.42 && hexToHsl(a).s > 0.12;
+      const m0 = useAccent ? mixHex(a, '#000000', 0.18) : '#8E9197', m1 = useAccent ? mixHex(a, '#FFFFFF', 0.35) : '#ECEDEE';
+      return { base: 'dark', onPrimary: '#0A0A0A', vars: {
+        '--bg': mixHex(p, ink, 0.8), '--bg-2': mixHex(p, ink, 0.72), '--panel': mixHex(p, ink, 0.68), '--panel-2': mixHex(p, ink, 0.6), '--plate': mixHex(p, ink, 0.62),
+        '--line': 'rgba(255,255,255,.09)', '--line-2': 'rgba(255,255,255,.17)', '--text': '#F3F3F4', '--muted': mixHex(p, '#FFFFFF', 0.62),
+        '--soft': 'rgba(255,255,255,.07)', '--soft-2': 'rgba(255,255,255,.11)',
+        '--metal': 'linear-gradient(135deg, ' + m0 + ' 0%, ' + m1 + ' 40%, ' + m0 + ' 75%, ' + m1 + ' 100%)',
+        '--side-bg': mixHex(p, ink, 0.55), '--side-text': mixHex(p, '#FFFFFF', 0.7) } };
+    }
+    const deepText = mixHex(p, '#000000', 0.82);
+    return { base: 'light', onPrimary: lumOf(p) > 0.62 ? '#0A0A0A' : '#F4F4F5', vars: {
+      '--bg': mixHex(p, '#F5F5F6', 0.86), '--bg-2': mixHex(p, '#FFFFFF', 0.9), '--panel': mixHex(p, '#FFFFFF', 0.95), '--panel-2': mixHex(p, '#FFFFFF', 0.88), '--plate': mixHex(p, '#FFFFFF', 0.8),
+      '--line': 'rgba(0,0,0,.08)', '--line-2': 'rgba(0,0,0,.15)', '--text': deepText, '--muted': mixHex(p, '#000000', 0.5),
+      '--soft': mixHex(p, '#FFFFFF', 0.86), '--soft-2': mixHex(p, '#FFFFFF', 0.8),
+      '--side-bg': mixHex(p, '#FFFFFF', 0.72), '--side-text': mixHex(p, '#000000', 0.55) } };
+  }
+
   /* Applies the company look and this person's mode at once, with no reload. */
   A.applyLook = function (look, user) {
     const l = look || {};
@@ -63,12 +94,18 @@
     A.lookState.mode = eff.mode; A.lookState.motion = eff.motion;
     root.dataset.mode = eff.mode;
     root.dataset.motion = A.motionOn() ? 'on' : 'off';
-    // Liquid is a dark experience; the other two follow the company's light or dark choice.
-    root.dataset.theme = eff.mode === 'liquid' ? 'dark' : (l.theme === 'dark' ? 'dark' : 'light');
-    // Text on the company colour: dark on a light colour, light on a dark one.
-    const lum = (() => { const m = /^#?([0-9a-f]{6})$/i.exec(l.primary || ''); if (!m) return 0; const n = parseInt(m[1], 16); return (0.299 * (n >> 16) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255; })();
-    if (root.dataset.theme === 'dark') root.style.removeProperty('--on-primary'); else root.style.setProperty('--on-primary', lum > 0.62 ? '#0A0A0A' : '#F4F4F5');
-    const g = A.glowFor(l, root.dataset.theme === 'dark');
+    // Light (the default), Dark, or Adaptable: every surface tinted from the company colour.
+    const adapt = l.theme === 'adaptable' ? adaptable(l) : null;
+    ADAPT_VARS.forEach(k => root.style.removeProperty(k));
+    root.style.removeProperty('--on-primary');
+    if (adapt) { Object.keys(adapt.vars).forEach(k => root.style.setProperty(k, adapt.vars[k])); root.dataset.adapt = 'on'; } else delete root.dataset.adapt;
+    root.dataset.theme = adapt ? adapt.base : (l.theme === 'dark' ? 'dark' : 'light');
+    const dark = root.dataset.theme === 'dark';
+    const g = A.glowFor(l, dark);
+    // Text on the company colour: dark on a light colour, light on a dark one. In Liquid the main colour is the edge-light pair.
+    if (eff.mode === 'liquid') root.style.setProperty('--on-primary', lumOf(mixHex(g[0], g[1], 0.5)) > 0.6 ? '#0A0A0A' : '#FFFFFF');
+    else if (adapt && adapt.onPrimary) root.style.setProperty('--on-primary', adapt.onPrimary);
+    else if (!dark) root.style.setProperty('--on-primary', lumOf(l.primary) > 0.62 ? '#0A0A0A' : '#F4F4F5');
     A.lookState.glowLeft = g[0]; A.lookState.glowRight = g[1]; A.lookState.primary = l.primary || '#1B1C1E';
     root.style.setProperty('--lq-left', g[0]);
     root.style.setProperty('--lq-right', g[1]);
@@ -84,7 +121,9 @@
     const M = window.LIQUID_MARKS || {};
     const mode = A.lookState.mode;
     const dark = opts && opts.onDark !== undefined ? !!opts.onDark : document.documentElement.dataset.theme === 'dark';
-    const src = mode === 'liquid' ? M.liquid : mode === 'normal' ? M.normal : (dark ? M.proWhite : M.proBlack);
+    // The full Liquid mark carries soft-focus layers that are costly to redraw while the water moves; at small
+    // sizes (the sidebar) they cannot be seen anyway, so small logos use the lighter drawing of the same mark.
+    const src = mode === 'liquid' ? ((size || 24) < 64 ? M.normal : M.liquid) : mode === 'normal' ? M.normal : (dark ? M.proWhite : M.proBlack);
     if (!src) return '';
     const p = 'lq' + (++seq) + '_';
     const svg = src.split('{{P}}').join(p).split('{{L}}').join(A.lookState.glowLeft || '#FF3D9A').split('{{R}}').join(A.lookState.glowRight || '#2F7BFF')
@@ -106,7 +145,7 @@
   const S = { lean: spring('lean'), level: spring('level'), drop: spring('drop') };
   let fall = null;           // the droplet's fall-and-rise, when playing
   let errorUntil = 0;        // the glow warms briefly after an error
-  let raf = 0, last = 0, moved = false;
+  let raf = 0, last = 0, moved = false, lastPaint = 0;
   let pointer = { x: null, t: 0, vx: 0, moving: false };
 
   const colX = i => X0 + (X1 - X0) * i / (N - 1);
@@ -134,8 +173,10 @@
   }
   function still() {
     if (fall || pointer.moving || performance.now() < errorUntil) return false;
-    for (let i = 0; i < N; i++) if (Math.abs(h[i]) > 0.08 || Math.abs(v[i]) > 0.08) return false;
-    return Object.keys(S).every(k => Math.abs(S[k].x) < 0.02 && Math.abs(S[k].v) < 0.02 && Math.abs(S[k].target) < 0.02);
+    // Still means no movement anyone could see (under half a unit of a 784-unit drawing), so the loop stops
+    // as soon as the water looks calm instead of chasing invisible ripples for seconds.
+    for (let i = 0; i < N; i++) if (Math.abs(h[i]) > 0.5 || Math.abs(v[i]) > 6) return false;
+    return Object.keys(S).every(k => Math.abs(S[k].x) < 0.3 && Math.abs(S[k].v) < 3 && Math.abs(S[k].target) < 0.02);
   }
   function kick() {
     if (!A.motionOn() || document.hidden || raf) return;
@@ -162,7 +203,8 @@
     }
     // In the company mark the droplet only shows while it falls; it is never part of the still logo.
     const coO = fall && !fall.splashed && now - fall.start - (fall.delay || 0) >= 0 ? 1 : 0;
-    paint(dropY, dropO, now, false, coO);
+    // The water is drawn at most 30 times a second: smooth to the eye, half the drawing work.
+    if (now - lastPaint >= 30) { lastPaint = now; paint(dropY, dropO, now, false, coO); }
     if (still()) { h.fill(0); v.fill(0); Object.keys(S).forEach(k => { S[k].x = 0; S[k].v = 0; }); paint(0, 1, now, true, 0); return; }
     raf = requestAnimationFrame(frame);
   }
@@ -230,7 +272,7 @@
     /* Going deeper sloshes right, going back sloshes left. A branch change is stronger. */
     navigate(dir, strong) {
       if (!A.motionOn()) return;
-      slosh(dir < 0 ? -1 : 1, strong ? 150 : (isLiquid() ? 110 : 70));
+      slosh(dir < 0 ? -1 : 1, strong ? 120 : (isLiquid() ? 90 : 40));
       kick();
     },
     /* The signature moment: a sale paid, stock saved, a day closed. The droplet falls in. */
@@ -249,6 +291,7 @@
     },
     /* For tests and the developer panel. */
     isIdle: () => raf === 0,
+    debug: () => ({ h: Array.from(h).map(x => +x.toFixed(3)), v: Array.from(v).map(x => +x.toFixed(3)), S: JSON.parse(JSON.stringify(S)), fall, moving: pointer.moving }),
     feel: FEEL
   };
 
@@ -275,7 +318,8 @@
     if (e.target.closest && e.target.closest('.lq-logo')) { const r = e.target.closest('.lq-logo').getBoundingClientRect(); ripple(120 + (e.clientX - r.left) / r.width * 784, 420, 1.4); kick(); return; }
     if (!b || b.disabled) return;
     if (b.classList.contains('primary')) A.motion.nudge(1, e.clientX);
-    else if (b.classList.contains('btn') || b.classList.contains('tile')) A.motion.nudge(isLiquid() ? 0.45 : 0.25, e.clientX);
+    // Everyday presses (adding items, ordinary buttons) only stir the water in Liquid mode, so a busy till does no extra work.
+    else if (isLiquid() && (b.classList.contains('btn') || b.classList.contains('tile'))) A.motion.nudge(0.45, e.clientX);
   }
   function onVisible() { if (document.hidden && raf) { cancelAnimationFrame(raf); raf = 0; } }
   let wired = '';

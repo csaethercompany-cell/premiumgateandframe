@@ -289,7 +289,7 @@
     const mainEl = A.$('.main'); if (mainEl) mainEl.scrollTop = 0;
     el.innerHTML = '';
     el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter');
-    try { await A.views[view](el); } catch (e) { el.innerHTML = '<div class="card bad">' + A.esc(e.message) + '</div>'; if (/sign in/i.test(e.message)) A.logout(); }
+    try { await A.views[view](el); if (A.state.view === view) A.reveal(el); } catch (e) { el.innerHTML = '<div class="card bad">' + A.esc(e.message) + '</div>'; if (/sign in/i.test(e.message)) A.logout(); }
     A.refreshBadge();
   };
 

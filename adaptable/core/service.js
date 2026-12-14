@@ -225,6 +225,7 @@ function createService(db, opts) {
         p.tax.vatRate = r;
       }
       if (p.receipt) p.receipt = cleanReceipt(p.receipt);
+      if (p.look && p.look.theme !== undefined && ['light', 'dark', 'adaptable'].indexOf(p.look.theme) < 0) p.look = Object.assign({}, p.look, { theme: 'light' });
       if (p.company) {
         p.company = Object.assign({}, p.company);
         if (p.company.logo !== undefined && p.company.logo !== getSettings().company.logo) {

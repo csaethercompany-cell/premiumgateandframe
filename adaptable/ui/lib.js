@@ -194,3 +194,38 @@
   window.addEventListener('resize', ask);
   document.fonts && document.fonts.ready.then(ask);
 })();
+
+
+/* Data reveals: when a screen of figures appears, rows slide in one after another, totals count up to
+ * their value and chart bars grow. Everything is on the screen and usable at once: the reveal only
+ * decorates it, uses transform and opacity alone, and is skipped in Professional or with animations off. */
+(function () {
+  const A = window.A;
+  const ROWS = 14;
+  function countUp(el) {
+    const final = el.textContent.trim();
+    const m = /^(\D*?)(-?[\d,]+(?:\.(\d+))?)(\D*)$/.exec(final);
+    if (!m) return;
+    const target = parseFloat(m[2].replace(/,/g, '')), dec = m[3] ? m[3].length : 0;
+    if (!isFinite(target) || target === 0) return;
+    const t0 = performance.now(), dur = 650;
+    const fmt = v => m[1] + v.toLocaleString('en-KE', { minimumFractionDigits: dec, maximumFractionDigits: dec }) + m[4];
+    const tick = now => {
+      if (!el.isConnected) return;
+      const q = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - q, 3);
+      el.textContent = q < 1 ? fmt(dec ? target * e : Math.round(target * e)) : final;
+      if (q < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+  A.reveal = function (root) {
+    if (!root || !A.motionOn || !A.motionOn()) return;
+    let i = 0;
+    root.querySelectorAll('table.t tr').forEach(tr => {
+      if (tr.querySelector('th') || i >= ROWS) return;
+      tr.classList.add('rv'); tr.style.setProperty('--i', i++);
+    });
+    root.querySelectorAll('.kpi .v').forEach(countUp);
+    root.querySelectorAll('.bars .bar').forEach((b, n) => { b.classList.add('rv-bar'); b.style.setProperty('--i', n); });
+  };
+})();

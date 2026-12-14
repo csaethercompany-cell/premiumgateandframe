@@ -32,6 +32,7 @@
       (P ? kpi('Cost of goods sold', A.money(pl.costCents)) + kpi('Gross profit', A.money(pl.grossProfitCents), pl.grossProfitCents < 0 ? 'bad' : 'good') + kpi('Expenses', A.money(pl.expensesCents)) + kpi('Net profit', A.money(pl.netProfitCents), pl.netProfitCents < 0 ? 'bad' : 'good') : '') +
       (P ? kpi('Stock value at buying price', A.money(valTotal)) : '') + '</div>' +
       '<p class="small muted">' + (P ? 'Cost of goods uses the real buying price of each delivery the stock came from.' : 'Profit and buying prices are hidden, so this view can be shared.') + '</p>' +
+      salesChart(sales, r) +
       '<div class="tabs" id="rtabs"><button data-t="sales" class="on">Sales</button><button data-t="stock">Stock value</button><button data-t="transit">On the way</button><button data-t="exp">Expenses</button><button data-t="shifts">Shifts (Z reports)</button>' + (A.usesExpiry() || expiring.length ? '<button data-t="expiry">Expiring' + (expiring.length ? ' (' + expiring.length + ')' : '') + '</button>' : '') + '</div><div id="rbody"></div>';
     const bodies = {
       shifts: () => '<p class="small muted">Every shift, newest first. Click a closed shift to see or print its Z report again.</p><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Shift</th><th>Opened</th><th>Closed</th><th class="num">Sales</th><th class="num">Cash expected</th><th class="num">Counted</th><th class="num">Difference</th></tr>' +
@@ -57,12 +58,14 @@
     function tab(t) {
       A.$$('#rtabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
       A.$('#rbody').innerHTML = bodies[t]();
+      if (fresh) fresh = false; else A.reveal(A.$('#rbody'));
       const xs = A.$('#xs'); if (xs) xs.onclick = () => download('sales.csv', csv([['Receipt', 'Date', 'Branch', 'Cashier', 'Payment', 'Status', 'Total KSh']].concat(sales.map(s => [s.number, s.at, s.branch, s.cashier, s.payment, s.status, (s.total_cents / 100).toFixed(2)]))));
       const xv = A.$('#xv'); if (xv) xv.onclick = () => download('stock-value.csv', csv([['Product', 'Branch', 'Quantity'].concat(P ? ['Value KSh'] : [])].concat(valRows.map(v => [v.name, v.branch, v.qty].concat(P ? [(v.value_cents / 100).toFixed(2)] : [])))));
       A.$$('[data-sale]').forEach(r => r.onclick = async () => { const s = await A.try('getSale', { id: r.dataset.sale }); if (s) A.showReceipt(s, false); });
       A.$$('[data-z]').forEach(r => r.onclick = () => A.showZ(shifts.find(s => s.id === r.dataset.z).report, false));
       const ea = A.$('#eadd'); if (ea) ea.onclick = async () => { if (await A.try('addExpense', { category: A.$('#ec').value, amount: A.$('#ea').value, date: A.$('#ed').value, branchId: A.$('#eb').value || null, note: A.$('#en').value }) !== null) { A.toast('Expense saved.', 'ok'); A.go('reports'); } };
     }
+    let fresh = true;   // the first tab is revealed with the whole screen
     A.$$('#rtabs button').forEach(b => b.onclick = () => tab(b.dataset.t));
     A.$$('#per button').forEach(b => b.onclick = () => { rep.period = b.dataset.v; A.go('reports'); });
     A.$('#rb').onchange = e => { rep.branch = e.target.value; A.go('reports'); };
@@ -71,6 +74,21 @@
     if (rf) { rf.onchange = () => { rep.from = rf.value; A.go('reports'); }; rt.onchange = () => { rep.to = rt.value; A.go('reports'); }; }
     tab('sales');
   };
+
+  /* Money taken each day of the period, as bars (at most the last 31 days shown). */
+  function salesChart(sales, r) {
+    if (!r.from || !r.to) return '';
+    const key = t => { const x = new Date(t); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+    const byDay = {};
+    sales.forEach(s => { if (s.status === 'voided') return; const k = key(s.at); byDay[k] = (byDay[k] || 0) + s.total_cents; });
+    const days = [], end = new Date(r.to).getTime();
+    for (let d = new Date(r.from); d.getTime() < end && days.length < 400; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) days.push(key(d));
+    const shown = days.slice(-31);
+    if (shown.length < 2) return '';
+    const max = Math.max.apply(null, shown.map(x => byDay[x] || 0)) || 1;
+    return '<div class="card chart-card" style="margin-bottom:16px"><div class="row"><h3 style="margin:0">Money taken each day</h3><span class="small muted">' + A.esc(shown[0]) + ' to ' + A.esc(shown[shown.length - 1]) + '</span></div>' +
+      '<div class="bars">' + shown.map(x => { const v = byDay[x] || 0; return '<div class="col" title="' + A.esc(x) + ': ' + A.money(v) + '"><div class="bar' + (v ? '' : ' zero') + '" style="height:' + Math.max(2, Math.round(v / max * 100)) + '%"></div><span class="d">' + x.slice(8) + '</span></div>'; }).join('') + '</div></div>';
+  }
 
   /* ================= SETTINGS ================= */
   let setTab = 'business';
@@ -137,7 +155,8 @@
             PRESETS.map(p => '<button class="preset" data-pp="' + p[1] + '" data-pa="' + p[2] + '"><span class="sw" style="background:linear-gradient(135deg,' + p[1] + ' 0 58%,' + p[2] + ' 58%)"></span><span class="small"><b>' + p[0] + '</b>' + (p[1] === '#1B1C1E' ? '<br><span class="muted">Like the PGF website</span>' : '') + '</span></button>').join('') + '</div>' +
             '<div id="sugg" class="swatches" style="margin-top:10px"></div>' +
             '<div class="row" style="margin-top:10px"><label class="row small"><input type="color" id="c1" value="' + l.primary + '"> Main colour</label><label class="row small"><input type="color" id="c2" value="' + l.accent + '"> Second colour</label></div></div>' +
-          '<div><div class="eyebrow" style="margin-bottom:8px">Light or dark</div><div class="seg" data-k="theme">' + [['light', 'Light'], ['dark', 'Dark']].map(o => '<button data-v="' + o[0] + '" class="' + (l.theme === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div></div>' +
+          '<div><div class="eyebrow" style="margin-bottom:8px">Light, dark or adaptable</div><div class="seg" data-k="theme">' + [['light', 'Light'], ['dark', 'Dark'], ['adaptable', 'Adaptable']].map(o => '<button data-v="' + o[0] + '" class="' + ((l.theme || 'light') === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>' +
+            '<p class="small muted" style="margin:6px 0 0">Adaptable paints the whole app in your company colours: a deep colour gives a rich tinted room, a light colour a soft tinted one.</p></div>' +
           '<div><div class="eyebrow" style="margin-bottom:8px">Look for everyone</div><div class="modes">' + A.MODE_INFO.map(x => '<button class="mode-card' + ((l.mode || 'normal') === x[0] ? ' on' : '') + '" data-lmode="' + x[0] + '"><span class="mode-prev" data-prev="' + x[0] + '"></span><b>' + x[1] + '</b><span class="small muted">' + x[2] + '</span></button>').join('') + '</div>' +
           '<label class="switch" style="margin-top:6px"><input type="checkbox" id="lk-lock"' + (l.lockMode ? ' checked' : '') + '><i></i> Same look for everyone (staff cannot change it)</label></div>' +
           '<div><div class="eyebrow" style="margin-bottom:8px">Light on the Liquid logo</div><div class="seg" id="glowSeg">' + GLOW.map(g => '<button data-g="' + g[0] + '" class="' + (l.glow === g[0] ? 'on' : '') + '">' + g[1] + '</button>').join('') + '</div>' +

@@ -190,8 +190,6 @@
       '<linearGradient id="' + p + 'fr" x1="152" y1="0" x2="872" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="' + L + '"/><stop offset=".2" stop-color="#A9B0BE"/><stop offset=".8" stop-color="#A9B0BE"/><stop offset="1" stop-color="' + R + '"/></linearGradient>' +
       '<linearGradient id="' + p + 'sh" x1="0" y1="174" x2="0" y2="420" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFFFFF" stop-opacity="' + (info.tone === 'light' ? '.10' : '.55') + '"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>' +
       '<radialGradient id="' + p + 'dr" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".45" stop-color="' + wTop + '"/><stop offset="1" stop-color="' + wBot + '"/></radialGradient>' +
-      // Seen through water, the logo bends a little.
-      '<filter id="' + p + 'rf" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.012 0.05" numOctaves="1" seed="3"/><feDisplacementMap in="SourceGraphic" scale="14" xChannelSelector="R" yChannelSelector="G"/></filter>' +
       '</defs>' +
       '<rect x="158" y="158" width="708" height="708" rx="36" fill="none" stroke="url(#' + p + 'fr)" stroke-width="12"/>' +
       '<g clip-path="url(#' + p + 'ncav)">' +
@@ -199,7 +197,7 @@
         '<g clip-path="url(#' + p + 'nair)">' + img + '</g>' +
         '<g id="' + p + 'liquid"><path d="' + water + '" fill="url(#' + p + 'wb)"/>' +
           '<path d="M 150 ' + top + ' ' + SURF + '" fill="none" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" opacity=".9"/></g>' +
-        '<g clip-path="url(#' + p + 'nliq)"><g filter="url(#' + p + 'rf)" opacity=".62" transform="translate(0 5)">' + img + '</g>' +
+        '<g clip-path="url(#' + p + 'nliq)"><g opacity=".6" transform="translate(0 6)">' + img + '</g>' +
           '<rect x="174" y="300" width="150" height="600" fill="url(#' + p + 'nL)"/><rect x="700" y="300" width="150" height="600" fill="url(#' + p + 'nR)"/></g>' +
         '<rect x="174" y="174" width="676" height="246" fill="url(#' + p + 'sh)"/>' +
       '</g>' +
