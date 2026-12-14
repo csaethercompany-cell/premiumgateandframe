@@ -140,3 +140,15 @@ The product is now shown as **Liquid** (data still lives in the `Adaptable` fold
 - The logo's water is simulated (`ui/logo.js`): a row of springs forms the surface, so taps ripple, page changes slosh, signing in pours the box full, and a paid sale drops the droplet in with a splash. The loop stops when the water is still. The in-app Animations switch is the only thing that turns motion off (the Windows "animation effects" setting no longer does).
 - Light on the logo follows the company colours by default (`look.glow = match`); "Liquid pink and blue" and a custom pair remain.
 - **Design** is in the sidebar for everyone: your own look and animations, and for owners and admins the company colours (with ready pairs such as Ink and silver), logo, light or dark, the look for everyone and the light on the logo.
+
+## Receipt designer 0.9
+
+Settings > Receipt is now a full designer with a live preview that shows exactly what prints:
+- Layout: move every part of the receipt up or down and switch parts off. The sale itself (number, items, total) always prints.
+- Logo: on or off, three sizes, sharp black and white or shades of grey, and an optional separate logo just for receipts.
+- Business lines: choose tagline, address, phone, email and KRA PIN.
+- Social media: up to 8 handles, each with its own printable icon, under a heading you choose.
+- QR codes: up to 4, any link or text. `{receipt}`, `{total}` and `{date}` are filled in from each sale.
+- ETR and tax details: KRA PIN, CU serial number and a note. Liquid is not connected to KRA eTIMS yet, so no KRA invoice number or KRA check QR prints.
+
+QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.

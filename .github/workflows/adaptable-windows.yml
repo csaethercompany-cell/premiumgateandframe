@@ -35,6 +35,9 @@ jobs:
       - name: Install Setup.exe silently and start the installed app
         shell: pwsh
         run: |
+          # The start-up check above can leave Liquid closing in the background; the installer stops if Liquid is still running.
+          Get-Process Liquid -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 3
           $setup = Get-ChildItem dist\Liquid-Setup-*.exe | Select-Object -First 1
           Start-Process -FilePath $setup.FullName -ArgumentList "/S" -Wait
           $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter Liquid.exe | Select-Object -First 1

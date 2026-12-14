@@ -34,7 +34,9 @@ const DEFAULT_SETTINGS = {
   businessType: 'hardware',
   features: BUSINESS_TYPES.hardware.features.slice(),
   tax: { vatRegistered: false, vatRate: 16, pricesIncludeVat: true },
-  receipt: { width: 80, header: '', footer: 'Thank you for your business', showCashier: true, showVatSummary: true, printer: '' },
+  receipt: { width: 80, header: '', footer: 'Thank you for your business', showCashier: true, showVatSummary: true, printer: '',
+    fontSize: 'normal', logo: { show: true, size: 'M', image: '', style: 'bw' }, details: { tagline: false, address: true, phone: true, email: false, kraPin: true },
+    socialsTitle: 'Follow us', socials: [], qrs: [], etr: { cuSerial: '', note: '' }, order: [], hidden: [] },
   sales: { allowNegativeStock: false, requireShift: false },
   /* Product list for the company website, served by the cloud. branchId '' = in stock at any branch. */
   website: { feed: false, feedId: '', branchId: '' },
@@ -58,6 +60,42 @@ function deepMerge(base, patch) {
       ? deepMerge(base[k], v) : v;
   });
   return out;
+}
+
+/* Checks a receipt design sent from Settings > Receipt. Only the parts present are checked, the rest stay as saved. */
+const RECEIPT_BLOCKS = ['logo', 'business', 'header', 'info', 'items', 'totals', 'vat', 'etr', 'socials', 'qrs', 'footer'];
+const SOCIAL_KINDS = ['instagram', 'facebook', 'tiktok', 'x', 'whatsapp', 'youtube', 'website', 'email'];
+function cleanReceipt(r) {
+  const o = Object.assign({}, r);
+  const bad = fail;
+  if (o.width !== undefined) { if ([58, 80].indexOf(Number(o.width)) < 0) bad('Receipt width must be 58 or 80 mm.'); o.width = Number(o.width); }
+  if (o.header !== undefined) o.header = String(o.header || '').slice(0, 400);
+  if (o.footer !== undefined) o.footer = String(o.footer || '').slice(0, 400);
+  if (o.socialsTitle !== undefined) o.socialsTitle = clean(o.socialsTitle, 40);
+  if (o.fontSize !== undefined && ['small', 'normal', 'large'].indexOf(o.fontSize) < 0) o.fontSize = 'normal';
+  if (o.logo !== undefined) {
+    const l = o.logo || {};
+    const img = String(l.image || '');
+    if (img && !/^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,/.test(img)) bad('The receipt logo must be a picture file.');
+    if (img.length > 700000) bad('The receipt logo is too large. Use a smaller picture.');
+    o.logo = { show: l.show !== false, size: ['S', 'M', 'L'].indexOf(l.size) >= 0 ? l.size : 'M', image: img, style: l.style === 'gray' ? 'gray' : 'bw' };
+  }
+  if (o.details !== undefined) {
+    const d = o.details || {};
+    o.details = { tagline: !!d.tagline, address: d.address !== false, phone: d.phone !== false, email: !!d.email, kraPin: d.kraPin !== false };
+  }
+  if (o.socials !== undefined) {
+    if (!Array.isArray(o.socials) || o.socials.length > 8) bad('Up to 8 social media lines fit on a receipt.');
+    o.socials = o.socials.map(x => ({ platform: SOCIAL_KINDS.indexOf(x && x.platform) >= 0 ? x.platform : 'website', handle: clean(x && x.handle, 60) }));
+  }
+  if (o.qrs !== undefined) {
+    if (!Array.isArray(o.qrs) || o.qrs.length > 4) bad('Up to 4 QR codes fit on a receipt.');
+    o.qrs = o.qrs.map(x => ({ label: clean(x && x.label, 40), content: String((x && x.content) || '').trim().slice(0, 300), size: ['S', 'M', 'L'].indexOf(x && x.size) >= 0 ? x.size : 'M' }));
+  }
+  if (o.etr !== undefined) o.etr = { cuSerial: clean(o.etr && o.etr.cuSerial, 40), note: String((o.etr && o.etr.note) || '').slice(0, 200) };
+  if (o.order !== undefined) o.order = (Array.isArray(o.order) ? o.order : []).filter((id, i, a) => RECEIPT_BLOCKS.indexOf(id) >= 0 && a.indexOf(id) === i);
+  if (o.hidden !== undefined) o.hidden = (Array.isArray(o.hidden) ? o.hidden : []).filter((id, i, a) => ['logo', 'business', 'header', 'vat', 'etr', 'socials', 'qrs', 'footer'].indexOf(id) >= 0 && a.indexOf(id) === i);
+  return o;
 }
 
 function createService(db, opts) {
@@ -166,7 +204,7 @@ function createService(db, opts) {
         if (!(r >= 0 && r <= 50)) fail('VAT rate must be between 0 and 50.');
         p.tax.vatRate = r;
       }
-      if (p.receipt && p.receipt.width !== undefined && [58, 80].indexOf(Number(p.receipt.width)) < 0) fail('Receipt width must be 58 or 80 mm.');
+      if (p.receipt) p.receipt = cleanReceipt(p.receipt);
       if (p.website) {
         p.website = { feed: !!p.website.feed, branchId: p.website.branchId ? branchRow(p.website.branchId).id : '' };
         // The feed address is a long random id, made once, so nobody can guess another shop's feed.

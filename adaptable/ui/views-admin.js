@@ -175,34 +175,156 @@
       draw();
     },
     receipt(el, s) {
-      const r = Object.assign({}, s.receipt);
-      const sample = { number: s.company.name ? 'KAM-000123' : 'X-1', at: new Date().toISOString(), branch: A.branchName(), cashier: A.state.user.name, payment: 'cash', status: 'complete', customer: '',
-        lines: [{ name: 'V Groove Gate Rollers 100mm', qty: 2, price_cents: 120000, discount_cents: 0, vat_rate: s.tax.vatRegistered ? s.tax.vatRate : 0, vat_cents: s.tax.vatRegistered ? Math.round(240000 * s.tax.vatRate / (100 + s.tax.vatRate)) : 0, total_cents: 240000 },
-          { name: 'Square tube 1in (m)', qty: 2.5, price_cents: 15050, discount_cents: 1250, vat_rate: s.tax.vatRegistered ? s.tax.vatRate : 0, vat_cents: s.tax.vatRegistered ? Math.round(36375 * s.tax.vatRate / (100 + s.tax.vatRate)) : 0, total_cents: 36375 }],
+      const R = window.Receipt;
+      const r = JSON.parse(JSON.stringify(s.receipt));
+      r.logo = Object.assign({ show: true, size: 'M', image: '', style: 'bw' }, r.logo);
+      r.details = Object.assign({ tagline: false, address: true, phone: true, email: false, kraPin: true }, r.details);
+      r.etr = Object.assign({ cuSerial: '', note: '' }, r.etr);
+      r.socials = r.socials || []; r.qrs = r.qrs || []; r.hidden = r.hidden || [];
+      r.order = R.orderOf(r);
+      if (r.showVatSummary === false && r.hidden.indexOf('vat') < 0) r.hidden.push('vat');
+      const vat = s.tax.vatRegistered ? s.tax.vatRate : 0;
+      const sample = { number: 'KAM-000123', at: new Date().toISOString(), branch: A.branchName(), cashier: A.state.user.name, payment: 'cash', status: 'complete', customer: '',
+        lines: [{ name: 'V Groove Gate Rollers 100mm', qty: 2, price_cents: 120000, discount_cents: 0, vat_rate: vat, vat_cents: Math.round(240000 * vat / (100 + vat)), total_cents: 240000 },
+          { name: 'Square tube 1in (m)', qty: 2.5, price_cents: 15050, discount_cents: 1250, vat_rate: vat, vat_cents: Math.round(36375 * vat / (100 + vat)), total_cents: 36375 }],
         discount_cents: 1250, total_cents: 276375, tendered_cents: 300000, change_cents: 23625 };
       sample.vat_cents = sample.lines.reduce((t, l) => t + l.vat_cents, 0);
-      const draw = () => {
-        const settings = Object.assign({}, s, { receipt: r });
-        el.innerHTML = '<div class="cols-2"><div class="card stack"><h3>Receipt design</h3>' +
-          '<div class="field"><span class="small muted" style="font-weight:600">Paper width</span><div class="seg" id="rw" style="margin-top:6px">' + [['58', '58 mm'], ['80', '80 mm']].map(o => '<button data-v="' + o[0] + '" class="' + (String(r.width) === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div></div>' +
-          '<label class="field"><span>Top message (under your name)</span><textarea id="rh" rows="2">' + A.esc(r.header) + '</textarea></label>' +
+      const out = () => { r.showVatSummary = r.hidden.indexOf('vat') < 0; return r; };
+      const settings = () => Object.assign({}, s, { receipt: out() });
+      const seg = (id, val, opts) => '<div class="seg" id="' + id + '">' + opts.map(o => '<button data-v="' + o[0] + '" class="' + (String(val) === String(o[0]) ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>';
+      const sw = (id, on, text) => '<label class="switch"><input type="checkbox" id="' + id + '"' + (on ? ' checked' : '') + '><i></i> ' + text + '</label>';
+      const group = (title, hint, body) => '<div class="card stack rd-group"><div><h3>' + title + '</h3>' + (hint ? '<p class="small muted" style="margin:2px 0 0">' + hint + '</p>' : '') + '</div>' + body + '</div>';
+      const co = s.company;
+      el.innerHTML = '<div class="rd"><div class="stack rd-form">' +
+        group('Paper and text', 'Match the paper roll in your receipt printer.',
+          '<div class="row"><div><div class="eyebrow">Paper width</div>' + seg('rw', r.width, [[58, '58 mm'], [80, '80 mm']]) + '</div>' +
+          '<div><div class="eyebrow">Text size</div>' + seg('rfs', r.fontSize || 'normal', [['small', 'Small'], ['normal', 'Normal'], ['large', 'Large']]) + '</div></div>' +
+          '<label class="field"><span>Printer</span><select id="rp"><option value="">Ask each time</option></select></label>') +
+        group('Layout', 'Move parts up or down, and switch off the ones you do not want. The sale itself always prints.', '<div id="rorder" class="rd-order"></div>') +
+        group('Logo', 'Printed at the top of every receipt. Thermal printers print in black only.',
+          sw('rl-show', r.logo.show, 'Print the logo') +
+          '<div class="row"><div><div class="eyebrow">Size</div>' + seg('rl-size', r.logo.size, [['S', 'Small'], ['M', 'Medium'], ['L', 'Large']]) + '</div>' +
+          '<div><div class="eyebrow">Print as</div>' + seg('rl-style', r.logo.style, [['bw', 'Sharp black and white'], ['gray', 'Shades of grey']]) + '</div></div>' +
+          '<div id="rl-pic"></div>') +
+        group('Business details', 'The words come from Settings &gt; Business. Choose which lines print.',
+          sw('rd-tagline', r.details.tagline, 'Tagline' + (co.tagline ? ' <span class="muted">(' + A.esc(co.tagline) + ')</span>' : ' <span class="muted">(none saved yet)</span>')) +
+          sw('rd-address', r.details.address, 'Address') + sw('rd-phone', r.details.phone, 'Phone') + sw('rd-email', r.details.email, 'Email') + sw('rd-kra', r.details.kraPin, 'KRA PIN')) +
+        group('Messages', '',
+          '<label class="field"><span>Top message (under your name)</span><textarea id="rh" rows="2" placeholder="For example: Gates, grills and frames made to order">' + A.esc(r.header) + '</textarea></label>' +
           '<label class="field"><span>Bottom message</span><textarea id="rf" rows="3">' + A.esc(r.footer) + '</textarea></label>' +
-          '<label class="switch"><input type="checkbox" id="rc"' + (r.showCashier !== false ? ' checked' : '') + '><i></i> Show who served</label>' +
-          '<label class="switch"><input type="checkbox" id="rv"' + (r.showVatSummary !== false ? ' checked' : '') + '><i></i> Show VAT summary (when VAT registered)</label>' +
-          '<label class="field"><span>Printer</span><select id="rp"><option value="">Ask each time</option></select></label>' +
-          '<div class="row"><button class="btn primary" id="r-save">Save receipt</button><button class="btn" id="r-test">' + A.icon('print') + ' Test print</button></div>' +
-          '<p class="small muted">Your logo, name, phone, address and KRA PIN come from the Business and Look tabs.</p></div>' +
-          '<div><h3>Live preview</h3>' + A.receiptFrame(sample, settings) + '</div></div>';
-        A.$$('#rw button').forEach(b => b.onclick = () => { r.width = +b.dataset.v; draw(); });
-        const live = () => { r.header = A.$('#rh').value; r.footer = A.$('#rf').value; r.showCashier = A.$('#rc').checked; r.showVatSummary = A.$('#rv').checked; };
-        ['#rh', '#rf'].forEach(id => A.$(id).onchange = () => { live(); draw(); });
-        ['#rc', '#rv'].forEach(id => A.$(id).onchange = () => { live(); draw(); });
-        if (window.adaptable) window.adaptable.printers().then(list => { const sel = A.$('#rp'); if (!sel) return; list.forEach(p => { const o = document.createElement('option'); o.value = p.name; o.textContent = p.name; if (p.name === r.printer) o.selected = true; sel.appendChild(o); }); });
-        A.$('#rp').onchange = e => { r.printer = e.target.value; };
-        A.$('#r-save').onclick = () => { live(); saveSettings({ receipt: r }, 'Receipt saved.'); };
-        A.$('#r-test').onclick = () => { live(); A.printReceipt(sample, Object.assign({}, s, { receipt: r })); };
+          sw('rc', r.showCashier !== false, 'Show who served the customer')) +
+        group('Social media', 'Up to 8. Each prints with its own small icon.',
+          '<label class="field"><span>Heading above them</span><input id="rst" value="' + A.esc(r.socialsTitle == null ? 'Follow us' : r.socialsTitle) + '" placeholder="Follow us"></label><div id="rsoc" class="stack"></div>') +
+        group('QR codes', 'Up to 4. A customer scans them with a phone camera. Put a web link, a WhatsApp link (https://wa.me/2547...), your M-Pesa till or any text. ' +
+          'Write {receipt} to put in the receipt number, {total} for the amount, {date} for the day.', '<div id="rqr" class="stack"></div>') +
+        group('ETR and tax details', 'Prints your KRA PIN with your control unit (CU) serial number and a note. Liquid is not connected to KRA eTIMS yet, so it cannot print a KRA invoice number or KRA check QR code. Those will print here once eTIMS is connected.',
+          '<label class="field"><span>CU serial number</span><input id="re-cu" value="' + A.esc(r.etr.cuSerial) + '" placeholder="From your ETR or eTIMS device"></label>' +
+          '<label class="field"><span>Note</span><input id="re-note" value="' + A.esc(r.etr.note) + '" placeholder="For example: Ask for your ETR receipt"></label>') +
+        '</div><div class="rd-side"><div class="rd-sticky"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Live preview</h3><span class="small muted">Exactly what prints</span></div>' +
+        '<div class="receipt-frame"><iframe id="rpv"></iframe></div>' +
+        '<div class="row"><button class="btn primary" id="r-save">' + A.icon('check') + ' Save receipt</button><button class="btn" id="r-test">' + A.icon('print') + ' Test print</button><button class="btn ghost" id="r-undo">Undo changes</button></div></div></div></div>';
+
+      let t = 0;
+      const upd = (now) => {
+        clearTimeout(t);
+        t = setTimeout(() => {
+          const f = A.$('#rpv'); if (!f) return;
+          f.style.width = Math.round((Number(r.width) === 58 ? 58 : 80) * 3.78) + 'px';
+          f.onload = () => { try { f.style.height = (f.contentDocument.body.scrollHeight + 8) + 'px'; } catch (e) { f.style.height = '640px'; } };
+          f.srcdoc = R.render(sample, settings());
+        }, now ? 0 : 120);
       };
-      draw();
+      const segOn = (id, fn) => A.$$('#' + id + ' button').forEach(b => b.onclick = () => { A.$$('#' + id + ' button').forEach(x => x.classList.toggle('on', x === b)); fn(b.dataset.v); upd(); });
+      segOn('rw', v => { r.width = +v; });
+      segOn('rfs', v => { r.fontSize = v; });
+      segOn('rl-size', v => { r.logo.size = v; });
+      segOn('rl-style', v => { r.logo.style = v; });
+      A.$('#rl-show').onchange = e => { r.logo.show = e.target.checked; upd(); };
+      [['rd-tagline', 'tagline'], ['rd-address', 'address'], ['rd-phone', 'phone'], ['rd-email', 'email'], ['rd-kra', 'kraPin']].forEach(p => { A.$('#' + p[0]).onchange = e => { r.details[p[1]] = e.target.checked; upd(); }; });
+      A.$('#rh').oninput = e => { r.header = e.target.value; upd(); };
+      A.$('#rf').oninput = e => { r.footer = e.target.value; upd(); };
+      A.$('#rc').onchange = e => { r.showCashier = e.target.checked; upd(); };
+      A.$('#rst').oninput = e => { r.socialsTitle = e.target.value; upd(); };
+      A.$('#re-cu').oninput = e => { r.etr.cuSerial = e.target.value; upd(); };
+      A.$('#re-note').oninput = e => { r.etr.note = e.target.value; upd(); };
+
+      // Layout: each part with up, down and a show switch.
+      const drawOrder = () => {
+        const box = A.$('#rorder');
+        box.innerHTML = r.order.map((id, i) => {
+          const b = R.BLOCKS.find(x => x.id === id), on = b.fixed || r.hidden.indexOf(id) < 0;
+          return '<div class="rd-row' + (on ? '' : ' off') + '"><span class="rd-num">' + (i + 1) + '</span><b>' + b.name + '</b>' +
+            '<button class="btn ghost small icon-only" data-up="' + i + '" title="Move up"' + (i ? '' : ' disabled') + '>' + A.icon('up', 16) + '</button>' +
+            '<button class="btn ghost small icon-only" data-dn="' + i + '" title="Move down"' + (i < r.order.length - 1 ? '' : ' disabled') + '>' + A.icon('down', 16) + '</button>' +
+            (b.fixed ? '<span class="small muted rd-fixed">Always</span>' : '<label class="switch" title="Print this part"><input type="checkbox" data-show="' + id + '"' + (on ? ' checked' : '') + '><i></i></label>') + '</div>';
+        }).join('');
+        const swap = (i, j) => { const x = r.order[i]; r.order[i] = r.order[j]; r.order[j] = x; drawOrder(); upd(); };
+        A.$$('[data-up]', box).forEach(b => b.onclick = () => swap(+b.dataset.up, +b.dataset.up - 1));
+        A.$$('[data-dn]', box).forEach(b => b.onclick = () => swap(+b.dataset.dn, +b.dataset.dn + 1));
+        A.$$('[data-show]', box).forEach(c => c.onchange = () => {
+          const id = c.dataset.show; r.hidden = r.hidden.filter(x => x !== id); if (!c.checked) r.hidden.push(id);
+          c.closest('.rd-row').classList.toggle('off', !c.checked); upd();
+        });
+      };
+
+      // Printer logo: by default the company logo; a separate one can be added just for receipts.
+      const drawPic = () => {
+        const src = r.logo.image || co.logo;
+        A.$('#rl-pic').innerHTML = '<div class="row" style="align-items:center"><div class="dropzone rd-logo" id="rl-drop">' + (src ? '<img src="' + A.esc(src) + '" alt="">' : A.icon('upload', 22)) + '</div>' +
+          '<div class="stack" style="gap:6px"><span class="small">' + (r.logo.image ? '<b>Receipt logo</b> (only used on receipts)' : co.logo ? 'Using your <b>company logo</b>' : 'No logo yet') + '</span>' +
+          '<div class="row"><button class="btn small" id="rl-pick">' + A.icon('upload', 15) + ' ' + (r.logo.image ? 'Change receipt logo' : 'Use a different logo on receipts') + '</button>' +
+          (r.logo.image ? '<button class="btn ghost small" id="rl-x">Back to company logo</button>' : '') + '</div>' +
+          '<span class="small muted">Tip: a plain black logo on white prints sharpest.</span></div></div><input type="file" id="rl-file" accept="image/*" class="hidden">';
+        const set = url => toPrintable(url).then(u => { r.logo.image = u; drawPic(); upd(); }).catch(() => A.toast('That picture could not be read.', 'err'));
+        const pick = async () => { if (window.adaptable) { const f = await window.adaptable.openFile('image'); if (f && f.dataUrl) set(f.dataUrl); } else A.$('#rl-file').click(); };
+        A.$('#rl-pick').onclick = pick; A.$('#rl-drop').onclick = pick;
+        A.$('#rl-file').onchange = e => { const f = e.target.files[0]; if (f) { const fr = new FileReader(); fr.onload = () => set(fr.result); fr.readAsDataURL(f); } };
+        const x = A.$('#rl-x'); if (x) x.onclick = () => { r.logo.image = ''; drawPic(); upd(); };
+      };
+      // Shrinks the picture to the printer's width (576 dots on 80 mm) on a white background.
+      const toPrintable = url => new Promise((ok, no) => {
+        const img = new Image();
+        img.onload = () => {
+          const k = Math.min(1, 576 / img.width, 300 / img.height), c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+          const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+          ok(c.toDataURL('image/png'));
+        };
+        img.onerror = no; img.src = url;
+      });
+
+      const PLAT = R.SOCIALS;
+      const drawSoc = () => {
+        const box = A.$('#rsoc');
+        box.innerHTML = r.socials.map((x, i) => '<div class="rd-line"><select data-sp="' + i + '">' + PLAT.map(p => '<option value="' + p[0] + '"' + (p[0] === x.platform ? ' selected' : '') + '>' + p[1] + '</option>').join('') + '</select>' +
+          '<input data-sh="' + i + '" value="' + A.esc(x.handle) + '" placeholder="' + (x.platform === 'website' ? 'premiumgateandframe.com' : x.platform === 'whatsapp' ? '0712 345678' : '@yourname') + '">' +
+          '<button class="btn ghost small icon-only" data-sx="' + i + '" title="Remove">' + A.icon('trash', 16) + '</button></div>').join('') +
+          (r.socials.length < 8 ? '<button class="btn small" id="rsoc-add">' + A.icon('plus', 15) + ' Add social media</button>' : '');
+        A.$$('[data-sp]', box).forEach(e => e.onchange = () => { r.socials[+e.dataset.sp].platform = e.value; drawSoc(); upd(); });
+        A.$$('[data-sh]', box).forEach(e => e.oninput = () => { r.socials[+e.dataset.sh].handle = e.value; upd(); });
+        A.$$('[data-sx]', box).forEach(e => e.onclick = () => { r.socials.splice(+e.dataset.sx, 1); drawSoc(); upd(); });
+        const add = A.$('#rsoc-add'); if (add) add.onclick = () => { r.socials.push({ platform: PLAT[r.socials.length % PLAT.length][0], handle: '' }); drawSoc(); const last = A.$$('[data-sh]', box).pop(); if (last) last.focus(); };
+      };
+      const drawQr = () => {
+        const box = A.$('#rqr');
+        box.innerHTML = r.qrs.map((x, i) => '<div class="rd-qr"><div class="stack" style="gap:6px;flex:1"><input data-ql="' + i + '" value="' + A.esc(x.label) + '" placeholder="Words under the code, e.g. Visit our shop online">' +
+          '<input data-qc="' + i + '" value="' + A.esc(x.content) + '" placeholder="What the code opens, e.g. https://premiumgateandframe.com">' +
+          '<div class="row"><span class="small muted">Size</span>' + seg('qs' + i, x.size || 'M', [['S', 'S'], ['M', 'M'], ['L', 'L']]) +
+          '<button class="btn ghost small" data-qx="' + i + '">' + A.icon('trash', 15) + ' Remove</button></div></div></div>').join('') +
+          (r.qrs.length < 4 ? '<button class="btn small" id="rqr-add">' + A.icon('plus', 15) + ' Add a QR code</button>' : '');
+        A.$$('[data-ql]', box).forEach(e => e.oninput = () => { r.qrs[+e.dataset.ql].label = e.value; upd(); });
+        A.$$('[data-qc]', box).forEach(e => e.oninput = () => { r.qrs[+e.dataset.qc].content = e.value; upd(); });
+        r.qrs.forEach((x, i) => segOn('qs' + i, v => { x.size = v; }));
+        A.$$('[data-qx]', box).forEach(e => e.onclick = () => { r.qrs.splice(+e.dataset.qx, 1); drawQr(); upd(); });
+        const add = A.$('#rqr-add'); if (add) add.onclick = () => { r.qrs.push({ label: '', content: '', size: 'M' }); drawQr(); const last = A.$$('[data-qc]', box).pop(); if (last) last.focus(); };
+      };
+      drawOrder(); drawPic(); drawSoc(); drawQr(); upd(true);
+      if (window.adaptable) window.adaptable.printers().then(list => { const sel = A.$('#rp'); if (!sel) return; list.forEach(p => { const o = document.createElement('option'); o.value = p.name; o.textContent = p.name; if (p.name === r.printer) o.selected = true; sel.appendChild(o); }); });
+      A.$('#rp').onchange = e => { r.printer = e.target.value; };
+      const clean = () => Object.assign({}, out(), { socials: r.socials.filter(x => x.handle.trim()), qrs: r.qrs.filter(x => x.content.trim()) });
+      A.$('#r-save').onclick = async () => { const saved = await saveSettings({ receipt: clean() }, 'Receipt saved. Every receipt prints like this now.'); if (saved) { s = saved; } };
+      A.$('#r-test').onclick = () => A.printReceipt(sample, Object.assign({}, s, { receipt: clean() }));
+      A.$('#r-undo').onclick = () => SET.receipt(el, s);
     },
     tax(el, s) {
       el.innerHTML = '<div class="card" style="max-width:620px"><h3>VAT</h3><p class="muted">Prices are entered including VAT. When VAT is on, Liquid works out the VAT inside each sale and shows it on receipts and reports.</p>' +
