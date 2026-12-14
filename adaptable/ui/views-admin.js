@@ -606,13 +606,51 @@
             (st.urls.length > 1 ? '<p class="small muted">If that does not open, this computer has other addresses: ' + st.urls.slice(1).map(u => '<code class="ph-url">' + A.esc(u) + '</code>').join(' ') + '</p>' : '') + '</div></div>'
           : '<p class="warn">This computer is not on a Wi-Fi or network right now. Connect it, then turn phone access off and on.</p>') +
           '<p class="small muted" style="margin-top:12px">The first time, Windows may ask whether Liquid may use the network: choose <b>Private networks</b> and Allow. Turning phone access off and on makes a new code, and phones that used the old one must scan again.</p>' : '') +
-        '</div>';
+        '</div><div id="anyCard"></div>';
+      this.anywhere(A.$('#anyCard'));
       A.$$('#phSeg button').forEach(b => b.onclick = async () => {
         const x = await window.adaptable.phone(b.dataset.v);
         if (!x.ok) { A.toast(x.error, 'err'); return; }
         A.toast(b.dataset.v === 'on' ? 'Phone access is on. Scan the code with your phone.' : 'Phone access is off. Phones are signed out.', 'ok');
         A.go('settings');
       });
+    },
+    /* Phone from anywhere: a second door, through a free Cloudflare Tunnel on this computer. */
+    async anywhere(el) {
+      if (!el || !window.adaptable.anywhere) return;
+      const r = await window.adaptable.anywhere('status');
+      if (!r.ok) { el.innerHTML = '<div class="card" style="max-width:680px;margin-top:16px"><p class="bad">' + A.esc(r.error) + '</p></div>'; return; }
+      const st = r.value;
+      const qr = st.on && st.url && window.Receipt ? window.Receipt.qrSvg(st.url, 52) : '';
+      el.innerHTML = '<div class="card" style="max-width:680px;margin-top:16px"><h3>Use Liquid on your phone from anywhere</h3>' +
+        '<p class="muted">Away from the shop, on mobile data or any Wi-Fi. Your phone reaches this computer through a free Cloudflare Tunnel at your own address, over https. This computer must be on and online. Each person still signs in with their own PIN and can do only what their role allows.</p>' +
+        '<label class="field"><span>Your Liquid address</span><div class="row" style="gap:8px"><input id="anyAddr" type="text" placeholder="liquid.yourcompany.com" value="' + A.esc((st.address || '').replace(/^https:\/\//, '')) + '" style="flex:1"><button class="btn" id="anySave">Save</button></div></label>' +
+        '<div class="g-pref"><div><b>From anywhere</b><div class="small muted">' + (st.on ? st.phones + (st.phones === 1 ? ' phone' : ' phones') + ' signed in. Stays on when Liquid restarts.' : (st.wanted ? 'Starting...' : 'Off.')) + '</div></div>' +
+        '<div class="seg" id="anySeg"><button data-v="on" class="' + (st.on ? 'on' : '') + '">On</button><button data-v="off" class="' + (st.on ? '' : 'on') + '">Off</button></div></div>' +
+        (st.on && st.url ? '<div class="row" style="align-items:flex-start;gap:22px;margin-top:16px"><div class="ph-qr">' + qr + '</div><div style="flex:1;min-width:240px">' +
+          '<ol class="ph-steps"><li>Scan the code with the phone\'s <b>Camera</b> and tap the link. You only do this once.</li><li>Tap your name and type your PIN.</li><li>On iPhone, tap <b>Share</b>, then <b>Add to Home Screen</b>. From then on the Liquid icon opens it from anywhere.</li></ol>' +
+          '<p class="small muted">The link is private: anyone who has it can reach the sign-in screen. If a phone is lost or someone leaves, make a new link. Every phone is signed out and must scan again.</p>' +
+          '<button class="btn" id="anyRenew">Make a new link</button></div></div>' : '') +
+        '<details style="margin-top:14px"><summary><b>How to set up the free Cloudflare Tunnel (once)</b></summary><ol class="ph-steps" style="margin-top:10px">' +
+          '<li>Make a free account at <b>dash.cloudflare.com</b> and add your website\'s domain to it. Cloudflare shows two name servers: put them in at the place where you bought the domain. Your website keeps working.</li>' +
+          '<li>In Cloudflare open <b>Networking</b>, then <b>Tunnels</b>, and choose <b>Create a tunnel</b>. Name it after this shop.</li>' +
+          '<li>Choose Windows. Copy the install command it shows, open <b>Command Prompt as administrator</b> on this computer, paste it and press Enter. Wait until the tunnel shows Healthy.</li>' +
+          '<li>On the tunnel\'s <b>Routes</b> tab choose <b>Add route</b>, then <b>Published application</b>: subdomain <b>liquid</b>, your domain, Service URL <b>http://localhost:8791</b>. Choose Add route.</li>' +
+          '<li>Type that address above, Save, and turn From anywhere on.</li></ol></details></div>';
+      const save = async () => { const x = await window.adaptable.anywhere('address', A.$('#anyAddr').value); if (!x.ok) { A.toast(x.error, 'err'); return false; } return true; };
+      A.$('#anySave').onclick = async () => { if (await save()) { A.toast('Address saved.', 'ok'); this.anywhere(el); } };
+      A.$$('#anySeg button').forEach(b => b.onclick = async () => {
+        if (b.dataset.v === 'on' && !(await save())) return;
+        const x = await window.adaptable.anywhere(b.dataset.v);
+        if (!x.ok) { A.toast(x.error, 'err'); return; }
+        A.toast(b.dataset.v === 'on' ? 'On. Scan the code with your phone.' : 'Off. Phones away from the shop are signed out.', 'ok');
+        this.anywhere(el);
+      });
+      const rn = A.$('#anyRenew'); if (rn) rn.onclick = async () => {
+        const x = await window.adaptable.anywhere('renew');
+        if (!x.ok) { A.toast(x.error, 'err'); return; }
+        A.toast('New link made. Every phone is signed out.', 'ok'); this.anywhere(el);
+      };
     },
     backup(el) {
       el.innerHTML = '<div class="card" style="max-width:620px"><h3>Backups</h3><p class="muted">Liquid saves every sale to this computer the moment it happens, and keeps an automatic copy each day for the last 30 days.</p>' +

@@ -10,7 +10,7 @@ const path = require('path');
 const fs = require('fs');
 const { openDb } = require('./core/db');
 const { createApi } = require('./core/api');
-const { createPhoneAccess } = require('./core/phone');
+const { createPhoneAccess, cleanAddress } = require('./core/phone');
 
 let win = null, api = null, db = null;
 
@@ -167,6 +167,59 @@ ipcMain.handle('phone', async (e, action) => {
   } catch (err) { return { ok: false, error: err.userError ? err.message : 'Phone access could not start: ' + err.message }; }
 });
 
+/* Phone from anywhere (Settings > Phone): owner or admin only. Unlike the Wi-Fi door it stays on across
+ * restarts, with the same link, because a phone away from the shop cannot scan a new code. Kept in
+ * anywhere.json beside the data: on/off, the secret part of the link and the https address. */
+let anywhere = null;
+function anywhereFile() { return path.join(app.getPath('userData'), 'anywhere.json'); }
+function anywhereRead() {
+  try { const x = JSON.parse(fs.readFileSync(anywhereFile(), 'utf8')); return { on: !!x.on, secret: /^[a-f0-9]{32}$/.test(x.secret || '') ? x.secret : null, address: cleanAddress(x.address) || '' }; }
+  catch (e) { return { on: false, secret: null, address: '' }; }
+}
+function anywhereWrite(x) {
+  const f = anywhereFile(), tmp = f + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(x), { mode: 0o600 }); fs.renameSync(tmp, f);
+}
+async function anywhereStart(conf) {
+  if (anywhere) await anywhere.stop();
+  anywhere = createPhoneAccess(api, { uiDir: path.join(__dirname, 'ui'), anywhere: true, secret: conf.secret, address: conf.address });
+  const st = await anywhere.start();
+  if (conf.secret !== anywhere._secretForTest()) { conf.secret = anywhere._secretForTest(); anywhereWrite(conf); }
+  return st;
+}
+function anywhereStatus(conf) {
+  const st = anywhere ? anywhere.status() : { on: false, phones: 0, url: null };
+  return Object.assign(st, { address: conf.address || null, wanted: conf.on });
+}
+ipcMain.handle('anywhere', async (e, action, arg) => {
+  const role = signedInRole();
+  if (['owner', 'admin'].indexOf(role) < 0) return { ok: false, error: 'Only an owner or admin can change phone access from anywhere.' };
+  const who = api.service.userById(api.signedInUserId());
+  const conf = anywhereRead();
+  try {
+    if (action === 'address') {
+      const a = cleanAddress(arg);
+      if (a === null) return { ok: false, error: 'Type the https address of your tunnel, for example liquid.premiumgateandframe.com' };
+      conf.address = a; anywhereWrite(conf);
+      if (anywhere) anywhere.setAddress(a);
+      api.service.auditNote(who, 'anywhere.address', null, { address: a });
+    } else if (action === 'on') {
+      if (!conf.address) return { ok: false, error: 'Type the address first.' };
+      conf.on = true; anywhereWrite(conf); await anywhereStart(conf);
+      api.service.auditNote(who, 'anywhere.on', null, { address: conf.address });
+    } else if (action === 'off') {
+      conf.on = false; anywhereWrite(conf);
+      if (anywhere) { await anywhere.stop(); anywhere = null; }
+      api.service.auditNote(who, 'anywhere.off', null, null);
+    } else if (action === 'renew') {
+      conf.secret = null; anywhereWrite(conf);
+      if (conf.on) await anywhereStart(conf);
+      api.service.auditNote(who, 'anywhere.renew', null, null);
+    }
+    return { ok: true, value: anywhereStatus(anywhereRead()) };
+  } catch (err) { return { ok: false, error: err.userError ? err.message : 'Phone access from anywhere could not start: ' + err.message }; }
+});
+
 ipcMain.handle('backup', async () => {
   if (['owner', 'admin'].indexOf(signedInRole()) < 0) return { ok: false, error: 'Only an owner or admin can save a backup copy.' };
   const r = await dialog.showSaveDialog(win, { title: 'Save a backup copy', defaultPath: 'adaptable-backup-' + new Date().toISOString().slice(0, 10) + '.sqlite',
@@ -293,6 +346,7 @@ else if (cloudMode) {
     dailyBackup();
     setInterval(dailyBackup, 60 * 60 * 1000);
     createWindow();
+    if (!smokeFile) { const conf = anywhereRead(); if (conf.on && conf.address) anywhereStart(conf).catch(err => logError('phone from anywhere', err)); }
   }).catch(startupFailed);
   // Everything is written to disk before Liquid closes, however it is closed.
   let quitting = false;
@@ -301,5 +355,5 @@ else if (cloudMode) {
     e.preventDefault(); quitting = true;
     db.flush().catch(err => logError('save on quit', err)).then(() => app.quit());
   });
-  app.on('window-all-closed', async () => { if (phone) phone.stop(); if (db) { try { await db.flush(); } catch (e) { logError('save on close', e); } db.close(); db = null; } app.quit(); });
+  app.on('window-all-closed', async () => { if (phone) phone.stop(); if (anywhere) anywhere.stop(); if (db) { try { await db.flush(); } catch (e) { logError('save on close', e); } db.close(); db = null; } app.quit(); });
 }
