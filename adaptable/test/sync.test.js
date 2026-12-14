@@ -236,3 +236,65 @@ test('the cloud records M-Pesa callbacks for a known company only', async () => 
   }
   assert.deepEqual(cloud.registry.all('SELECT company_id, checkout_id, receipt FROM mpesa_callbacks'), [{ company_id: co.id, checkout_id: 'ws_CO_1', receipt: 'SKL3ABC123' }]);
 });
+
+test('two computers trade for weeks, syncing now and then: every copy ends up identical and every count exact', async () => {
+  function rng(seed) { let x = seed >>> 0; return () => { x ^= x << 13; x >>>= 0; x ^= x >> 17; x ^= x << 5; x >>>= 0; return x / 4294967296; }; }
+  const R = rng(4242), pick = a => a[Math.floor(R() * a.length)];
+  const A = await device();
+  A.s.setup({ company: { name: 'Sync Sim' }, businessType: 'hardware', owner: { name: 'Charles', pin: '1234' }, branches: ['Kamakis', 'Kariobangi'] });
+  const ownerA = user(A, 'Charles');
+  const kam = A.s.listBranches().find(b => b.name === 'Kamakis').id, kar = A.s.listBranches().find(b => b.name === 'Kariobangi').id;
+  const codes = ['R1', 'R2', 'R3'];
+  codes.forEach((c, i) => A.s.upsertProduct(ownerA, { code: c, name: 'Item ' + c, unit: 'pcs', price: 100 + i * 37, vatClass: 'standard' }));
+  A.s.updateSettings(ownerA, { tax: Object.assign({}, A.s.getSettings().tax, { vatRegistered: true, vatRate: 16 }) });
+  const co = cloud.createCompany('Sync Sim');
+  await A.c.activate({ cloudUrl: url, companyKey: co.key, branchId: kam });
+  const B = await device();
+  await B.c.join({ cloudUrl: url, code: (await A.c.joinCode(kar)).code });
+  const ownerB = user(B, 'Charles');
+  const dev = { [kam]: { d: A, o: ownerA }, [kar]: { d: B, o: ownerB } };
+  const model = {}; codes.forEach(c => { model[c] = { [kam]: 0, [kar]: 0 }; });
+  const sales = { [kam]: [], [kar]: [] };
+  const incoming = { [kam]: [], [kar]: [] };
+  const tryIt = (fn, ok) => { try { const r = fn(); ok(r); } catch (e) { if (!e.userError) throw e; } };
+  for (const br of [kam, kar]) tryIt(() => dev[br].d.s.receiveGoods(dev[br].o, { branchId: br, supplier: 'S', lines: codes.map(c => ({ code: c, qty: 200, unitCost: 50 })) }), () => codes.forEach(c => { model[c][br] += 200; }));
+  for (let i = 0; i < 400; i++) {
+    const br = R() < 0.5 ? kam : kar, other = br === kam ? kar : kam, { d, o } = dev[br], roll = R();
+    if (roll < 0.45) {
+      const c = pick(codes), qty = 1 + Math.floor(R() * 5);
+      tryIt(() => d.s.completeSale(o, { branchId: br, payment: pick(['cash', 'mpesa']), lines: [{ code: c, qty }] }), s => { model[c][br] -= qty; sales[br].push(s.id); });
+    } else if (roll < 0.55 && sales[br].length) {
+      const sale = d.s.getSale(pick(sales[br])), l = sale.lines[0], left = l.qty - (sale.returned[l.line_no] || 0);
+      if (left > 0 && sale.status === 'complete') tryIt(() => d.s.requestReturn(o, { saleId: sale.id, lines: [{ lineNo: l.line_no, qty: 1 }], refundMethod: 'cash', reason: 'Back' }), () => { model[l.product_code][br] += 1; });
+    } else if (roll < 0.6 && sales[br].length) {
+      const sale = d.s.getSale(pick(sales[br]));
+      tryIt(() => d.s.requestVoid(o, { saleId: sale.id, reason: 'Mistake' }), () => sale.lines.forEach(l => { model[l.product_code][br] += l.qty; }));
+    } else if (roll < 0.75) {
+      const c = pick(codes), qty = 1 + Math.floor(R() * 10);
+      tryIt(() => d.s.requestTransfer(o, { fromBranchId: br, toBranchId: other, lines: [{ code: c, qty }] }), req => { model[c][br] -= qty; incoming[other].push({ id: d.s.getRequest(req.id).result_ref, c, qty }); });
+    } else if (roll < 0.85) {
+      const c = pick(codes), qty = 1 + Math.floor(R() * 20);
+      tryIt(() => d.s.receiveGoods(o, { branchId: br, supplier: 'S', onCredit: R() < 0.5, lines: [{ code: c, qty, unitCost: 40 + Math.floor(R() * 30) }] }), () => { model[c][br] += qty; });
+    } else {
+      // This branch receives anything that has reached it by sync.
+      incoming[br] = incoming[br].filter(t => {
+        let has = false; try { has = d.s.getTransfer(t.id).status === 'in_transit'; } catch (e) { if (!e.userError) throw e; }
+        if (!has) return true;
+        d.s.receiveTransfer(o, { transferId: t.id }); model[t.c][br] += t.qty; return false;
+      });
+    }
+    if (R() < 0.15) await pick([A, B]).c.syncNow();
+  }
+  for (let k = 0; k < 3; k++) { await A.c.syncNow(); await B.c.syncNow(); }
+  const C = await cloud.company(co.id);
+  assert.equal(fingerprint(A.db), fingerprint(B.db), 'both shop computers hold the same records');
+  assert.equal(fingerprint(C.db), fingerprint(A.db), 'the cloud holds the same records');
+  for (const c of codes) for (const br of [kam, kar]) {
+    assert.equal(A.s.onHand(c, br), model[c][br]);
+    assert.equal(B.s.onHand(c, br), model[c][br]);
+  }
+  assert.deepEqual(A.s.profitAndLoss({}), B.s.profitAndLoss({}));
+  assert.deepEqual(A.s.supplierBalances(), B.s.supplierBalances());
+  assert.ok(A.s.checkNumbers().ok, A.s.checkNumbers().problems.join('\n'));
+  assert.ok(B.s.checkNumbers().ok, B.s.checkNumbers().problems.join('\n'));
+});

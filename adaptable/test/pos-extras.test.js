@@ -67,7 +67,9 @@ test('returns: cashier asks, admin approves, stock goes back to its batch, money
   assert.equal(s.onHand('TUBE', br), before + 3);
   // The newest batch the sale used goes back first: 2 at 70, then 1 at 60 = 200.
   const pl = s.profitAndLoss({});
-  assert.equal(pl.returnsCents, 30000); assert.equal(pl.revenueCents, 120000 - 30000); assert.equal(pl.costCents, 74000 - Math.round(74000 * 3 / 12));
+  assert.equal(pl.returnsCents, 30000); assert.equal(pl.revenueCents, 120000 - 30000);
+  // Cost of goods comes down by the cost of those exact batches (not an average), so it matches the stock value.
+  assert.equal(pl.costCents, 74000 - (2 * 7000 + 6000));
   // Returning the rest gives back exactly what was paid.
   const r2 = s.requestReturn(owner, { saleId: sale.id, lines: [{ lineNo: 1, qty: 9 }], reason: 'All back', refundMethod: 'cash' });
   assert.equal(r2.status, 'approved');

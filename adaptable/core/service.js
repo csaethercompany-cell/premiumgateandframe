@@ -498,7 +498,7 @@ function createService(db, opts) {
   function inUnits(code, packName, qty, costCents) {
     const pk = packRow(code, packName);
     if (!pk) return { qty, cost: costCents, pack: null };
-    return { qty: round3(qty * pk.factor), cost: costCents === undefined ? undefined : Math.round(costCents / pk.factor), pack: pk };
+    return { qty: round3(qty * pk.factor), cost: costCents === undefined ? undefined : Math.round(costCents / pk.factor * 10000) / 10000, pack: pk };
   }
   function savePacks(actor, code, unit, list) {
     const seen = {};
@@ -657,7 +657,7 @@ function createService(db, opts) {
        FROM batches b JOIN movements m ON m.batch_id = b.id
        WHERE b.product_code=? AND b.branch_id=?
        GROUP BY b.id HAVING SUM(m.qty) > ${EPS}
-       ORDER BY (b.expires_on IS NULL), b.expires_on, b.received_at, b.created_at, b.id`, [code, branchId]);
+       ORDER BY (b.expires_on IS NULL), b.expires_on, b.received_at, b.created_at, b.rowid, b.id`, [code, branchId]);
   }
   function onHand(code, branchId) {
     const r = db.get('SELECT ROUND(COALESCE(SUM(qty),0),3) AS q FROM movements WHERE product_code=? AND branch_id=?', [code, branchId]);
@@ -1159,6 +1159,35 @@ function createService(db, opts) {
       (where.length ? ' WHERE ' + where.join(' AND ') : '') + ' ORDER BY s.at DESC LIMIT ' + (Math.min(+f.limit || 200, 2000)), args);
   }
 
+  /* The accountant's sales book for a period: every sale (voided ones shown but not counted) and every
+   * return as a minus line, with VAT, before-VAT amount, discount and (for managers) cost of goods.
+   * No row limit. The totals are worked out from the same rows, so they equal the profit report. */
+  function salesBook(filter, opts) {
+    const f = filter || {}, showCost = !!(opts && opts.showCost);
+    const sw = [], sa = [], rw = [], ra = [];
+    if (f.branchId) { sw.push('s.branch_id=?'); sa.push(f.branchId); rw.push('r.branch_id=?'); ra.push(f.branchId); }
+    if (f.from) { sw.push('s.at>=?'); sa.push(f.from); rw.push('r.at>=?'); ra.push(f.from); }
+    if (f.to) { sw.push('s.at<?'); sa.push(f.to); rw.push('r.at<?'); ra.push(f.to); }
+    const pays = {};
+    db.all('SELECT p.sale_id, p.method, p.amount_cents FROM sale_payments p JOIN sales s ON s.id=p.sale_id' + (sw.length ? ' WHERE ' + sw.join(' AND ') : ''), sa)
+      .forEach(p => { (pays[p.sale_id] = pays[p.sale_id] || {})[p.method] = ((pays[p.sale_id] || {})[p.method] || 0) + p.amount_cents; });
+    const rows = db.all(`SELECT s.id, s.number, s.at, s.status, s.payment, s.customer, br.name AS branch, u.name AS cashier, s.total_cents, s.discount_cents,
+        COALESCE(SUM(l.vat_cents),0) AS vat_cents, COALESCE(SUM(l.cost_cents),0) AS cost_cents
+      FROM sales s JOIN branches br ON br.id=s.branch_id LEFT JOIN users u ON u.id=s.user_id LEFT JOIN sale_lines l ON l.sale_id=s.id` +
+      (sw.length ? ' WHERE ' + sw.join(' AND ') : '') + ' GROUP BY s.id', sa).map(s => ({
+      kind: 'sale', number: s.number, at: s.at, branch: s.branch, cashier: s.cashier, customer: s.customer, status: s.status, payment: s.payment,
+      totalCents: s.total_cents, vatCents: s.vat_cents, netCents: s.total_cents - s.vat_cents, discountCents: s.discount_cents,
+      costCents: showCost ? s.cost_cents : null, byMethod: pays[s.id] || (s.total_cents ? { [s.payment]: s.total_cents } : {})
+    })).concat(db.all(`SELECT r.number, r.at, r.refund_method, r.refund_cents, r.vat_cents, r.cost_cents, s.number AS sale_number, s.customer, br.name AS branch, u.name AS cashier
+      FROM returns r JOIN sales s ON s.id=r.sale_id JOIN branches br ON br.id=r.branch_id LEFT JOIN users u ON u.id=r.user_id` + (rw.length ? ' WHERE ' + rw.join(' AND ') : ''), ra).map(r => ({
+      kind: 'return', number: r.number, at: r.at, branch: r.branch, cashier: r.cashier, customer: r.customer, status: 'return of ' + r.sale_number, payment: r.refund_method,
+      totalCents: -r.refund_cents, vatCents: -r.vat_cents, netCents: -(r.refund_cents - r.vat_cents), discountCents: 0, costCents: showCost ? -r.cost_cents : null, byMethod: { [r.refund_method]: -r.refund_cents }
+    }))).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+    const counted = rows.filter(r => r.status !== 'voided');
+    const sum = k => counted.reduce((t, r) => t + (r[k] || 0), 0);
+    return { rows, totals: { totalCents: sum('totalCents'), vatCents: sum('vatCents'), netCents: sum('netCents'), discountCents: counted.filter(r => r.kind === 'sale').reduce((t, r) => t + r.discountCents, 0), costCents: showCost ? sum('costCents') : null } };
+  }
+
   /* ---------- requests that need an admin's yes ---------- */
   function createRequest(actor, kind, branchId, toBranchId, reason, lines) {
     const id = uuid();
@@ -1211,6 +1240,10 @@ function createService(db, opts) {
     });
   }
 
+  /* A closed shift's Z report is final: its sales are not voided afterwards (a return is used instead). */
+  function inClosedShift(sale) {
+    return !!db.get('SELECT 1 AS x FROM shifts WHERE branch_id=? AND closed_at IS NOT NULL AND opened_at<=? AND closed_at>?', [sale.branch_id, sale.at, sale.at]);
+  }
   function requestVoid(actor, input) {
     need(actor, ROLES, 'ask to void a sale');
     const sale = db.get('SELECT * FROM sales WHERE id=?', [input.saleId]);
@@ -1219,6 +1252,7 @@ function createService(db, opts) {
     if (db.get("SELECT 1 AS x FROM requests WHERE kind='void' AND status='pending' AND lines LIKE ?", ['%"' + sale.id + '"%'])) fail('A void for this sale is already waiting for approval.');
     if (db.get('SELECT 1 AS x FROM returns WHERE sale_id=?', [sale.id]) || db.get("SELECT 1 AS x FROM requests WHERE kind='return' AND status='pending' AND lines LIKE ?", ['%"' + sale.id + '"%']))
       fail('Items on this sale were already returned (or a return is waiting), so it cannot be voided. Return the other items instead.');
+    if (inClosedShift(sale)) fail('This sale is in a shift that is already closed, and its Z report is final. Use Return instead, so the money going back is counted in today\'s shift.');
     const reason = clean(input.reason, 300);
     if (!reason) fail('Please say why the sale is being voided.');
     return db.tx(() => {
@@ -1324,6 +1358,7 @@ function createService(db, opts) {
     const sale = db.get('SELECT * FROM sales WHERE id=?', [saleId]);
     if (!sale || sale.status === 'voided') fail('This sale is already voided.');
     if (db.get('SELECT 1 AS x FROM returns WHERE sale_id=?', [saleId])) fail('Items on this sale were already returned, so it cannot be voided.');
+    if (inClosedShift(sale)) fail('This sale is in a shift that was closed since, so it cannot be voided. Use Return instead.');
     db.all("SELECT * FROM movements WHERE ref_type='sale' AND ref_id=? AND kind='sale'", [saleId]).forEach(m =>
       addMovement({ at, branch_id: m.branch_id, product_code: m.product_code, batch_id: m.batch_id, qty: -m.qty, kind: 'void', ref_type: 'sale', ref_id: saleId, user_id: actor.id }));
     db.run("UPDATE sales SET status='voided', voided_at=?, voided_by=?, void_request_id=? WHERE id=?", [at, actor.id, r.id, saleId]);
@@ -1495,8 +1530,26 @@ function createService(db, opts) {
     const revenue = t.revenue - ret.refund, vat = t.vat - ret.vat, cost = t.cost - ret.cost;
     const netSales = revenue - vat;
     const gross = netSales - cost;
+    // Stock counts: what was missing (lost) and what turned up (found), at the buying price of the batches.
+    let lost = 0, found = 0;
+    const mw = ["m.kind='adjust'"], ma = [];
+    if (f.branchId) { mw.push('m.branch_id=?'); ma.push(f.branchId); }
+    if (f.from) { mw.push('m.at>=?'); ma.push(f.from); }
+    if (f.to) { mw.push('m.at<?'); ma.push(f.to); }
+    db.all('SELECT m.qty, b.unit_cost_cents FROM movements m JOIN batches b ON b.id=m.batch_id WHERE ' + mw.join(' AND '), ma).forEach(m => {
+      const v = M.lineCents(m.unit_cost_cents, Math.abs(m.qty));
+      if (m.qty < 0) lost += v; else found += v;
+    });
+    // Goods sent between branches that never arrived and were written off.
+    const ww = ["tl.shortfall_status='written_off'"], wa = [];
+    if (f.branchId) { ww.push('t.from_branch=?'); wa.push(f.branchId); }
+    if (f.from) { ww.push('tl.shortfall_decided_at>=?'); wa.push(f.from); }
+    if (f.to) { ww.push('tl.shortfall_decided_at<?'); wa.push(f.to); }
+    db.all('SELECT tl.qty_sent, tl.qty_received, b.unit_cost_cents FROM transfer_lines tl JOIN transfers t ON t.id=tl.transfer_id JOIN batches b ON b.id=tl.source_batch_id WHERE ' + ww.join(' AND '), wa)
+      .forEach(l => { lost += M.lineCents(l.unit_cost_cents, round3(l.qty_sent - l.qty_received)); });
     return { sales: t.sales, revenueCents: revenue, vatCents: vat, netSalesCents: netSales, costCents: cost, grossProfitCents: gross,
-      discountCents: t.discounts, expensesCents: expenses, netProfitCents: gross - expenses, returns: ret.n, returnsCents: ret.refund };
+      discountCents: t.discounts, expensesCents: expenses, stockLostCents: lost, stockFoundCents: found,
+      netProfitCents: gross - expenses - lost + found, returns: ret.n, returnsCents: ret.refund };
   }
 
   /* ---------- customers and credit ---------- */
@@ -1631,38 +1684,67 @@ function createService(db, opts) {
   function refundFor(sale, sl, qty) {
     const done = db.get('SELECT COALESCE(SUM(rl.qty),0) AS q, COALESCE(SUM(rl.refund_cents),0) AS m, COALESCE(SUM(rl.vat_cents),0) AS v, COALESCE(SUM(rl.cost_cents),0) AS c FROM return_lines rl JOIN returns r ON r.id=rl.return_id WHERE r.sale_id=? AND rl.sale_line_no=?', [sale.id, sl.line_no]);
     const all = round3(done.q + qty) >= sl.qty - EPS;
-    const part = v => Math.round(v * qty / sl.qty);
-    return all ? { refund: sl.total_cents - done.m, vat: sl.vat_cents - done.v, cost: sl.cost_cents - done.c }
-      : { refund: part(sl.total_cents), vat: part(sl.vat_cents), cost: part(sl.cost_cents) };
+    const part = v => M.half(v * qty / sl.qty);
+    return all ? { all, refund: sl.total_cents - done.m, vat: sl.vat_cents - done.v, cost: sl.cost_cents - done.c }
+      : { all, refund: part(sl.total_cents), vat: part(sl.vat_cents), cost: part(sl.cost_cents) };
+  }
+  /* What one sale line still has out, batch by batch, newest first. A sale takes each line's stock in
+   * line order, so the line's own batches are read back from the sale's movements in the order they were
+   * written; what earlier returns of this line put back is taken off the newest end. */
+  function lineParts(sale, sl) {
+    const mv = db.all("SELECT m.batch_id, -m.qty AS q, b.unit_cost_cents FROM movements m JOIN batches b ON b.id=m.batch_id WHERE m.ref_type='sale' AND m.ref_id=? AND m.product_code=? AND m.kind='sale' ORDER BY m.seq", [sale.id, sl.product_code]);
+    let i = 0;
+    for (const x of sale.lines.filter(y => y.product_code === sl.product_code).sort((a, b) => a.line_no - b.line_no)) {
+      const mine = []; let left = x.qty;
+      while (left > EPS && i < mv.length) { const q = round3(Math.min(left, mv[i].q)); mine.push({ batch_id: mv[i].batch_id, unit_cost_cents: mv[i].unit_cost_cents, out: q }); left = round3(left - q); if (q >= mv[i].q - EPS) i++; else mv[i].q = round3(mv[i].q - q); }
+      if (x.line_no !== sl.line_no) continue;
+      let ret = round3(sale.returned[sl.line_no] || 0);
+      const out = mine.reverse();
+      out.forEach(p => { const q = Math.min(ret, p.out); p.out = round3(p.out - q); ret = round3(ret - q); });
+      return out.filter(p => p.out > EPS);
+    }
+    return [];
   }
   function applyReturn(actor, r, at) {
     const sale = getSale(r.lines[0].saleId);
     if (sale.status !== 'complete') fail('This sale was voided.');
     const id = uuid(), number = nextNumber('returns', devicePrefix() + 'RET-');
     let refund = 0, vat = 0, cost = 0;
+    const used = {};
     const lines = r.lines.map((l, i) => {
       const sl = sale.lines.find(x => x.line_no === l.lineNo);
       const left = round3(sl.qty - (sale.returned[sl.line_no] || 0));
       if (l.qty > left + EPS) fail('Only ' + left + ' of ' + sl.name + ' can still come back on this sale.');
       const m = refundFor(sale, sl, l.qty);
+      // Where the stock goes back: the batches this very line took it from, newest first, so the cost
+      // taken off cost of goods is exactly the value that goes back on the shelf.
+      const back = [];
+      let need = l.qty;
+      const saleOut = {};
+      db.all(`SELECT m.batch_id, -SUM(m.qty) AS out FROM movements m WHERE m.ref_type='sale' AND m.ref_id=? AND m.product_code=? AND m.kind IN ('sale','return') GROUP BY m.batch_id`, [sale.id, sl.product_code])
+        .forEach(b => { saleOut[b.batch_id] = round3(b.out - (used[b.batch_id] || 0)); });
+      const takeFrom = (batchId, cost, most) => {
+        const q = round3(Math.min(need, most, saleOut[batchId] || 0));
+        if (q <= EPS) return;
+        back.push({ batch_id: batchId, qty: q, unit_cost_cents: cost });
+        saleOut[batchId] = round3(saleOut[batchId] - q); used[batchId] = round3((used[batchId] || 0) + q);
+        need = round3(need - q);
+      };
+      lineParts(sale, sl).forEach(pt => { if (need > EPS) takeFrom(pt.batch_id, pt.unit_cost_cents, pt.out); });
+      // Safety net for older sales: any batch this sale still has out for the product.
+      if (need > EPS) db.all(`SELECT m.batch_id, b.unit_cost_cents FROM movements m JOIN batches b ON b.id=m.batch_id WHERE m.ref_type='sale' AND m.ref_id=? AND m.product_code=? AND m.kind='sale' GROUP BY m.batch_id ORDER BY MAX(m.seq) DESC`, [sale.id, sl.product_code])
+        .forEach(b => { if (need > EPS) takeFrom(b.batch_id, b.unit_cost_cents, Infinity); });
+      if (need > EPS) fail('Could not find where ' + sl.name + ' came from.');
+      if (!m.all) m.cost = back.reduce((t, b) => t + M.lineCents(b.unit_cost_cents, b.qty), 0);
       refund += m.refund; vat += m.vat; cost += m.cost;
-      return { n: i + 1, sl, qty: l.qty, m };
+      return { n: i + 1, sl, qty: l.qty, m, back };
     });
     db.run('INSERT INTO returns(id, number, at, sale_id, branch_id, request_id, refund_method, refund_cents, vat_cents, cost_cents, user_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
       [id, number, at, sale.id, sale.branch_id, r.id, r.lines[0].refundMethod || 'cash', refund, vat, cost, actor.id]);
     lines.forEach(x => {
       db.run('INSERT INTO return_lines(return_id, line_no, sale_line_no, product_code, qty, refund_cents, vat_cents, cost_cents) VALUES (?,?,?,?,?,?,?,?)',
         [id, x.n, x.sl.line_no, x.sl.product_code, x.qty, x.m.refund, x.m.vat, x.m.cost]);
-      // Stock goes back into the batches the sale took it from, newest first.
-      let need = x.qty;
-      db.all(`SELECT m.batch_id, -SUM(m.qty) AS out FROM movements m WHERE m.ref_type='sale' AND m.ref_id=? AND m.product_code=? AND m.kind IN ('sale','return')
-              GROUP BY m.batch_id HAVING -SUM(m.qty) > ${EPS} ORDER BY MAX(m.seq) DESC`, [sale.id, x.sl.product_code]).forEach(b => {
-        if (need <= EPS) return;
-        const q = round3(Math.min(need, b.out));
-        addMovement({ at, branch_id: sale.branch_id, product_code: x.sl.product_code, batch_id: b.batch_id, qty: q, kind: 'return', ref_type: 'sale', ref_id: sale.id, user_id: actor.id });
-        need = round3(need - q);
-      });
-      if (need > EPS) fail('Could not find where ' + x.sl.name + ' came from.');
+      x.back.forEach(b => addMovement({ at, branch_id: sale.branch_id, product_code: x.sl.product_code, batch_id: b.batch_id, qty: b.qty, kind: 'return', ref_type: 'sale', ref_id: sale.id, user_id: actor.id }));
     });
     return id;
   }
@@ -1772,7 +1854,7 @@ function createService(db, opts) {
     openBatches, onHand, addOpeningStock,
     createPO, listPOs, cancelPO, receiveGoods,
     productHistory, checkNumbers, supplierBalances, supplierStatement, paySupplier,
-    quote, completeSale, getSale, listSales, saveQuote, getQuote, listQuotes, cancelQuote, packsOf,
+    quote, completeSale, getSale, listSales, salesBook, saveQuote, getQuote, listQuotes, cancelQuote, packsOf,
     takeOverShift, staffOverview,
     listCustomers, saveCustomer, customerStatement, receiveCustomerPayment, customerBalance,
     holdSale, listHeld, takeHeld, requestReturn, openShift, closeShift, shiftStatus, listShifts,

@@ -29,9 +29,9 @@
       '<select id="rb" style="width:auto"><option value="">All branches</option>' + A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === rep.branch ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('') + '</select>' +
       '<span class="grow"></span><label class="switch"><input type="checkbox" id="sp"' + (P ? ' checked' : '') + '><i></i> Show profit</label></div>' +
       '<div class="kpis">' + kpi('Sales', pl.sales) + kpi('Money taken', A.money(pl.revenueCents)) + (pl.returnsCents ? kpi('Refunded on returns', A.money(pl.returnsCents), 'warn') : '') + (vatOn ? kpi('VAT in sales', A.money(pl.vatCents)) + kpi('Sales before VAT', A.money(pl.netSalesCents)) : '') +
-      (P ? kpi('Cost of goods sold', A.money(pl.costCents)) + kpi('Gross profit', A.money(pl.grossProfitCents), pl.grossProfitCents < 0 ? 'bad' : 'good') + kpi('Expenses', A.money(pl.expensesCents)) + kpi('Net profit', A.money(pl.netProfitCents), pl.netProfitCents < 0 ? 'bad' : 'good') : '') +
+      (P ? kpi('Cost of goods sold', A.money(pl.costCents)) + kpi('Gross profit', A.money(pl.grossProfitCents), pl.grossProfitCents < 0 ? 'bad' : 'good') + kpi('Expenses', A.money(pl.expensesCents)) + (pl.stockLostCents || pl.stockFoundCents ? kpi('Stock counts: lost / found', A.money(pl.stockLostCents) + ' / ' + A.money(pl.stockFoundCents), pl.stockLostCents > pl.stockFoundCents ? 'warn' : '') : '') + kpi('Net profit', A.money(pl.netProfitCents), pl.netProfitCents < 0 ? 'bad' : 'good') : '') +
       (P ? kpi('Stock value at buying price', A.money(valTotal)) : '') + '</div>' +
-      '<p class="small muted">' + (P ? 'Cost of goods uses the real buying price of each delivery the stock came from.' : 'Profit and buying prices are hidden, so this view can be shared.') + '</p>' +
+      '<p class="small muted">' + (P ? 'Cost of goods uses the real buying price of each delivery the stock came from. Net profit also takes off stock found missing at counts or lost on the way between branches, and adds stock that turned up, at buying price.' : 'Profit and buying prices are hidden, so this view can be shared.') + '</p>' +
       salesChart(sales, r) +
       '<div class="tabs" id="rtabs"><button data-t="sales" class="on">Sales</button><button data-t="stock">Stock value</button><button data-t="transit">On the way</button><button data-t="exp">Expenses</button><button data-t="shifts">Shifts (Z reports)</button><button data-t="check">Number check</button>' + (A.usesExpiry() || expiring.length ? '<button data-t="expiry">Expiring' + (expiring.length ? ' (' + expiring.length + ')' : '') + '</button>' : '') + '</div><div id="rbody"></div>';
     const bodies = {
@@ -60,7 +60,18 @@
       A.$$('#rtabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
       A.$('#rbody').innerHTML = bodies[t]();
       if (fresh) fresh = false; else A.reveal(A.$('#rbody'));
-      const xs = A.$('#xs'); if (xs) xs.onclick = () => download('sales.csv', csv([['Receipt', 'Date', 'Branch', 'Cashier', 'Payment', 'Status', 'Total KSh']].concat(sales.map(s => [s.number, s.at, s.branch, s.cashier, s.payment, s.status, (s.total_cents / 100).toFixed(2)]))));
+      // The full sales book: every sale and every return (as a minus line), no row limit, with a totals line
+      // that equals the figures at the top of this page. Voided sales are listed but not counted.
+      const xs = A.$('#xs'); if (xs) xs.onclick = async () => {
+        const bk = await A.try('salesBook', f); if (!bk) return;
+        const k = c => c == null ? '' : (c / 100).toFixed(2);
+        const M = ['cash', 'mpesa', 'card', 'bank', 'credit'];
+        const head = ['Type', 'Number', 'Date', 'Branch', 'Cashier', 'Customer', 'Status', 'Paid by', 'Total KSh', 'VAT KSh', 'Before VAT KSh', 'Discount KSh'].concat(M.map(m => m + ' KSh')).concat(P ? ['Cost of goods KSh'] : []);
+        const rows = bk.rows.map(r => [r.kind === 'sale' ? 'Sale' : 'Return', r.number, r.at, r.branch, r.cashier, r.customer, r.status, r.payment, k(r.totalCents), k(r.vatCents), k(r.netCents), k(r.discountCents)].concat(M.map(m => k((r.byMethod || {})[m] || 0))).concat(P ? [k(r.costCents)] : []));
+        const t = bk.totals;
+        rows.push(['TOTAL (voided sales not counted)', '', '', '', '', '', '', '', k(t.totalCents), k(t.vatCents), k(t.netCents), k(t.discountCents)].concat(M.map(m => k(bk.rows.filter(r => r.status !== 'voided').reduce((a, r) => a + ((r.byMethod || {})[m] || 0), 0)))).concat(P ? [k(t.costCents)] : []));
+        download('sales-book.csv', csv([head].concat(rows)));
+      };
       const xv = A.$('#xv'); if (xv) xv.onclick = () => download('stock-value.csv', csv([['Product', 'Branch', 'Quantity'].concat(P ? ['Value KSh'] : [])].concat(valRows.map(v => [v.name, v.branch, v.qty].concat(P ? [(v.value_cents / 100).toFixed(2)] : [])))));
       A.$$('[data-sale]').forEach(r => r.onclick = async () => { const s = await A.try('getSale', { id: r.dataset.sale }); if (s) A.showReceipt(s, false); });
       A.$$('[data-z]').forEach(r => r.onclick = () => A.showZ(shifts.find(s => s.id === r.dataset.z).report, false));

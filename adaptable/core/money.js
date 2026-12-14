@@ -7,7 +7,13 @@ function toCents(value) {
   if (value === null || value === undefined || value === '') return 0;
   const n = typeof value === 'number' ? value : parseFloat(String(value).replace(/[, ]/g, ''));
   if (!Number.isFinite(n)) throw new Error('Not a valid amount: ' + value);
-  return Math.round(n * 100);
+  return half(n * 100);
+}
+
+/* Round to whole cents, half away from zero, after cleaning off floating point dust (6 decimals). */
+function half(v) {
+  const c = Number(v.toFixed(6));
+  return c < 0 ? -Math.round(-c) : Math.round(c);
 }
 
 function fromCents(cents) { return cents / 100; }
@@ -20,14 +26,13 @@ function qty(value) {
 
 /* cents * quantity, rounded half away from zero to whole cents */
 function lineCents(unitCents, q) {
-  const v = unitCents * q;
-  return v < 0 ? -Math.round(-v) : Math.round(v);
+  return half(unitCents * q);
 }
 
 /* VAT contained in a VAT-inclusive amount: amount * rate / (100 + rate) */
 function vatInclusive(amountCents, ratePct) {
   if (!ratePct) return 0;
-  return Math.round(amountCents * ratePct / (100 + ratePct));
+  return half(amountCents * ratePct / (100 + ratePct));
 }
 
 function format(cents, currency) {
@@ -35,4 +40,4 @@ function format(cents, currency) {
   return (currency || 'KSh') + ' ' + v;
 }
 
-module.exports = { toCents, fromCents, qty, lineCents, vatInclusive, format };
+module.exports = { toCents, fromCents, qty, lineCents, vatInclusive, format, half };

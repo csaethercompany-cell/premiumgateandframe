@@ -68,6 +68,7 @@ const SIGNED_IN = {
   completeSale: (s, a, x) => s.completeSale(a, x),
   getSale: (s, a, x) => s.getSale(x && x.id),
   listSales: (s, a, x) => s.listSales(x),
+  salesBook: (s, a, x) => { needRole(a, ['owner', 'admin', 'accountant'], 'download the sales book'); return s.salesBook(x, { showCost: true }); },
   requestAdjustment: (s, a, x) => s.requestAdjustment(a, x),
   requestTransfer: (s, a, x) => s.requestTransfer(a, x),
   requestVoid: (s, a, x) => s.requestVoid(a, x),
