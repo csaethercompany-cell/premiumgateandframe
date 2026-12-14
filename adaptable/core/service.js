@@ -709,13 +709,18 @@ function createService(db, opts) {
 
   function listProducts(filter) {
     const f = filter || {};
-    const products = db.all('SELECT * FROM products' + (f.includeInactive ? '' : ' WHERE active=1') + ' ORDER BY category, name');
+    // f.codes: only these products (the till refreshes just what it sold, so a year of sales never slows it).
+    const codes = Array.isArray(f.codes) ? f.codes.map(String).slice(0, 500) : null;
+    if (codes && !codes.length) return [];
+    const inCodes = col => codes ? ' ' + col + ' IN (' + codes.map(() => '?').join(',') + ')' : '';
+    const where = [f.includeInactive ? '' : 'active=1', inCodes('code')].filter(Boolean);
+    const products = db.all('SELECT * FROM products' + (where.length ? ' WHERE ' + where.join(' AND ') : '') + ' ORDER BY category, name', codes || []);
     const stock = {};
-    db.all('SELECT product_code, branch_id, ROUND(SUM(qty),3) AS q FROM movements GROUP BY product_code, branch_id').forEach(r => {
+    db.all('SELECT product_code, branch_id, ROUND(SUM(qty),3) AS q FROM movements' + (codes ? ' WHERE' + inCodes('product_code') : '') + ' GROUP BY product_code, branch_id', codes || []).forEach(r => {
       (stock[r.product_code] = stock[r.product_code] || {})[r.branch_id] = r.q;
     });
     const batchCount = {};
-    db.all(`SELECT product_code, branch_id, COUNT(*) AS n FROM (SELECT b.product_code, b.branch_id FROM batches b JOIN movements m ON m.batch_id=b.id GROUP BY b.id HAVING SUM(m.qty) > ${EPS}) GROUP BY product_code, branch_id`).forEach(r => {
+    db.all(`SELECT product_code, branch_id, COUNT(*) AS n FROM (SELECT b.product_code, b.branch_id FROM batches b JOIN movements m ON m.batch_id=b.id${codes ? ' WHERE' + inCodes('b.product_code') : ''} GROUP BY b.id HAVING SUM(m.qty) > ${EPS}) GROUP BY product_code, branch_id`, codes || []).forEach(r => {
       (batchCount[r.product_code] = batchCount[r.product_code] || {})[r.branch_id] = r.n;
     });
     const packs = {};

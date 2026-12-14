@@ -1,10 +1,15 @@
 'use strict';
 /* SQLite database for one shop computer, using sql.js (SQLite compiled to WebAssembly,
  * so nothing native has to be built for Windows).
- * The whole database is one file. Every committed transaction is written to disk at once:
- * first to "<file>.tmp" (flushed to disk), then moved into place, so a power cut never leaves a
- * half-written database. The previous good copy is kept as "<file>.prev" and is used
- * automatically if the main file is missing. */
+ * The whole database is one file. Every committed transaction is written to disk: first to
+ * "<file>.tmp" (flushed to disk), then moved into place, so a power cut never leaves a half-written
+ * database. The previous good copy is kept as "<file>.prev" and is used automatically if the main
+ * file is missing.
+ *
+ * With opts.background (the shop computer), the writing happens on a worker thread a moment after the
+ * change (opts.saveDelayMs, default 150 ms), several changes close together are written once, and
+ * flush() waits until everything is on disk. A year of trading makes the file about 45 MB; writing it on
+ * the till's own thread would make every sale wait for the disk. */
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -55,7 +60,51 @@ class Db {
     this.sql.run('PRAGMA foreign_keys = ON');
     this.inTx = false;
     this.migrate();
+    if (opts && opts.background && this.file) {
+      this.bg = { delay: opts.saveDelayMs === undefined ? 150 : opts.saveDelayMs, timer: null, dirty: false, busy: null, seq: 0, waiting: {}, failures: 0, lastError: null };
+      const { Worker } = require('worker_threads');
+      this.bg.worker = new Worker(path.join(__dirname, 'saver.js'));
+      this.bg.worker.unref();
+      this.bg.worker.on('message', m => { const w = this.bg.waiting[m.id]; delete this.bg.waiting[m.id]; if (w) w(m); });
+      this.bg.worker.on('error', e => { this.bg.lastError = String(e && e.message || e); this.bg.worker = null; Object.values(this.bg.waiting).forEach(w => w({ ok: false, error: this.bg.lastError })); this.bg.waiting = {}; });
+    }
   }
+
+  /* After a change: write now (no background saver) or soon (background saver). */
+  changed() {
+    if (!this.bg) { this.persist(); return; }
+    this.bg.dirty = true;
+    if (!this.bg.timer && !this.bg.busy) this.bg.timer = setTimeout(() => { this.bg.timer = null; this.saveSoon(); }, this.bg.delay);
+  }
+  saveSoon() {
+    const bg = this.bg;
+    if (!bg || bg.busy || !bg.dirty || this.closed) return bg && bg.busy;
+    bg.dirty = false;
+    // A snapshot of this moment; changes made while it is being written are written next time.
+    let snap;
+    try { snap = this.sql.export(); this.sql.run('PRAGMA foreign_keys = ON'); } catch (e) { bg.dirty = true; bg.lastError = e.message; return null; }
+    const done = !bg.worker ? Promise.resolve({ ok: false, error: bg.lastError || 'saver stopped' }) : new Promise(res => {
+      const id = ++bg.seq; bg.waiting[id] = res;
+      bg.worker.postMessage({ id, file: this.file, key: this.key, bytes: snap }, [snap.buffer]);
+    });
+    bg.busy = done.then(r => {
+      bg.busy = null;
+      if (!r.ok) {
+        // Could not write (disk full, file locked, saver stopped): write on this thread instead, so nothing is lost.
+        bg.failures++; bg.lastError = r.error;
+        try { this.persist(); } catch (e) { bg.dirty = true; bg.lastError = e.message; console.error('[liquid] saving failed', e); }
+      }
+      if (bg.dirty && !this.closed) return this.saveSoon();
+    });
+    return bg.busy;
+  }
+  /* Resolves when every change so far is on disk. Call before closing, copying or replacing the file. */
+  async flush() {
+    if (!this.bg) return;
+    if (this.bg.timer) { clearTimeout(this.bg.timer); this.bg.timer = null; }
+    while (this.bg.busy || this.bg.dirty) { if (!this.bg.busy) this.saveSoon(); if (this.bg.busy) await this.bg.busy; else break; }
+  }
+  get pendingSave() { return !!(this.bg && (this.bg.dirty || this.bg.busy)); }
 
   migrate() {
     const { SCHEMA, SCHEMA_VERSION, MIGRATIONS } = this.schema;
@@ -106,7 +155,7 @@ class Db {
       try { this.sql.run('ROLLBACK'); } catch (_) { /* already rolled back */ }
       throw e;
     } finally { this.inTx = false; }
-    this.persist();
+    this.changed();
     return result;
   }
 
@@ -127,7 +176,16 @@ class Db {
   fileBytes() { const b = this.exportBytes(); return this.key ? seal(this.key, b) : b; }
   get encrypted() { return !!this.key; }
 
-  close() { this.sql.close(); }
+  /* Close only after flush() when a background saver is used; anything not yet written is written here. */
+  close() {
+    if (this.bg) {
+      if (this.bg.timer) { clearTimeout(this.bg.timer); this.bg.timer = null; }
+      if (this.bg.dirty && !this.bg.busy) { try { this.persist(); } catch (e) { console.error('[liquid] saving on close failed', e); } }
+      if (this.bg.worker && !this.bg.busy) this.bg.worker.terminate();
+    }
+    this.closed = true;
+    this.sql.close();
+  }
 }
 
 /* schema: { SCHEMA, SCHEMA_VERSION, MIGRATIONS }; defaults to the shop computer's schema. */

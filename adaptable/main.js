@@ -103,6 +103,7 @@ function createWindow() {
         const r = await win.webContents.executeJavaScript("(async () => JSON.stringify({ shell: typeof A === 'object', setup: !!document.querySelector('.wizard'), info: await A.call('deviceInfo') }))()");
         const o = JSON.parse(r);
         // Reports whether the data file on disk is encrypted (it starts with LQENC1) and whether it reopens with the stored key.
+        await db.flush();
         const f = path.join(dataDir(), 'adaptable.sqlite');
         const head = fs.existsSync(f) ? fs.readFileSync(f).subarray(0, 6).toString('latin1') : 'none';
         let reopen = 'skipped';
@@ -207,6 +208,7 @@ ipcMain.handle('restore-apply', async () => {
   const file = path.join(dataDir(), 'adaptable.sqlite');
   fs.mkdirSync(backupDir(), { recursive: true });
   const keep = path.join(backupDir(), 'before-restore-' + new Date().toISOString().replace(/[:.]/g, '-') + '.sqlite');
+  await db.flush();
   fs.writeFileSync(keep, db.fileBytes());
   const owner = api.service.userById(api.signedInUserId());
   db.close();
@@ -285,12 +287,19 @@ else if (cloudMode) {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
-    db = await openDb(path.join(dataDir(), 'adaptable.sqlite'), undefined, { key: dataKey() });
+    db = await openDb(path.join(dataDir(), 'adaptable.sqlite'), undefined, { key: dataKey(), background: true });
     if (db.encrypted) db.persist(); // an older unencrypted file is locked straight away
     api = createApi(db, { autoSync: !smokeFile, onEvents: notify });
     dailyBackup();
     setInterval(dailyBackup, 60 * 60 * 1000);
     createWindow();
   }).catch(startupFailed);
-  app.on('window-all-closed', () => { if (phone) phone.stop(); if (db) db.close(); app.quit(); });
+  // Everything is written to disk before Liquid closes, however it is closed.
+  let quitting = false;
+  app.on('before-quit', e => {
+    if (quitting || !db || !db.pendingSave) return;
+    e.preventDefault(); quitting = true;
+    db.flush().catch(err => logError('save on quit', err)).then(() => app.quit());
+  });
+  app.on('window-all-closed', async () => { if (phone) phone.stop(); if (db) { try { await db.flush(); } catch (e) { logError('save on close', e); } db.close(); db = null; } app.quit(); });
 }

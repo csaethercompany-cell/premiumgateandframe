@@ -335,11 +335,15 @@
       lines: sell.cart.map(l => ({ code: l.code, qty: l.qty, pack: l.pack || undefined, discount: l.discount || 0, batchId: l.batchId || undefined }))
     });
     if (!sale) { if (btn) btn.disabled = false; if (sell.mpesaReady) sell.unused = await A.call('mpesaUnused'); totals(); return; }
+    const sold = Array.from(new Set(sell.cart.map(c => c.code)));
     Object.assign(sell, { quoteId: '', quoteNumber: '', quoteUntil: '', cart: [], tendered: '', ref: '', customer: '', customerId: '', customerName: '', split: null, payment: 'cash', batches: {}, phone: '', mpesaManual: false, paid: null, waiting: null });
     const cn = A.$('#custName'); if (cn) cn.textContent = 'Add customer';
     if (A.motion) A.motion.success();
     showReceipt(sale, true);
-    sell.products = await A.call('listProducts', {});
+    // Only the products just sold are read again, so the till stays as quick after a year as on day one.
+    const fresh = await A.call('listProducts', { codes: sold });
+    const byCode = {}; fresh.forEach(p => { byCode[p.code] = p; });
+    sell.products = sell.products.map(p => byCode[p.code] || p);
     tiles(); cart();
   }
 
