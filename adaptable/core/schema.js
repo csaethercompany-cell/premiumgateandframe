@@ -11,7 +11,7 @@
  *    the cloud sync arrives in Phase 2. Human numbers (receipt numbers) are separate.
  *  - Money is whole cents. Quantities are REAL rounded to 3 decimals.
  */
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 
 const SCHEMA = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -338,7 +338,36 @@ WHEN OLD.status <> 'asked' AND (NEW.amount_cents IS NOT OLD.amount_cents OR NEW.
   OR (OLD.status = 'paid' AND NEW.status NOT IN ('paid','cancelled')) OR (OLD.status IN ('cancelled','declined') AND NEW.status IS NOT OLD.status))
 BEGIN SELECT RAISE(ABORT, 'Refused: a paid expense can never be changed, only cancelled'); END;
 `;
-const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 9: V9, 10: V10, 11: V11 };
+/* V12: job sites (PGF's own work, such as a gate fitted at Mwihoko). Stock is sent from a branch to a job and
+ * leftovers are brought back; what stays at the job is that job's cost, at the buying price of its batches.
+ * Expenses can name the job (labour, food, fare). Sent and brought-back records are never changed or deleted. */
+function V12(db) {
+  widenCheck(db, 'movements', "'transfer_return','import','return')", "'transfer_return','import','return','job_out','job_back')");
+  db.sql.exec(`
+CREATE TABLE jobs (
+  id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, name TEXT NOT NULL, branch_id TEXT NOT NULL REFERENCES branches(id),
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')), note TEXT,
+  opened_by TEXT, opened_at TEXT NOT NULL, closed_by TEXT, closed_at TEXT
+);
+CREATE TABLE job_moves (
+  id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, job_id TEXT NOT NULL REFERENCES jobs(id), at TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('out','back')), branch_id TEXT NOT NULL REFERENCES branches(id), user_id TEXT, note TEXT
+);
+CREATE INDEX job_moves_job ON job_moves(job_id);
+CREATE TABLE job_lines (
+  move_id TEXT NOT NULL REFERENCES job_moves(id), line_no INTEGER NOT NULL, product_code TEXT NOT NULL REFERENCES products(code),
+  qty REAL NOT NULL CHECK (qty > 0), cost_cents INTEGER NOT NULL,
+  PRIMARY KEY (move_id, line_no)
+);
+ALTER TABLE expenses ADD COLUMN job_id TEXT;
+CREATE TRIGGER guard_job_move_edit BEFORE UPDATE ON job_moves BEGIN SELECT RAISE(ABORT, 'Refused: stock sent to or brought back from a job can never be changed'); END;
+CREATE TRIGGER guard_job_move_delete BEFORE DELETE ON job_moves BEGIN SELECT RAISE(ABORT, 'Refused: stock sent to or brought back from a job can never be deleted'); END;
+CREATE TRIGGER guard_job_line_edit BEFORE UPDATE ON job_lines BEGIN SELECT RAISE(ABORT, 'Refused: a job line can never be changed'); END;
+CREATE TRIGGER guard_job_line_delete BEFORE DELETE ON job_lines BEGIN SELECT RAISE(ABORT, 'Refused: a job line can never be deleted'); END;
+CREATE TRIGGER guard_job_delete BEFORE DELETE ON jobs BEGIN SELECT RAISE(ABORT, 'Refused: a job can never be deleted, only closed'); END;
+`);
+}
+const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 9: V9, 10: V10, 11: V11, 12: V12 };
 
 /* Runs after every open: (re)creates the triggers that record changes for the cloud. */
 function prepare(db) { require('./sync').installTriggers(db); }

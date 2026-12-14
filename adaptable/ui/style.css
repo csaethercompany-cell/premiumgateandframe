@@ -940,3 +940,11 @@ html[data-mode="executive"][data-side="dark"] .side .nav.on, html[data-mode="exe
 .cart .head .btn { white-space: nowrap; }
 .pin-form input#pinIn:placeholder-shown { letter-spacing: normal; font-size: 15px; }
 .hd-c { display: flex; align-items: center; gap: 8px; margin: 6px 0; } .pal-note { padding: 4px 12px 6px; }
+
+/* Jobs (0.20) */
+.job-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.job-card { text-align: left; display: block; width: 100%; cursor: pointer; border: 1px solid transparent; font: inherit; color: inherit; }
+.job-card:hover { border-color: var(--line); }
+.job-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.job-sum { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+.job-sum > span { display: flex; flex-direction: column; gap: 2px; }

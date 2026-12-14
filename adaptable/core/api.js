@@ -88,6 +88,12 @@ const SIGNED_IN = {
   expenseSummary: (s, a, x) => s.expenseSummary(a, x),
   expensesWaiting: (s, a) => (['owner', 'admin', 'accountant'].indexOf(a.role) >= 0 ? s.expensesWaiting() : 0),
   daySheet: (s, a, x) => s.daySheet(a, x),
+  openJob: (s, a, x) => s.openJob(a, x || {}),
+  sendToJob: (s, a, x) => s.sendToJob(a, x || {}),
+  bringBackFromJob: (s, a, x) => s.bringBackFromJob(a, x || {}),
+  closeJob: (s, a, x) => s.closeJob(a, x || {}),
+  listJobs: (s, a, x) => s.listJobs(a, x || {}),
+  getJob: (s, a, x) => s.getJob(a, x && x.id),
   /* A problem someone reported from the Help desk is kept in the activity record, so the owner can see it too. */
   reportProblem: (s, a, x) => { const t = String((x && x.text) || '').trim().slice(0, 1000); if (!t) throw new s.UserError('Write what went wrong.'); s.auditNote(a, 'support.problem', null, { text: t, screen: String((x && x.screen) || '').slice(0, 40) }); return true; },
   stockValuation: s => s.stockValuation(),

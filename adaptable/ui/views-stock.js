@@ -1,7 +1,7 @@
 /* Stock, products, deliveries, transfers and approvals. */
 (function () {
   const A = window.A;
-  const KIND = { opening: 'Opening stock', receive: 'Delivery', sale: 'Sale', void: 'Sale voided', adjust: 'Stock count', transfer_out: 'Sent to branch', transfer_in: 'Received from branch', transfer_return: 'Returned (missing in transfer)', import: 'Imported' };
+  const KIND = { opening: 'Opening stock', receive: 'Delivery', sale: 'Sale', void: 'Sale voided', adjust: 'Stock count', transfer_out: 'Sent to branch', transfer_in: 'Received from branch', transfer_return: 'Returned (missing in transfer)', import: 'Imported', return: 'Returned by customer', job_out: 'Sent to a job', job_back: 'Back from a job' };
 
   function pill(q, p) {
     if (q <= 0) return '<span class="pill out">' + A.qty(q) + '</span>';
@@ -424,6 +424,90 @@
     });
     resolve('data-ret', 'return'); resolve('data-wo', 'write_off');
   };
+
+  /* ================= JOBS =================
+   * Work the business does itself: a gate fitted at a site, a production run, an event. Stock is sent to the
+   * job and leftovers come back; what stays is the job's materials cost. Costs that name the job are added. */
+  A.views.jobs = async function (el) {
+    const jobs = await A.call('listJobs', {});
+    const open = jobs.filter(j => j.status === 'open'), closed = jobs.filter(j => j.status !== 'open');
+    const card = j => '<button class="job-card card" data-job="' + j.id + '"><div class="row"><b class="grow">' + A.esc(j.name) + '</b><span class="pill ' + (j.status === 'open' ? 'info' : '') + '">' + (j.status === 'open' ? 'Open' : 'Closed') + '</span></div>' +
+      '<div class="small muted">' + A.esc(j.number) + ' · from ' + A.esc(j.branch) + ' · opened ' + A.date(j.openedAt) + '</div>' +
+      '<div class="job-sum"><span><span class="small muted">Materials</span><b>' + A.money(j.materialsCents) + '</b></span><span><span class="small muted">Other costs</span><b>' + A.money(j.expensesCents) + '</b></span><span><span class="small muted">Job cost</span><b>' + A.money(j.totalCents) + '</b></span></div></button>';
+    el.innerHTML = '<div class="row" style="margin-bottom:14px"><p class="muted grow" style="margin:0">A job is work you do yourselves, such as fitting a gate at a site. Send it stock, bring back what is left, and add its labour, food and transport. Liquid shows what the job really cost.</p>' +
+      '<button class="btn primary" id="newjob">' + A.icon('plus') + ' New job</button></div>' +
+      (open.length ? '<div class="job-grid">' + open.map(card).join('') + '</div>' : '<div class="card empty">No open jobs. Press New job when work starts at a site.</div>') +
+      (closed.length ? '<h3 style="margin-top:20px">Closed jobs</h3><div class="job-grid">' + closed.map(card).join('') + '</div>' : '');
+    A.$('#newjob').onclick = () => {
+      const m = A.modal('<div class="mh"><h2>New job</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
+        '<label class="field"><span>Name of the job</span><input id="jname" type="text" placeholder="e.g. Mwihoko gate" autofocus></label>' +
+        '<label class="field"><span>Stock comes from</span><select id="jbr">' + A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === A.branchId() ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('') + '</select></label>' +
+        '<label class="field"><span>Note (optional)</span><input id="jnote" type="text" placeholder="e.g. Sliding gate for the Kamau house"></label>' +
+        '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="jgo">Open job</button></div>');
+      A.$$('[data-close]', m).forEach(x => x.onclick = A.closeModal);
+      A.$('#jgo', m).onclick = async () => {
+        const r = await A.try('openJob', { name: A.$('#jname', m).value, branchId: A.$('#jbr', m).value, note: A.$('#jnote', m).value });
+        if (r) { A.closeModal(); A.toast('Job ' + r.number + ' opened.', 'ok'); jobPage(el, r.id); }
+      };
+    };
+    A.$$('[data-job]').forEach(b => b.onclick = () => jobPage(el, b.dataset.job));
+  };
+  async function jobPage(el, id) {
+    const [j, products] = [await A.call('getJob', { id }), await A.call('listProducts', {})];
+    const live = j.status === 'open';
+    const KIND = { out: 'Sent to the job', back: 'Brought back' };
+    el.innerHTML = '<div class="row" style="margin-bottom:12px"><button class="btn ghost" id="jback">' + A.icon('back', 18) + ' All jobs</button><div class="grow"></div>' +
+      (live ? '<button class="btn" id="jcost">' + A.icon('wallet', 18) + ' Add a cost</button><button class="btn" id="jret">Bring back leftovers</button><button class="btn primary" id="jsend">' + A.icon('box', 18) + ' Send stock</button>' : '') + '</div>' +
+      '<div class="card"><div class="row"><h2 class="grow" style="margin:0">' + A.esc(j.name) + '</h2><span class="pill ' + (live ? 'info' : '') + '">' + (live ? 'Open' : 'Closed ' + A.date(j.closedAt)) + '</span></div>' +
+      '<p class="small muted" style="margin:4px 0 14px">' + A.esc(j.number) + ' · stock from ' + A.esc(j.branch) + ' · opened ' + A.date(j.openedAt) + (j.note ? ' · ' + A.esc(j.note) : '') + '</p>' +
+      '<div class="kpis"><div class="kpi"><div class="l">Materials used</div><div class="v">' + A.money(j.materialsCents) + '</div></div><div class="kpi"><div class="l">Labour, food, transport</div><div class="v">' + A.money(j.expensesCents) + '</div></div>' +
+      '<div class="kpi"><div class="l">Job cost so far</div><div class="v">' + A.money(j.totalCents) + '</div></div></div></div>' +
+      '<div class="cols-2" style="margin-top:14px"><div class="card"><h3>Materials</h3><table class="t"><tr><th>Product</th><th class="num">Sent</th><th class="num">Back</th><th class="num">Used</th><th class="num">Cost</th></tr>' +
+      (j.materials.map(x => '<tr><td>' + A.esc(x.name) + '</td><td class="num">' + A.qty(x.sent) + '</td><td class="num">' + A.qty(x.back) + '</td><td class="num"><b>' + A.qty(x.used) + '</b> ' + A.esc(x.unit) + '</td><td class="num">' + A.money(x.costCents) + '</td></tr>').join('') ||
+        '<tr><td colspan="5" class="empty">Nothing sent yet.</td></tr>') + '</table><p class="small muted">Cost is the buying price of the deliveries the stock came from. Leftovers go back to the same deliveries.</p></div>' +
+      '<div class="card"><h3>Other costs</h3><table class="t">' + (j.expenses.map(e => '<tr><td>' + A.esc(e.category) + (e.payee ? '<div class="small muted">' + A.esc(e.payee) + '</div>' : '') + '</td><td class="small">' + A.date(e.at) + (e.status === 'asked' ? ' <span class="pill low">Not paid yet</span>' : '') + '</td><td class="num">' + A.money(e.amount_cents) + '</td></tr>').join('') ||
+        '<tr><td class="empty">No costs yet. Labour, food and fare paid for this job go here.</td></tr>') + '</table></div></div>' +
+      '<div class="card" style="margin-top:14px"><h3>What moved</h3><table class="t"><tr><th>No.</th><th>When</th><th>What</th><th>By</th><th class="num">Value</th></tr>' +
+      (j.moves.map(x => '<tr><td>' + A.esc(x.number) + '</td><td class="small">' + A.time(x.at) + '</td><td>' + KIND[x.kind] + ' <span class="small muted">(' + x.lines + ' product' + (x.lines === 1 ? '' : 's') + ')</span></td><td class="small">' + A.esc(x.user || '') + '</td><td class="num ' + (x.kind === 'back' ? 'change-pos' : '') + '">' + (x.kind === 'back' ? '-' : '') + A.money(x.cost_cents) + '</td></tr>').join('') ||
+        '<tr><td colspan="5" class="empty">Nothing yet.</td></tr>') + '</table>' +
+      (live ? '<div class="row end" style="margin-top:10px"><button class="btn danger" id="jclose">Close this job</button></div>' : '') + '</div>';
+    A.$('#jback').onclick = () => A.go('jobs');
+    if (!live) return;
+    const again = () => jobPage(el, j.id);
+    A.$('#jsend').onclick = () => {
+      const ed = lineEditor(products, [{ label: 'At ' + A.esc(j.branch), show: p => A.qty(p.stock[j.branchId] || 0) }, { label: 'Send', key: 'qty' }]);
+      const m = A.modal('<div class="mh"><h2>Send stock to ' + A.esc(j.name) + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' + ed.html +
+        '<label class="field" style="margin-top:12px"><span>Note (optional)</span><input id="jn" type="text" placeholder="e.g. Picked up by Alex"></label>' +
+        '<p class="small muted">The stock leaves ' + A.esc(j.branch) + ' now, oldest deliveries first, and counts as this job\'s cost until it comes back.</p>' +
+        '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>Send</button></div>', { wide: true });
+      ed.mount(m);
+      A.$$('[data-close]', m).forEach(x => x.onclick = A.closeModal);
+      m.querySelector('[data-go]').onclick = async () => {
+        const r = await A.try('sendToJob', { jobId: j.id, note: A.$('#jn', m).value, lines: ed.lines.filter(l => A.num(l.qty) > 0).map(l => ({ code: l.code, qty: A.num(l.qty) })) });
+        if (r) { A.closeModal(); A.toast('Sent: ' + A.money(r.costCents) + ' of stock.', 'ok'); if (A.motion) A.motion.success(); again(); }
+      };
+    };
+    A.$('#jret').onclick = () => {
+      const left = j.materials.filter(x => x.used > 0);
+      if (!left.length) { A.toast('Nothing from this job is waiting to come back.', 'info'); return; }
+      const m = A.modal('<div class="mh"><h2>Bring back leftovers</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
+        '<p class="muted">Type what came back to ' + A.esc(j.branch) + '. Leave the rest empty.</p><table class="t"><tr><th>Product</th><th class="num">At the job</th><th class="num">Came back</th></tr>' +
+        left.map(x => '<tr><td>' + A.esc(x.name) + '</td><td class="num">' + A.qty(x.used) + ' ' + A.esc(x.unit) + '</td><td class="num"><input data-b="' + A.esc(x.code) + '" inputmode="decimal" style="width:90px;text-align:right" placeholder="0"></td></tr>').join('') + '</table>' +
+        '<div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>Put back on the shelf</button></div>', { wide: true });
+      A.$$('[data-close]', m).forEach(x => x.onclick = A.closeModal);
+      m.querySelector('[data-go]').onclick = async () => {
+        const lines = A.$$('[data-b]', m).filter(i => A.num(i.value) > 0).map(i => ({ code: i.dataset.b, qty: A.num(i.value) }));
+        if (!lines.length) { A.toast('Type how many came back.', 'err'); return; }
+        const r = await A.try('bringBackFromJob', { jobId: j.id, lines });
+        if (r) { A.closeModal(); A.toast('Back on the shelf: ' + A.money(r.costCents) + '.', 'ok'); again(); }
+      };
+    };
+    A.$('#jcost').onclick = () => A.recordExpense ? A.recordExpense({ site: j.name, category: 'Casual labour', after: again }) : A.go('expenses');
+    A.$('#jclose').onclick = async () => {
+      if (!await A.confirm('Close ' + j.name + '?', 'Anything still at the job counts as used. Nothing more can be sent or brought back, and the job keeps its full history.', 'Close job')) { again(); return; }
+      if (await A.try('closeJob', { jobId: j.id }) !== null) { A.toast('Job closed.', 'ok'); again(); }
+    };
+  }
 
   /* ================= APPROVALS ================= */
   A.describeRequest = function (r) {

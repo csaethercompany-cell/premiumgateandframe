@@ -17,6 +17,8 @@
     A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === sel ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('');
   const howText = e => e.method ? HOW[e.method] + (e.ref ? ' ' + e.ref : '') : '';
 
+  /* Record a cost from another screen (a job's page), with the site filled in. */
+  A.recordExpense = opts => recordModal(null, opts);
   A.views.expenses = async function (el) {
     const u = A.state.user, mgr = A.isManager(u);
     if (A.state.settings.expenses && A.state.settings.expenses.on === false) {
@@ -121,18 +123,19 @@
   }
 
   /* Record a payment, or pay one that someone asked for. */
-  function recordModal(asked) {
+  function recordModal(asked, opts) {
+    const o = opts || {};
     const sites = [];
     const m = A.modal('<div class="mh"><h2>' + (asked ? 'Pay ' + A.esc(asked.number || '') : 'Record an expense') + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
       (asked ? '<p class="muted">' + A.esc(asked.asked_by_name || '') + ' asked for ' + A.esc(asked.category) + (asked.payee ? ', to ' + A.esc(asked.payee) : '') + (asked.note ? ': ' + A.esc(asked.note) : '') + '</p>' : '') +
-      '<div class="cols-2"><label class="field"><span>Category</span><select id="xcat"' + (asked ? ' disabled' : '') + '>' + cats().concat(asked && cats().indexOf(asked.category) < 0 ? [asked.category] : []).map(c => '<option' + (asked && c === asked.category ? ' selected' : '') + '>' + A.esc(c) + '</option>').join('') + '</select></label>' +
+      '<div class="cols-2"><label class="field"><span>Category</span><select id="xcat"' + (asked ? ' disabled' : '') + '>' + cats().concat(asked && cats().indexOf(asked.category) < 0 ? [asked.category] : []).map(c => '<option' + ((asked && c === asked.category) || (!asked && o.category && c === o.category) ? ' selected' : '') + '>' + A.esc(c) + '</option>').join('') + '</select></label>' +
       '<label class="field"><span>Amount KSh</span><input id="xamt" inputmode="decimal" value="' + (asked ? asked.amount_cents / 100 : '') + '"></label></div>' +
       '<div class="field pay"><span>How was it paid?</span><div class="seg" id="xhow">' + Object.keys(HOW).map((k, i) => '<button data-h="' + k + '"' + (i === 0 ? ' class="on"' : '') + '>' + HOW[k] + '</button>').join('') + '</div></div>' +
       '<div class="cols-2"><label class="field" data-ref><span>M-Pesa or bank code</span><input id="xref" type="text" placeholder="e.g. UGAREB5B8K" autocapitalize="characters"></label>' +
       '<label class="field" data-date' + (asked ? ' style="display:none"' : '') + '><span>Date paid</span><input id="xdate" type="date" value="' + todayLocal() + '" max="' + todayLocal() + '"></label></div>' +
       '<div class="cols-2"><label class="field"><span>Branch</span><select id="xbr">' + branchOpts(asked ? asked.branch_id : A.branchId(), true) + '</select></label>' +
       (asked ? '' : '<label class="field"><span>Paid to (optional)</span><input id="xpayee" type="text" placeholder="Name or till number"></label>') + '</div>' +
-      (asked ? '' : '<div class="cols-2"><label class="field"><span>Site or job (optional)</span><input id="xsite" type="text" list="xsites" placeholder="e.g. Mwihoko"></label><label class="field"><span>Note (optional)</span><input id="xnote" type="text"></label></div><datalist id="xsites"></datalist>') +
+      (asked ? '' : '<div class="cols-2"><label class="field"><span>Site or job (optional)</span><input id="xsite" type="text" list="xsites" placeholder="e.g. Mwihoko" value="' + A.esc(o.site || '') + '"></label><label class="field"><span>Note (optional)</span><input id="xnote" type="text"></label></div><datalist id="xsites"></datalist>') +
       '<p class="small muted" id="xdrawer" style="display:none">Cash from the drawer is taken now, at this computer\'s branch, and comes off the open shift\'s expected cash so the Z report still balances.</p>' +
       '<div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="xsave">' + (asked ? 'Mark as paid' : 'Save expense') + '</button></div>');
     A.$$('[data-close]', m).forEach(x => x.onclick = A.closeModal);
@@ -147,7 +150,8 @@
       if (drawer) A.$('#xbr', m).value = A.branchId();
     });
     // Sites used before, so "Mwihoko" is typed the same way every time.
-    if (!asked) A.call('expenseSummary', {}).then(t => { t.bySite.forEach(x => { if (x.k && sites.indexOf(x.k) < 0) sites.push(x.k); }); const dl = A.$('#xsites', m); if (dl) dl.innerHTML = sites.map(x => '<option value="' + A.esc(x) + '">').join(''); }).catch(() => {});
+    // Open jobs come first: typing a job's name links the cost to that job.
+    if (!asked) Promise.all([A.call('listJobs', { status: 'open' }).catch(() => []), A.call('expenseSummary', {})]).then(([jobs, t]) => { jobs.forEach(j => sites.push(j.name)); t.bySite.forEach(x => { if (x.k && sites.indexOf(x.k) < 0) sites.push(x.k); }); const dl = A.$('#xsites', m); if (dl) dl.innerHTML = sites.map(x => '<option value="' + A.esc(x) + '">').join(''); }).catch(() => {});
     A.$('#xsave', m).onclick = async () => {
       const ref = how === 'mpesa' || how === 'bank' || how === 'cheque' ? A.$('#xref', m).value : '';
       const r = asked
@@ -155,7 +159,7 @@
         : await A.try('addExpense', { category: A.$('#xcat', m).value, amount: A.$('#xamt', m).value, method: how, ref, date: A.$('#xdate', m).value, branchId: A.$('#xbr', m).value || null,
           payee: A.$('#xpayee', m).value, site: A.$('#xsite', m).value, note: A.$('#xnote', m).value });
       if (r === null) return;
-      A.closeModal(); A.toast(asked ? 'Paid.' : 'Expense saved.', 'ok'); refreshWaiting(); A.go('expenses');
+      A.closeModal(); A.toast(asked ? 'Paid.' : 'Expense saved.', 'ok'); refreshWaiting(); if (o.after) o.after(); else A.go('expenses');
     };
   }
 

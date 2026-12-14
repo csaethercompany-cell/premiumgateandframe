@@ -75,7 +75,7 @@ function timed(name, fn) {
   const tryDo = (what, fn) => { try { return timed(what, fn); } catch (e) { refuse(what, e); return null; } };
   const recent = { [A]: [], [B]: [] };
   const monthly = [];
-  let daysTaken = 0, daysGoods = 0;
+  let daysTaken = 0, daysGoods = 0, job = null;
 
   for (let day = 0; day < DAYS; day++) {
     const date = new Date(Date.parse('2026-01-01T00:00:00Z') + day * 86400000), dow = date.getUTCDay(), month = date.getUTCMonth();
@@ -131,6 +131,19 @@ function timed(name, fn) {
       const lines = low.map(p => ({ code: p.code, qty: Math.round(40 + p.popular * 120 + int(0, 20)), unitCost: Math.round(p.cost * (0.95 + R() * 0.12) * 100) / 100 }));
       if (tryDo('receiveGoods', () => s.receiveGoods(owner, { branchId: br, supplier: pick(suppliers), onCredit: R() < 0.4, lines }))) stats.deliveries++;
     }
+    // A job site each month from Kamakis: tubes, rods and fittings go out twice a week, labour is paid, leftovers come back at month end.
+    if (date.getUTCDate() === 2) { const j = tryDo('openJob', () => s.openJob(owner, { name: 'Site ' + (month + 1), branchId: A })); if (j) { stats.jobs = (stats.jobs || 0) + 1; job = j; } }
+    if (job && (dow === 2 || dow === 4)) {
+      const lines = []; for (let k = 0; k < 3; k++) { const p = weighted(); if (!lines.some(l => l.code === p.code) && s.onHand(p.code, A) > 5) lines.push({ code: p.code, qty: int(1, 5) }); }
+      if (lines.length) tryDo('sendToJob', () => s.sendToJob(owner, { jobId: job.id, lines }));
+      tryDo('addExpense', () => s.addExpense(owner, { amount: 1500, category: 'Labour', branchId: A, method: 'mpesa', ref: 'JB' + day + int(10000, 99999), jobId: job.id }));
+    }
+    if (job && date.getUTCDate() === 27) {
+      const d = s.getJob(owner, job.id);
+      const back = d.materials.filter(m => m.used > 1).slice(0, 4).map(m => ({ code: m.code, qty: Math.floor(m.used / 2) }));
+      if (back.length) tryDo('bringBackFromJob', () => s.bringBackFromJob(owner, { jobId: job.id, lines: back }));
+      tryDo('closeJob', () => s.closeJob(owner, { jobId: job.id })); job = null;
+    }
     // Monthly: count 20 products, move goods to the other branch, collect from credit customers, pay suppliers.
     if (date.getUTCDate() === 28) {
       for (const br of [A, B]) {
@@ -165,7 +178,7 @@ function timed(name, fn) {
   const bytes = db.exportBytes().length;
   const out = {
     days: DAYS, stats, numberCheck: chk.ok ? 'ok' : chk.problems.slice(0, 10),
-    profitAndLoss: { sales: pl.sales, revenue: pl.revenueCents / 100, cost: pl.costCents / 100, gross: pl.grossProfitCents / 100, expenses: pl.expensesCents / 100, lost: pl.stockLostCents / 100, found: pl.stockFoundCents / 100, net: pl.netProfitCents / 100 },
+    profitAndLoss: { sales: pl.sales, revenue: pl.revenueCents / 100, cost: pl.costCents / 100, gross: pl.grossProfitCents / 100, expenses: pl.expensesCents / 100, lost: pl.stockLostCents / 100, found: pl.stockFoundCents / 100, jobMaterials: pl.jobMaterialsCents / 100, net: pl.netProfitCents / 100 },
     salesBookMatches: bk.totals.totalCents === pl.revenueCents && bk.totals.costCents === pl.costCents && bk.totals.vatCents === pl.vatCents,
     negativeStock: neg.length, databaseMB: +(bytes / 1048576).toFixed(1),
     timingsMs: Object.fromEntries(Object.entries(timings).map(([k, v]) => [k, { n: v.n, avg: +(v.total / v.n).toFixed(2), max: +v.max.toFixed(1) }])),

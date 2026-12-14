@@ -737,7 +737,7 @@ function createService(db, opts) {
 
   /* ---------- the full story of one product: every movement, who, when, before and after ---------- */
   const KIND_NAME = { opening: 'Opening stock', receive: 'Delivery received', sale: 'Sold', void: 'Sale voided, stock back', adjust: 'Stock count', transfer_out: 'Sent to another branch',
-    transfer_in: 'Received from another branch', transfer_return: 'Missing transfer stock put back', import: 'Imported', return: 'Returned by customer' };
+    transfer_in: 'Received from another branch', transfer_return: 'Missing transfer stock put back', import: 'Imported', return: 'Returned by customer', job_out: 'Sent to a job', job_back: 'Brought back from a job' };
   function productHistory(code, opts) {
     const p = productRow(code);
     const o = opts || {};
@@ -833,6 +833,14 @@ function createService(db, opts) {
       JOIN (SELECT transfer_id, ROUND(SUM(COALESCE(qty_received,0)),3) AS got FROM transfer_lines GROUP BY transfer_id) x ON x.transfer_id=t.id
       LEFT JOIN (SELECT ref_id, ROUND(SUM(qty),3) AS q FROM movements WHERE ref_type='transfer' AND kind='transfer_in' GROUP BY ref_id) m ON m.ref_id=t.id
       WHERE t.status<>'in_transit' AND ABS(x.got - COALESCE(m.q,0)) > ${EPS} LIMIT 20`));
+    add('Job lines and stock moved differ', db.all(`SELECT jm.number, jl.product_code, jl.qty, COALESCE(m.q,0) AS moved FROM job_lines jl JOIN job_moves jm ON jm.id=jl.move_id
+      LEFT JOIN (SELECT ref_id, product_code, ROUND(SUM(ABS(qty)),3) AS q, COUNT(DISTINCT kind) AS k, MIN(kind) AS kind FROM movements WHERE ref_type='job' GROUP BY ref_id, product_code) m ON m.ref_id=jm.id AND m.product_code=jl.product_code
+      WHERE ABS(jl.qty - COALESCE(m.q,0)) > ${EPS} OR m.k <> 1 OR m.kind <> CASE jm.kind WHEN 'out' THEN 'job_out' ELSE 'job_back' END LIMIT 20`));
+    add('More brought back from a job than was sent', db.all(`SELECT jm.job_id, m.batch_id, ROUND(SUM(m.qty),3) AS net FROM movements m JOIN job_moves jm ON jm.id=m.ref_id
+      WHERE m.ref_type='job' GROUP BY jm.job_id, m.batch_id HAVING SUM(m.qty) > ${EPS} LIMIT 20`));
+    add('Job cost and batch values differ', db.all(`SELECT jm.number, jl.product_code, jl.cost_cents, x.c FROM job_lines jl JOIN job_moves jm ON jm.id=jl.move_id
+      JOIN (SELECT m.ref_id, m.product_code, SUM(ABS(m.qty) * b.unit_cost_cents) AS c, COUNT(*) AS n FROM movements m JOIN batches b ON b.id=m.batch_id WHERE m.ref_type='job' GROUP BY m.ref_id, m.product_code) x
+      ON x.ref_id=jm.id AND x.product_code=jl.product_code WHERE ABS(jl.cost_cents - x.c) > x.n * 0.5 + 0.001 LIMIT 20`));
     const counts = db.get('SELECT (SELECT COUNT(*) FROM movements) AS movements, (SELECT COUNT(*) FROM sales) AS sales, (SELECT COUNT(*) FROM products) AS products');
     return { ok: problems.length === 0, problems, checkedAt: now(), counts };
   }
@@ -1529,11 +1537,12 @@ function createService(db, opts) {
       if (d > td) fail('The date cannot be in the future.');
       if (d < td) at = new Date(d + 'T12:00:00').toISOString();
     }
+    const job = expenseJob(x);
     return db.tx(() => {
       refTaken(how.ref);
       const id = uuid(), number = nextNumber('expenses', devicePrefix() + 'EXP-');
-      db.run(`INSERT INTO expenses(id, number, at, branch_id, category, amount_cents, note, user_id, status, method, ref, payee, site)
-        VALUES (?,?,?,?,?,?,?,?,'paid',?,?,?,?)`, [id, number, at, branchId, t.category, amount, t.note, actor.id, how.method, how.ref, t.payee, t.site]);
+      db.run(`INSERT INTO expenses(id, number, at, branch_id, category, amount_cents, note, user_id, status, method, ref, payee, site, job_id)
+        VALUES (?,?,?,?,?,?,?,?,'paid',?,?,?,?,?)`, [id, number, at, branchId, t.category, amount, t.note, actor.id, how.method, how.ref, t.payee, job ? job.name : t.site, job ? job.id : null]);
       audit(actor, 'expense.add', id, { number, amount, category: t.category, method: how.method, ref: how.ref });
       return id;
     });
@@ -1544,10 +1553,11 @@ function createService(db, opts) {
     expensesOn();
     const x = input || {};
     const amount = expenseAmount(x.amount), t = expenseText(x), branchId = expenseBranch(x.branchId);
+    const job = expenseJob(x);
     return db.tx(() => {
       const id = uuid(), number = nextNumber('expenses', devicePrefix() + 'EXP-'), at = now();
-      db.run(`INSERT INTO expenses(id, number, at, branch_id, category, amount_cents, note, user_id, status, payee, site, asked_by, asked_at)
-        VALUES (?,?,?,?,?,?,?,?,'asked',?,?,?,?)`, [id, number, at, branchId, t.category, amount, t.note, actor.id, t.payee, t.site, actor.id, at]);
+      db.run(`INSERT INTO expenses(id, number, at, branch_id, category, amount_cents, note, user_id, status, payee, site, asked_by, asked_at, job_id)
+        VALUES (?,?,?,?,?,?,?,?,'asked',?,?,?,?,?)`, [id, number, at, branchId, t.category, amount, t.note, actor.id, t.payee, job ? job.name : t.site, actor.id, at, job ? job.id : null]);
       audit(actor, 'expense.ask', id, { number, amount, category: t.category });
       return id;
     });
@@ -1716,9 +1726,152 @@ function createService(db, opts) {
     if (f.to) { ww.push('tl.shortfall_decided_at<?'); wa.push(f.to); }
     db.all('SELECT tl.qty_sent, tl.qty_received, b.unit_cost_cents FROM transfer_lines tl JOIN transfers t ON t.id=tl.transfer_id JOIN batches b ON b.id=tl.source_batch_id WHERE ' + ww.join(' AND '), wa)
       .forEach(l => { lost += M.lineCents(l.unit_cost_cents, round3(l.qty_sent - l.qty_received)); });
+    // Materials used on PGF's own jobs: sent less brought back, at buying price, on the day each moved.
+    const jw = [], ja = [];
+    if (f.branchId) { jw.push('jm.branch_id=?'); ja.push(f.branchId); }
+    if (f.from) { jw.push('jm.at>=?'); ja.push(f.from); }
+    if (f.to) { jw.push('jm.at<?'); ja.push(f.to); }
+    const jobMaterials = db.get("SELECT COALESCE(SUM(CASE WHEN jm.kind='out' THEN jl.cost_cents ELSE -jl.cost_cents END),0) AS c FROM job_lines jl JOIN job_moves jm ON jm.id=jl.move_id" + (jw.length ? ' WHERE ' + jw.join(' AND ') : ''), ja).c;
     return { sales: t.sales, revenueCents: revenue, vatCents: vat, netSalesCents: netSales, costCents: cost, grossProfitCents: gross,
-      discountCents: t.discounts, expensesCents: expenses, stockLostCents: lost, stockFoundCents: found,
-      netProfitCents: gross - expenses - lost + found, returns: ret.n, returnsCents: ret.refund };
+      discountCents: t.discounts, expensesCents: expenses, stockLostCents: lost, stockFoundCents: found, jobMaterialsCents: jobMaterials,
+      netProfitCents: gross - expenses - lost + found - jobMaterials, returns: ret.n, returnsCents: ret.refund };
+  }
+
+  /* ---------- job sites: PGF's own work ----------
+   * A job (a gate fitted at Mwihoko) takes stock from one branch. What is sent leaves the shelf at the buying
+   * price of its batches, oldest first like a sale. Leftovers brought back go into the very batches the job
+   * took them from, newest first, so the cost taken off the job is exactly the value back on the shelf.
+   * What stays at the job is its materials cost; expenses that name the job (labour, food, fare) are added. */
+  function jobRow(id) { const j = db.get('SELECT * FROM jobs WHERE id=? OR number=?', [id, id]); if (!j) fail('Unknown job.'); return j; }
+  function openJob(actor, input) {
+    need(actor, MANAGERS, 'open a job');
+    const x = input || {};
+    const name = clean(x.name, 80);
+    if (!name) fail('Give the job a name, for example "Mwihoko gate".');
+    const b = branchRow(x.branchId);
+    if (db.get("SELECT 1 AS x FROM jobs WHERE status='open' AND name=? COLLATE NOCASE", [name])) fail('An open job is already called "' + name + '".');
+    return db.tx(() => {
+      const id = uuid(), number = nextNumber('jobs', devicePrefix() + 'JOB-');
+      db.run('INSERT INTO jobs(id, number, name, branch_id, status, note, opened_by, opened_at) VALUES (?,?,?,?,?,?,?,?)', [id, number, name, b.id, 'open', clean(x.note, 200) || null, actor.id, now()]);
+      audit(actor, 'job.open', id, { number, name, branch: b.name });
+      return { id, number };
+    });
+  }
+  function jobLines(input, label) {
+    const lines = (input || []).filter(l => l && String(l.code || '').trim() && String(l.qty == null ? '' : l.qty).trim() !== '');
+    if (!lines.length) fail('Add at least one product ' + label + '.');
+    const seen = {};
+    return lines.map(l => {
+      const p = productRow(String(l.code).trim());
+      const qty = positiveQty(l.qty, 'Quantity of ' + p.name);
+      if (seen[p.code]) fail(p.name + ' is on the list twice.');
+      seen[p.code] = true;
+      return { p, qty };
+    });
+  }
+  function sendToJob(actor, input) {
+    need(actor, MANAGERS, 'send stock to a job');
+    const x = input || {}, j = jobRow(x.jobId);
+    if (j.status !== 'open') fail('This job is closed.');
+    mustOwn(j.branch_id);
+    const lines = jobLines(x.lines, 'to send');
+    return db.tx(() => {
+      const id = uuid(), number = nextNumber('job_moves', devicePrefix() + 'JS-'), at = now();
+      db.run('INSERT INTO job_moves(id, number, job_id, at, kind, branch_id, user_id, note) VALUES (?,?,?,?,?,?,?,?)', [id, number, j.id, at, 'out', j.branch_id, actor.id, clean(x.note, 200) || null]);
+      let total = 0;
+      lines.forEach((l, i) => {
+        const parts = allocate(l.p.code, j.branch_id, l.qty, null, 'job');
+        let cost = 0;
+        parts.forEach(pt => {
+          addMovement({ at, branch_id: j.branch_id, product_code: l.p.code, batch_id: pt.batch_id, qty: -pt.qty, kind: 'job_out', ref_type: 'job', ref_id: id, user_id: actor.id });
+          cost += M.lineCents(pt.unit_cost_cents, pt.qty);
+        });
+        db.run('INSERT INTO job_lines(move_id, line_no, product_code, qty, cost_cents) VALUES (?,?,?,?,?)', [id, i + 1, l.p.code, round3(l.qty), cost]);
+        total += cost;
+      });
+      audit(actor, 'job.send', j.id, { number, job: j.number, lines: lines.map(l => ({ code: l.p.code, qty: l.qty })), costCents: total });
+      return { id, number, costCents: total };
+    });
+  }
+  /* What of each product is still at the job, per batch, newest sent first. */
+  function jobOut(jobId, code) {
+    return db.all(`SELECT m.batch_id, b.unit_cost_cents, ROUND(-SUM(m.qty),3) AS out, MAX(m.seq) AS last FROM movements m
+      JOIN job_moves jm ON jm.id=m.ref_id JOIN batches b ON b.id=m.batch_id
+      WHERE m.ref_type='job' AND jm.job_id=? AND m.product_code=? GROUP BY m.batch_id HAVING -SUM(m.qty) > ${EPS} ORDER BY last DESC`, [jobId, code]);
+  }
+  function bringBackFromJob(actor, input) {
+    need(actor, MANAGERS, 'bring stock back from a job');
+    const x = input || {}, j = jobRow(x.jobId);
+    if (j.status !== 'open') fail('This job is closed.');
+    mustOwn(j.branch_id);
+    const lines = jobLines(x.lines, 'to bring back');
+    return db.tx(() => {
+      const id = uuid(), number = nextNumber('job_moves', devicePrefix() + 'JB-'), at = now();
+      db.run('INSERT INTO job_moves(id, number, job_id, at, kind, branch_id, user_id, note) VALUES (?,?,?,?,?,?,?,?)', [id, number, j.id, at, 'back', j.branch_id, actor.id, clean(x.note, 200) || null]);
+      let total = 0;
+      lines.forEach((l, i) => {
+        const out = jobOut(j.id, l.p.code);
+        const atJob = round3(out.reduce((a, b) => a + b.out, 0));
+        if (l.qty > atJob + EPS) fail('Only ' + atJob + ' ' + l.p.unit + ' of ' + l.p.name + ' went to this job and has not come back.');
+        let left = l.qty, cost = 0;
+        for (const b of out) {
+          if (left <= EPS) break;
+          const q = round3(Math.min(left, b.out));
+          addMovement({ at, branch_id: j.branch_id, product_code: l.p.code, batch_id: b.batch_id, qty: q, kind: 'job_back', ref_type: 'job', ref_id: id, user_id: actor.id });
+          cost += M.lineCents(b.unit_cost_cents, q);
+          left = round3(left - q);
+        }
+        db.run('INSERT INTO job_lines(move_id, line_no, product_code, qty, cost_cents) VALUES (?,?,?,?,?)', [id, i + 1, l.p.code, round3(l.qty), cost]);
+        total += cost;
+      });
+      audit(actor, 'job.back', j.id, { number, job: j.number, lines: lines.map(l => ({ code: l.p.code, qty: l.qty })), costCents: total });
+      return { id, number, costCents: total };
+    });
+  }
+  function closeJob(actor, input) {
+    need(actor, MANAGERS, 'close a job');
+    const j = jobRow((input || {}).jobId);
+    if (j.status !== 'open') fail('This job is already closed.');
+    return db.tx(() => {
+      db.run("UPDATE jobs SET status='closed', closed_by=?, closed_at=? WHERE id=?", [actor.id, now(), j.id]);
+      audit(actor, 'job.close', j.id, { number: j.number });
+      return true;
+    });
+  }
+  function jobTotals(jobId) {
+    const m = db.get(`SELECT COALESCE(SUM(CASE WHEN jm.kind='out' THEN jl.cost_cents ELSE -jl.cost_cents END),0) AS c FROM job_lines jl JOIN job_moves jm ON jm.id=jl.move_id WHERE jm.job_id=?`, [jobId]).c;
+    const e = db.get("SELECT COALESCE(SUM(amount_cents),0) AS c FROM expenses WHERE job_id=? AND status='paid'", [jobId]).c;
+    return { materialsCents: m, expensesCents: e, totalCents: m + e };
+  }
+  function listJobs(actor, filter) {
+    need(actor, MANAGERS, 'see jobs');
+    const f = filter || {};
+    const rows = db.all('SELECT j.*, br.name AS branch FROM jobs j JOIN branches br ON br.id=j.branch_id' + (f.status ? ' WHERE j.status=?' : '') + " ORDER BY CASE j.status WHEN 'open' THEN 0 ELSE 1 END, j.opened_at DESC", f.status ? [f.status] : []);
+    return rows.map(j => Object.assign({ id: j.id, number: j.number, name: j.name, branchId: j.branch_id, branch: j.branch, status: j.status, note: j.note, openedAt: j.opened_at, closedAt: j.closed_at }, jobTotals(j.id)));
+  }
+  function getJob(actor, id) {
+    need(actor, MANAGERS, 'see jobs');
+    const j = jobRow(id);
+    const br = db.get('SELECT name FROM branches WHERE id=?', [j.branch_id]);
+    const per = {};
+    db.all(`SELECT jm.kind, jl.product_code, jl.qty, jl.cost_cents, p.name, p.unit FROM job_lines jl JOIN job_moves jm ON jm.id=jl.move_id JOIN products p ON p.code=jl.product_code WHERE jm.job_id=?`, [j.id]).forEach(r => {
+      const x = per[r.product_code] = per[r.product_code] || { code: r.product_code, name: r.name, unit: r.unit, sent: 0, back: 0, costCents: 0 };
+      if (r.kind === 'out') { x.sent = round3(x.sent + r.qty); x.costCents += r.cost_cents; } else { x.back = round3(x.back + r.qty); x.costCents -= r.cost_cents; }
+    });
+    const materials = Object.values(per).map(x => Object.assign(x, { used: round3(x.sent - x.back) })).sort((a, b) => a.name.localeCompare(b.name));
+    const moves = db.all(`SELECT jm.id, jm.number, jm.at, jm.kind, jm.note, u.name AS user, (SELECT SUM(cost_cents) FROM job_lines WHERE move_id=jm.id) AS cost_cents,
+      (SELECT COUNT(*) FROM job_lines WHERE move_id=jm.id) AS lines FROM job_moves jm LEFT JOIN users u ON u.id=jm.user_id WHERE jm.job_id=? ORDER BY jm.at DESC`, [j.id]);
+    const expenses = db.all("SELECT number, at, category, payee, method, ref, amount_cents, status FROM expenses WHERE job_id=? AND status IN ('paid','asked') ORDER BY at DESC", [j.id]);
+    return Object.assign({ id: j.id, number: j.number, name: j.name, branchId: j.branch_id, branch: br && br.name, status: j.status, note: j.note, openedAt: j.opened_at, closedAt: j.closed_at,
+      materials, moves, expenses }, jobTotals(j.id));
+  }
+  /* An expense can name an open job; the job's name is kept as the site too. */
+  function expenseJob(x) {
+    // Typing an open job's exact name as the site links the expense to that job too.
+    if (!x.jobId) return (x.site && db.get("SELECT * FROM jobs WHERE status='open' AND name=? COLLATE NOCASE", [clean(x.site, 80)])) || null;
+    const j = jobRow(x.jobId);
+    if (j.status !== 'open') fail('That job is closed.');
+    return j;
   }
 
   /* ---------- customers and credit ---------- */
@@ -2067,6 +2220,7 @@ function createService(db, opts) {
     holdSale, listHeld, takeHeld, requestReturn, openShift, closeShift, shiftStatus, listShifts,
     requestAdjustment, requestTransfer, requestVoid, listRequests, getRequest, decide, cancelRequest,
     listTransfers, getTransfer, receiveTransfer, resolveShortfall, applyPending, ownsBranch, setWebPassword, webLogin,
+    openJob, sendToJob, bringBackFromJob, closeJob, listJobs, getJob,
     addExpense, askExpense, payExpense, declineExpense, cancelExpense, listExpenses, expenseSummary, expensesWaiting, daySheet, EXPENSE_METHODS, stockValuation, websiteFeed, getSettings, expiryReport,
     setLicence, licenceStatus,
     auditNote: (actor, action, ref, detail) => db.tx(() => audit(actor, action, ref, detail)), inTransit, profitAndLoss, auditLog

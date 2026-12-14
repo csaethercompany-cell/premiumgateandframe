@@ -13,12 +13,13 @@
     { id: 'purchases', label: 'Deliveries', icon: 'purchases', roles: ['owner', 'admin', 'accountant'] },
     { id: 'transfers', label: 'Transfers', icon: 'transfers', roles: ['owner', 'admin', 'accountant', 'cashier'] },
     { id: 'approvals', label: 'Approvals', icon: 'approvals', roles: ['owner', 'admin', 'accountant', 'cashier'] },
+    { id: 'jobs', label: 'Jobs', icon: 'wrench', roles: ['owner', 'admin', 'accountant'] },
     { id: 'expenses', label: 'Expenses', icon: 'wallet', roles: ['owner', 'admin', 'accountant', 'cashier'] },
     { id: 'reports', label: 'Reports', icon: 'reports', roles: ['owner', 'admin', 'accountant'] },
     { id: 'design', label: 'Design', icon: 'brush', roles: ['owner', 'admin', 'accountant', 'cashier'] },
     { id: 'settings', label: 'Settings', icon: 'settings', roles: ['owner', 'admin'] }
   ];
-  const TITLES = { design: 'Design', sell: 'Sell', quotes: 'Quotations', customers: 'Customers', stock: 'Stock', products: 'Products', purchases: 'Deliveries', transfers: 'Transfers', approvals: 'Approvals', expenses: 'Expenses', reports: 'Reports', settings: 'Settings' };
+  const TITLES = { design: 'Design', sell: 'Sell', quotes: 'Quotations', customers: 'Customers', stock: 'Stock', products: 'Products', purchases: 'Deliveries', transfers: 'Transfers', jobs: 'Jobs', approvals: 'Approvals', expenses: 'Expenses', reports: 'Reports', settings: 'Settings' };
 
   /* This computer's branch. Kept on the computer, since each shop has its own computer. */
   A.branchId = function () {

@@ -72,6 +72,8 @@ async function run(seed, steps) {
     lostFound: [],          // {br, at, lost, found}
     shifts: [],             // {br, open, close, float, counted}
     transfers: {},          // id -> {from, to, lines: [{batchK, code, sent, got, cost, recv}]}
+    jobs: [],               // {id, br, closed, out: {code: Map(batchK -> {b, out, last})}}
+    jobCost: [],            // {br, cents} materials sent (+) and brought back (-)
     startValue: 0, bought: 0
   };
   const key = b => [b.recv, b.created, b.k];
@@ -313,6 +315,51 @@ async function run(seed, steps) {
         const method = pick(['cash', 'till_cash', 'mpesa', 'bank']);
         attempt(() => s.addExpense(owner, { amount: amt / 100, category: 'Transport', branchId: br, method }), id => M.expenses.push({ id, br, at: clock(), amount: amt, method }));
       }
+    } else if (roll < 0.98) {
+      // Job sites: open a job, send stock to it, bring leftovers back (newest sent first), close it.
+      const mine = M.jobs.filter(j => j.br === br && !j.closed);
+      const k = R();
+      if (!mine.length || k < 0.08) {
+        attempt(() => s.openJob(owner, { name: 'Job ' + (M.jobs.length + 1), branchId: br }), j => M.jobs.push({ id: j.id, br, closed: false, out: {} }));
+      } else if (k < 0.15) {
+        const j = pick(M.jobs.filter(x => x.br === br));
+        const ok = attempt(() => s.closeJob(owner, { jobId: j.id }), () => {});
+        assert.equal(!!ok, !j.closed, 'closing a job');
+        j.closed = true;
+      } else if (k < 0.65) {
+        const j = R() < 0.1 ? pick(M.jobs) : pick(mine);
+        const c = pick(codes), qty = (c === 'TUB' || c === 'ROD') ? r3(0.25 + Math.floor(R() * 40) / 4) : 1 + Math.floor(R() * 8);
+        const can = !j.closed && have(c, j.br) >= qty - E;
+        const res = attempt(() => s.sendToJob(owner, { jobId: j.id, lines: [{ code: c, qty }] }), r => {
+          assert.ok(can, 'Liquid sent stock to a job the model refuses');
+          const parts = take(c, j.br, qty);
+          let cost = 0;
+          const m = j.out[c] = j.out[c] || new Map();
+          parts.forEach(pt => { cost += stockC(pt.b.cost * pt.q); const e = m.get(pt.b.k) || { b: pt.b, out: 0, last: 0 }; e.out = r3(e.out + pt.q); e.last = ++mseq; m.set(pt.b.k, e); });
+          assert.equal(r.costCents, cost, 'cost of stock sent to a job');
+          M.jobCost.push({ br: j.br, cents: cost });
+        });
+        if (!res) assert.ok(!can, 'Liquid refused to send stock to a job the model allows');
+      } else {
+        const j = pick(mine), withOut = Object.keys(j.out).filter(c => [...j.out[c].values()].some(e => e.out > E));
+        if (!withOut.length) continue;
+        const c = pick(withOut), m = j.out[c];
+        const atJob = r3([...m.values()].reduce((a, e) => a + e.out, 0));
+        const qty = R() < 0.1 ? r3(atJob + 1) : R() < 0.4 ? atJob : r3(Math.max(0.25, Math.floor(atJob / 2 * 4) / 4));
+        const can = qty <= atJob + E;
+        const res = attempt(() => s.bringBackFromJob(owner, { jobId: j.id, lines: [{ code: c, qty }] }), r => {
+          assert.ok(can, 'Liquid took back more than went to the job');
+          let need = qty, cost = 0;
+          for (const e of [...m.values()].filter(e => e.out > E).sort((a, b) => b.last - a.last)) {
+            if (need <= E) break;
+            const q = r3(Math.min(need, e.out));
+            e.out = r3(e.out - q); e.b.qty = r3(e.b.qty + q); cost += stockC(e.b.cost * q); need = r3(need - q);
+          }
+          assert.equal(r.costCents, cost, 'cost of stock brought back from a job');
+          M.jobCost.push({ br: j.br, cents: -cost });
+        });
+        if (!res) assert.ok(!can, 'Liquid refused leftovers the model allows');
+      }
     } else {
       // A quotation moves nothing.
       const c = pick(codes);
@@ -349,9 +396,10 @@ async function run(seed, steps) {
     revenue -= rets.reduce((t, r) => t + r.refund, 0); vat -= rets.reduce((t, r) => t + r.vat, 0); cost -= rets.reduce((t, r) => t + r.cost, 0);
     const lost = M.lostFound.filter(inB).reduce((t, x) => t + x.lost, 0), found = M.lostFound.filter(inB).reduce((t, x) => t + x.found, 0);
     const exp = M.expenses.filter(x => inB(x) && !x.cancelled).reduce((t, x) => t + x.amount, 0);
+    const jobs = M.jobCost.filter(inB).reduce((t, x) => t + x.cents, 0);
     const pl = s.profitAndLoss(brF ? { branchId: brF } : {});
-    assert.deepEqual({ n: pl.sales, revenue: pl.revenueCents, vat: pl.vatCents, disc: pl.discountCents, cost: pl.costCents, lost: pl.stockLostCents, found: pl.stockFoundCents, exp: pl.expensesCents, net: pl.netProfitCents },
-      { n, revenue, vat, disc, cost, lost, found, exp, net: revenue - vat - cost - exp - lost + found }, 'profit and loss' + (brF ? ' for one branch' : ''));
+    assert.deepEqual({ n: pl.sales, revenue: pl.revenueCents, vat: pl.vatCents, disc: pl.discountCents, cost: pl.costCents, lost: pl.stockLostCents, found: pl.stockFoundCents, exp: pl.expensesCents, jobs: pl.jobMaterialsCents, net: pl.netProfitCents },
+      { n, revenue, vat, disc, cost, lost, found, exp, jobs, net: revenue - vat - cost - exp - lost + found - jobs }, 'profit and loss' + (brF ? ' for one branch' : ''));
   }
   // 2b. The sales book the accountant downloads adds up to the same figures, line by line.
   for (const brF of [null, A, B]) {
@@ -377,7 +425,7 @@ async function run(seed, steps) {
   const pl = s.profitAndLoss({});
   const stockNow = val.reduce((t, v) => t + v.value_cents, 0);
   const onWay = transit.reduce((t, l) => t + l.qty_sent * l.unit_cost_cents, 0);
-  const lhs = M.startValue + M.bought + pl.stockFoundCents - pl.stockLostCents - pl.costCents;
+  const lhs = M.startValue + M.bought + pl.stockFoundCents - pl.stockLostCents - pl.costCents - pl.jobMaterialsCents;
   const rhs = stockNow + onWay;
   const moves = db.get('SELECT COUNT(*) AS n FROM movements').n;
   const allowed = Math.ceil((roundings + val.length) / 2);

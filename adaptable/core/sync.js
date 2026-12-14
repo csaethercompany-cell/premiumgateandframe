@@ -42,7 +42,10 @@ const TABLES = {
   product_packs: { pk: ['product_code', 'name'] },
   quotes: { pk: ['id'] },
   quote_lines: { pk: ['quote_id', 'line_no'] },
-  supplier_payments: { pk: ['id'] }
+  supplier_payments: { pk: ['id'] },
+  jobs: { pk: ['id'] },
+  job_moves: { pk: ['id'] },
+  job_lines: { pk: ['move_id', 'line_no'] }
 };
 /* Order used when copying everything up for the first time, parents before children. */
 const ORDER = Object.keys(TABLES);

@@ -238,3 +238,11 @@ QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.
 - What it found: after a year the data file is about 45 MB, and saving it on the till's own thread after every sale took longer each month. The file is now written by a worker thread (core/saver.js) a moment after each change, with the same safe .tmp/.prev steps; Liquid waits for it before closing, restoring a backup or quitting. After a sale only the sold products are read again.
 - Day sheet: each branch's takings split into money for the goods sold (their buying price, to restock), VAT, and profit before expenses; also in the WhatsApp text.
 - New product: Liquid points out look-alike names already in the list ("Gate hing 4in" finds "Gate hinge 4 inch"), so one item's stock is not split under two names.
+
+## Jobs 0.20
+
+- Work the business does itself (a gate fitted at a site, a production run, an event). Jobs screen (owner, admin, accountant): New job, Send stock (oldest deliveries first), Bring back leftovers (into the very deliveries the job took them from, newest first), Add a cost, Close.
+- Job cost = materials sent less brought back, at buying price, plus paid expenses that name the job (Add a cost, or type an open job's exact name as the site of an expense).
+- Profit and loss: `jobMaterialsCents` is taken off net profit. Number check: job lines equal the stock moved, never more back than sent, job costs equal batch values.
+- Schema v12: jobs, job_moves, job_lines (never edited or deleted), expenses.job_id, movement kinds job_out and job_back. Synced to the cloud like other records.
+- The three-times check (test/ledger.test.js) now opens, sends, brings back and closes jobs in its model; 120 runs x 800 actions passed. test/year-run.js runs a job each month.

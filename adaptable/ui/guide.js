@@ -306,10 +306,16 @@
       good: ['A paid expense is never edited or deleted. A wrong one is cancelled with a reason and stays in the list, crossed out.', 'The same M-Pesa code cannot be recorded twice.', 'Cash from the drawer comes off the open shift, so the Z report still balances.', 'Only paid expenses count in profit.'],
       nudge: 'Press Record an expense, or Ask to pay if you need a manager to pay something.'
     },
+    jobs: {
+      what: 'Work the business does itself, such as a gate fitted at a site, a production run or an event. Stock sent to the job is its materials cost; labour, food and transport paid for it are added.',
+      steps: ['Press New job, name it (for example Mwihoko gate) and pick the branch the stock comes from.', 'Press Send stock and add the products that go to the site.', 'When the work is done, press Bring back leftovers and type what came back.', 'Press Add a cost for labour, food or fare, or type the job name as the site when recording an expense.', 'Close the job when it is finished. What is still at the job counts as used.'],
+      good: ['Stock leaves oldest deliveries first and comes back into the same deliveries, so the job cost is exact.', 'Profit and loss shows job materials as their own line, taken off net profit.', 'Nothing sent or brought back can ever be changed or deleted.'],
+      nudge: 'Press New job when work starts at a site, then Send stock.'
+    },
     reports: {
       what: 'How the business is doing: sales, profit from real buying prices, stock value, expenses, and stock on the road.',
       steps: ['Pick a period at the top: Today, Last 7 days, This month, Last month or your own dates.', 'Pick one branch or all branches.', 'Switch Show profit off to hide profit and buying prices, so you can share the screen or the file.', 'Use the tabs below for details, and Download CSV to open it in Excel.'],
-      good: ['Net profit = sales before VAT − cost of goods sold − paid expenses − stock lost in counts + stock found.', 'Day sheet: each branch\u2019s day the way the accountant reports it, with a Copy for WhatsApp button.', 'Cost of goods uses the exact buying price of the delivery each item came from.'],
+      good: ['Net profit = sales before VAT − cost of goods sold − paid expenses − stock lost in counts + stock found − materials used on jobs.', 'Day sheet: each branch\u2019s day the way the accountant reports it, with a Copy for WhatsApp button.', 'Cost of goods uses the exact buying price of the delivery each item came from.'],
       nudge: 'Pick a period and branch at the top. Turn Show profit off before sharing the screen.'
     },
     settings: {
@@ -387,7 +393,7 @@
   A.SEARCH_WORDS = {
     sell: 'till checkout cashier sale pos', quotes: 'quotation estimate proforma', customers: 'debtors credit owes client buyer',
     stock: 'inventory stock take count shelf quantity', products: 'items prices catalogue price list', purchases: 'supplier delivery grn order lpo goods',
-    transfers: 'move send branch', approvals: 'requests approve pending', expenses: 'expense rent lunch fuel fare salary bills paid out petty cash',
+    transfers: 'move send branch', approvals: 'requests approve pending', expenses: 'expense rent lunch fuel fare salary bills paid out petty cash', jobs: 'job site project mwihoko installation fitting production run event materials labour',
     reports: 'report profit sales summary accountant excel csv day sheet', design: 'colour color theme logo look font dark light', settings: 'setup configure staff vat receipt printer backup'
   };
 
@@ -402,6 +408,7 @@
     transfers: 'Send stock to another branch, or confirm stock that arrived here.',
     approvals: 'Stock changes waiting for a yes or no from an admin.',
     expenses: 'Money paid out, with the M-Pesa code. Staff ask, managers pay.',
+    jobs: 'Work you do yourselves: stock sent to a site, leftovers back, and what each job really cost.',
     reports: 'How the business is doing. Turn off profit to share safely.',
     settings: 'Your business, your look, your staff and your devices.'
   };
