@@ -549,7 +549,8 @@
     },
     backup(el) {
       el.innerHTML = '<div class="card" style="max-width:620px"><h3>Backups</h3><p class="muted">Liquid saves every sale to this computer the moment it happens, and keeps an automatic copy each day for the last 30 days.</p>' +
-        '<p>Save an extra copy to a USB drive or another folder at least once a week.</p>' +
+        '<p class="small muted">The data on this computer and the daily copies are encrypted and locked to this Windows account, so a copied file cannot be read anywhere else. Every stock record, sold line and activity entry is permanent: nothing can be edited or deleted, only added.</p>' +
+        '<p>Save an extra copy to a USB drive or another folder at least once a week. That copy is <b>not</b> encrypted, so it can be opened on a new computer if this one is lost: keep the USB drive somewhere safe.</p>' +
         (window.adaptable ? '<button class="btn primary" id="bk">Save a backup copy</button>' : '<p class="warn">Backups work in the desktop app.</p>') +
         '<p class="small muted" style="margin-top:14px">Online backup to the Liquid cloud comes in a later update.</p></div>';
       const b = A.$('#bk'); if (b) b.onclick = async () => { const r = await window.adaptable.backupNow(); if (r && r.ok) A.toast('Backup saved to ' + r.path, 'ok'); };

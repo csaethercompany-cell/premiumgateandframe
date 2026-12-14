@@ -7,6 +7,23 @@
  * automatically if the main file is missing. */
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+
+/* Encrypted file: "LQENC1" + 2 zero bytes, 12-byte IV, 16-byte GCM tag, then the database.
+ * AES-256-GCM also proves the file was not altered: a changed byte makes it refuse to open. */
+const MAGIC = Buffer.from('LQENC1\0\0');
+function isEncrypted(buf) { return buf.length > 36 && buf.subarray(0, 8).equals(MAGIC); }
+function seal(key, plain) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const ct = Buffer.concat([c.update(plain), c.final()]);
+  return Buffer.concat([MAGIC, iv, c.getAuthTag(), ct]);
+}
+function unseal(key, buf) {
+  const d = crypto.createDecipheriv('aes-256-gcm', key, buf.subarray(8, 20));
+  d.setAuthTag(buf.subarray(20, 36));
+  return Buffer.concat([d.update(buf.subarray(36)), d.final()]);
+}
 const DEVICE_SCHEMA = require('./schema');
 
 let SQLPromise = null;
@@ -20,13 +37,20 @@ function loadSql() {
 }
 
 class Db {
-  constructor(SQL, file, schema) {
+  constructor(SQL, file, schema, opts) {
     this.file = file || null;
     this.schema = schema || DEVICE_SCHEMA;
+    this.key = opts && opts.key ? Buffer.from(opts.key) : null;
+    if (this.key && this.key.length !== 32) throw new Error('The data key must be 32 bytes.');
     let bytes = null;
     // If the computer lost power between the two renames in persist(), the last good copy is .prev.
     if (this.file && !fs.existsSync(this.file) && fs.existsSync(this.file + '.prev')) fs.copyFileSync(this.file + '.prev', this.file);
     if (this.file && fs.existsSync(this.file)) bytes = fs.readFileSync(this.file);
+    if (bytes && isEncrypted(bytes)) {
+      if (!this.key) throw new Error('This data file is locked to the computer it was made on, and its key is missing.');
+      try { bytes = unseal(this.key, bytes); } catch (e) { throw new Error('The data file could not be unlocked: it was changed or belongs to another computer.'); }
+    }
+    // A file from before encryption opens as it is and is written back encrypted on the next save.
     this.sql = bytes ? new SQL.Database(bytes) : new SQL.Database();
     this.sql.run('PRAGMA foreign_keys = ON');
     this.inTx = false;
@@ -88,9 +112,7 @@ class Db {
 
   persist() {
     if (!this.file) return;
-    const bytes = Buffer.from(this.sql.export());
-    // sql.js export() ends the connection's settings; restore foreign keys.
-    this.sql.run('PRAGMA foreign_keys = ON');
+    const bytes = this.fileBytes();
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = this.file + '.tmp';
     const fd = fs.openSync(tmp, 'w');
@@ -101,14 +123,17 @@ class Db {
   }
 
   exportBytes() { const b = Buffer.from(this.sql.export()); this.sql.run('PRAGMA foreign_keys = ON'); return b; }
+  /* What goes on this computer's disk (the data file and the daily copies): encrypted when a key is set. */
+  fileBytes() { const b = this.exportBytes(); return this.key ? seal(this.key, b) : b; }
+  get encrypted() { return !!this.key; }
 
   close() { this.sql.close(); }
 }
 
 /* schema: { SCHEMA, SCHEMA_VERSION, MIGRATIONS }; defaults to the shop computer's schema. */
-async function openDb(file, schema) {
+async function openDb(file, schema, opts) {
   const SQL = await loadSql();
-  return new Db(SQL, file, schema);
+  return new Db(SQL, file, schema, opts);
 }
 
-module.exports = { openDb };
+module.exports = { openDb, isEncrypted, seal, unseal };

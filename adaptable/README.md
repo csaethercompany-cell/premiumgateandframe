@@ -183,3 +183,10 @@ QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.
 - Number check (Reports > Number check, checkNumbers()): compares every count with its records, sale totals with lines and payments, returns and transfers with the stock they moved.
 - Product history (Stock > product > See the full history, productHistory()): every event with who, when, branch, change, before and after, shift, record number and details, plus product changes (price, name, packs) before and after; download for Excel. Buying prices hidden from cashiers.
 - Report motion per look (html data-fx): Professional = quick precise rows, a scan line under each total, crisp bars; Liquid = rows float up, a band of light over each total, bars fill like liquid; Normal = gentle; Adaptable lets the company pick Still, Normal or Liquid (look.adaptMotion). Daily chart now stops at today and has a 7-day average line. All one-shot, transform/opacity/clip only.
+
+## Security 0.14
+
+- Data at rest: the data file and the daily copies are AES-256-GCM encrypted (core/db.js seal/unseal, header "LQENC1"). The 32-byte key is random per computer and stored wrapped by Windows for the signed-in account (Electron safeStorage = DPAPI) in data/data.key. A changed byte makes the file refuse to open. Older plain files open and are encrypted on the first save. Where safeStorage is unavailable the file stays plain rather than unopenable. "Save a backup copy" stays a plain SQLite file on purpose, so it can be opened on a new computer.
+- Schema v9: the activity record (audit) and returned lines can never be edited or deleted (v8 already covers stock records and sold lines).
+- Sync: the cloud address must be https://, except localhost and private shop-network addresses (test mode).
+- PIN lockout (since 0.2): five wrong PINs lock that person for five minutes, recorded in the activity record.

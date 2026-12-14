@@ -11,7 +11,7 @@
  *    the cloud sync arrives in Phase 2. Human numbers (receipt numbers) are separate.
  *  - Money is whole cents. Quantities are REAL rounded to 3 decimals.
  */
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 const SCHEMA = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -289,7 +289,16 @@ BEGIN SELECT RAISE(ABORT, 'Refused: a sold line can never be changed'); END;
 CREATE TRIGGER guard_sale_line_delete BEFORE DELETE ON sale_lines
 BEGIN SELECT RAISE(ABORT, 'Refused: a sold line can never be deleted'); END;
 `;
-const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8 };
+/* V9: the activity record (who did what) can only grow: no entry can be edited or deleted. */
+const V9 = `
+CREATE TRIGGER guard_audit_edit BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'Refused: the activity record can never be changed'); END;
+CREATE TRIGGER guard_audit_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'Refused: the activity record can never be deleted'); END;
+CREATE TRIGGER guard_return_line_edit BEFORE UPDATE ON return_lines
+WHEN NEW.qty IS NOT OLD.qty OR NEW.product_code IS NOT OLD.product_code OR NEW.refund_cents IS NOT OLD.refund_cents
+BEGIN SELECT RAISE(ABORT, 'Refused: a returned line can never be changed'); END;
+CREATE TRIGGER guard_return_line_delete BEFORE DELETE ON return_lines BEGIN SELECT RAISE(ABORT, 'Refused: a returned line can never be deleted'); END;
+`;
+const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 9: V9 };
 
 /* Runs after every open: (re)creates the triggers that record changes for the cloud. */
 function prepare(db) { require('./sync').installTriggers(db); }

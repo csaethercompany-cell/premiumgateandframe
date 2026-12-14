@@ -48,6 +48,20 @@ function startupFailed(e) {
 process.on('uncaughtException', e => logError('uncaught', e));
 
 function dataDir() { return path.join(app.getPath('userData'), 'data'); }
+
+/* The key that locks the data file on disk. It is made once, at random, and stored wrapped by Windows
+ * for this Windows account (safeStorage uses DPAPI), so a copied data file is unreadable elsewhere.
+ * Where the system offers no protected storage, the file stays unencrypted rather than unopenable. */
+function dataKey() {
+  const { safeStorage } = require('electron');
+  const kf = path.join(dataDir(), 'data.key');
+  if (!safeStorage.isEncryptionAvailable()) return null;
+  if (fs.existsSync(kf)) return Buffer.from(safeStorage.decryptString(fs.readFileSync(kf)), 'base64');
+  const key = require('crypto').randomBytes(32);
+  fs.mkdirSync(dataDir(), { recursive: true });
+  fs.writeFileSync(kf, safeStorage.encryptString(key.toString('base64')));
+  return key;
+}
 function backupDir() { return path.join(app.getPath('userData'), 'backups'); }
 
 /* One automatic copy per day, the last 30 days kept. */
@@ -55,7 +69,7 @@ function dailyBackup() {
   try {
     fs.mkdirSync(backupDir(), { recursive: true });
     const file = path.join(backupDir(), 'adaptable-' + new Date().toISOString().slice(0, 10) + '.sqlite');
-    if (!fs.existsSync(file)) fs.writeFileSync(file, db.exportBytes());
+    if (!fs.existsSync(file)) fs.writeFileSync(file, db.fileBytes());
     const all = fs.readdirSync(backupDir()).filter(f => /^adaptable-\d{4}-\d{2}-\d{2}\.sqlite$/.test(f)).sort();
     all.slice(0, Math.max(0, all.length - 30)).forEach(f => fs.unlinkSync(path.join(backupDir(), f)));
   } catch (e) { console.error('[adaptable] daily backup failed', e); }
@@ -174,7 +188,8 @@ else if (cloudMode) {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
-    db = await openDb(path.join(dataDir(), 'adaptable.sqlite'));
+    db = await openDb(path.join(dataDir(), 'adaptable.sqlite'), undefined, { key: dataKey() });
+    if (db.encrypted) db.persist(); // an older unencrypted file is locked straight away
     api = createApi(db, { autoSync: !smokeFile, onEvents: notify });
     dailyBackup();
     setInterval(dailyBackup, 60 * 60 * 1000);

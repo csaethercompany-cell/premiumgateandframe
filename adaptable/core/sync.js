@@ -184,6 +184,10 @@ function linkInfo(db) {
 function cleanUrl(u) {
   const s = String(u || '').trim().replace(/\/+$/, '');
   if (!/^https?:\/\/[^\s/]+(:\d+)?(\/[^\s]*)?$/i.test(s)) { const e = new Error('Please type the cloud address, for example http://127.0.0.1:8787'); e.userError = true; throw e; }
+  // Anything leaving the shop's own network must be encrypted on the way (https).
+  const host = /^https?:\/\/([^/:]+)/i.exec(s)[1].toLowerCase();
+  const local = host === 'localhost' || /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+  if (/^http:/i.test(s) && !local) { const e = new Error('The cloud address must start with https:// so the data is encrypted on the way.'); e.userError = true; throw e; }
   return s;
 }
 
