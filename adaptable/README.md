@@ -204,3 +204,9 @@ QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.
 - Profit now includes stock lost or found at counts and goods written off on the way (stockLostCents, stockFoundCents).
 - Reports > Sales > Download CSV is now the full sales book: every sale and return, VAT, before VAT, discount, each payment type, cost; no row limit; a totals row equal to the figures on the page.
 - Check 2 and 3: test/ledger.test.js runs seeded months of trading against a separate model with its own batches, and compares counts, batches, profit, VAT, cost of goods, stock value, Z reports, customer and supplier balances, the sales book and the stock reconciliation. LEDGER_SEEDS and LEDGER_STEPS make it bigger (250 x 800 was run). test/sync.test.js has a two-computer trading simulation.
+
+## Liquid on a phone 0.16
+
+- Phone layout (max-width 760px): bottom bar with Sell, Stock, Reports, Approvals and More (all screens, branch, search, guide, sign out); the sale is a sheet above the bar; forms in one column; tables scroll sideways; dialogs open from the bottom; 16px boxes so iOS does not zoom; no keyboard pop-up when a dialog opens.
+- Phone access (core/phone.js, Settings > Phone, owner or admin; off at every start): an http server on port 8790 for the shop network only (private addresses). Turning it on makes a new secret link /p/<32 hex>/ shown as a QR code; everything (screens and api/) lives under that link, so an iPhone Home Screen icon keeps working. Each phone gets its own session cookie (api.phoneSession) and signs in with a PIN; the computer's own sign-in is untouched. Cloud linking, M-Pesa keys and imports are refused from a phone. Turning it off ends every phone session. Sign-ins from phones are in the activity record (phone.signin).
+- Windows asks once to allow Liquid on the network: choose Private networks.

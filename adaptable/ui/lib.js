@@ -6,7 +6,7 @@
   A.call = async function (method, args) {
     const res = window.adaptable
       ? await window.adaptable.call(method, args)
-      : await (await fetch('/api/' + encodeURIComponent(method), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args || {}) })).json();
+      : await (await fetch('api/' + encodeURIComponent(method), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args || {}) })).json();
     if (!res.ok) { const e = new Error(res.error); e.userError = true; throw e; }
     return res.value;
   };
@@ -68,14 +68,16 @@
     if (kind === 'err' && A.motion) A.motion.error();
     setTimeout(() => t.remove(), kind === 'err' ? 6000 : 3200);
   };
+  A.touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   A.modal = function (html, opts) {
     A.closeModal();
     const o = document.createElement('div'); o.className = 'overlay'; o.id = 'overlay';
-    o.innerHTML = '<div class="modal ' + ((opts && opts.wide) ? 'wide' : '') + '" role="dialog" aria-modal="true">' + html + '</div>';
+    o.innerHTML = '<div class="modal ' + ((opts && opts.wide) ? 'wide' : '') + ((opts && opts.sheet) ? ' sheet' : '') + '" role="dialog" aria-modal="true">' + html + '</div>';
     o.addEventListener('mousedown', e => { if (e.target === o && !(opts && opts.sticky)) A.closeModal(); });
     document.body.appendChild(o);
     const f = o.querySelector('[autofocus]') || o.querySelector('input, select, textarea, button.primary');
-    if (f) setTimeout(() => f.focus(), 30);
+    // On a phone, focusing a box pops up the keyboard over the form, so only buttons get focus there.
+    if (f && !(A.touch && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName))) setTimeout(() => f.focus(), 30);
     A.$$('[data-close]', o).forEach(b => b.addEventListener('click', A.closeModal));
     return o.firstChild;
   };
@@ -128,6 +130,8 @@
 
   /* ---------- icons (simple line icons) ---------- */
   const P = {
+    more: 'M4 6h16M4 12h16M4 18h16',
+    chev: 'M6 15l6-6 6 6',
     sell: 'M3 4h2l2.4 10.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 1.9-1.4L21 8H6.2M9 20.5a1 1 0 1 0 0-.01M18 20.5a1 1 0 1 0 0-.01',
     stock: 'M3 7l9-4 9 4-9 4-9-4zm0 0v10l9 4 9-4V7M12 11v10',
     products: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',

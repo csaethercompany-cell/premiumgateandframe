@@ -719,3 +719,72 @@ table.hist tr.hist-change td { color: var(--muted); font-style: italic; }
 [data-mode="liquid"] .bars .bar:not(.zero) { background: linear-gradient(180deg, color-mix(in srgb, var(--lq-right) 70%, #fff) 0, var(--lq-right) 30%, var(--lq-left) 100%); }
 [data-fx="liquid"] .chart-area .trend polyline { stroke: color-mix(in srgb, var(--lq-left) 60%, #fff); }
 [data-fx="liquid"] .chart-card.rv-chart .trend { animation: drawLine 1.3s .45s cubic-bezier(.4,0,.2,1) both; }
+
+@keyframes lqfade { from { opacity: 0; } to { opacity: 1; } }
+/* ---------- phone (iPhone and other small touch screens) ----------
+ * The side menu becomes a bar at the bottom (four screens and More), the top bar keeps only the title,
+ * the shift and the person, the sale becomes a sheet that slides up, forms go to one column, wide tables
+ * scroll sideways, and dialogs open as sheets from the bottom. Boxes use 16px text so iOS does not zoom. */
+.tabbar, .cart-handle { display: none; }
+@media (max-width: 760px) {
+  html, body { overscroll-behavior: none; }
+  /* A moving screen would carry the fixed sale sheet with it, so on a phone screens fade in without moving. */
+  .enter { animation-name: lqfade; }
+  .app { grid-template-columns: 1fr; height: 100dvh; }
+  .side { display: none; }
+  .main { height: 100dvh; padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  .tabbar { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); background: color-mix(in srgb, var(--bg-2) 96%, transparent); box-shadow: 0 -1px 0 var(--line); }
+  .tabbar .tb { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; border: 0; background: transparent; padding: 6px 2px; border-radius: 12px;
+    color: var(--muted); font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .tabbar .tb.on { color: var(--text); background: var(--soft); }
+  .tabbar .tb:active { transform: scale(.94); }
+  .tabbar .tb-badge { position: absolute; top: 2px; right: calc(50% - 22px); min-width: 18px; padding: 1px 5px; border-radius: 99px; background: var(--bad); color: #fff; font-size: 10.5px; font-style: normal; font-weight: 800; text-align: center; }
+  .topbar { padding: calc(8px + env(safe-area-inset-top)) 14px 8px; gap: 8px; }
+  .topbar .title { font-size: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar .subtitle, .topbar .search-btn, .topbar #guideBtn, .topbar #signout, .topbar #licChip, .topbar #cloudChip, .topbar > .chip:not(.me):not(.shift) { display: none !important; }
+  .topbar .chip { min-height: 34px; padding: 4px 10px; font-size: 13px; }
+  .topbar .chip.me { padding: 3px; } .topbar .chip.me > :not(.avatar) { display: none; }
+  .view { padding: 14px 14px 28px; }
+  input:not([type]), input[type=text], input[type=number], input[type=password], input[type=email], input[type=date], input[type=search], input[type=tel], select, textarea { font-size: 16px; }
+  .cols-2, .cols-3, .rd { grid-template-columns: 1fr; gap: 10px; }
+  .kpis { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .kpis .kpi .v { font-size: 22px; }
+  .card:has(> table.t) { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table.t td, table.t th { padding: 10px 8px; }
+  .tabs, .seg, .cats { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  /* Dialogs come up from the bottom, full width. */
+  .overlay { place-items: end center; }
+  .modal, .modal.wide { width: 100vw; max-height: 92dvh; border-radius: 22px 22px 0 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); }
+  .modal .row.end { position: sticky; bottom: calc(-18px - env(safe-area-inset-bottom)); background: var(--bg-2); padding: 10px 0 4px; margin-bottom: -4px; }
+  .more-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .more-it { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 6px; border: 0; border-radius: 16px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); font: inherit; font-size: 12.5px; font-weight: 700; }
+  .more-it.on { background: var(--soft); box-shadow: inset 0 0 0 1.5px var(--primary); }
+  .more-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .more-chips:empty { display: none; }
+  /* Selling: products fill the screen, the sale is a sheet above the bottom bar. */
+  .sell { display: block; height: auto; }
+  .sell .left { padding-bottom: 84px; }
+  .cart { position: fixed; left: 8px; right: 8px; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 35; max-height: 58px; border-radius: 20px; background: var(--bg-2) !important; backdrop-filter: none !important;
+    box-shadow: 0 0 0 1px var(--line-2), 0 18px 40px -16px rgba(0,0,0,.55) !important; animation: none !important; opacity: 1 !important; transform: none !important; }
+  .cart > :not(.cart-handle) { display: none; }
+  .cart-handle { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 58px; padding: 0 18px; border: 0; background: transparent; color: inherit; font: inherit; font-weight: 700; font-size: 15px; cursor: pointer; flex: none; }
+  .cart-handle b { margin-left: auto; font-family: var(--f-display); font-weight: 500; font-size: 19px; }
+  .cart-handle svg { transition: transform .26s var(--ease); }
+  .sell.cart-open .cart { top: calc(60px + env(safe-area-inset-top)); max-height: none; display: flex; }
+  .sell.cart-open .cart > :not(.cart-handle) { display: revert; }
+  .sell.cart-open .cart > .lines { display: block; flex: 1; }
+  .sell.cart-open .cart-handle svg { transform: rotate(180deg); }
+  .cart .head { flex-wrap: wrap; padding-top: 4px; }
+  .cart .head h2 { display: none; }
+  .cart .totals .grand { font-size: 26px; }
+  .tiles { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)) !important; gap: 8px; }
+  .login .box { padding: 0; }
+  .login-hero { min-height: 220px !important; }
+  .drawer { width: 100vw !important; max-width: 100vw !important; }
+  .tour-tip { width: calc(100vw - 20px); }
+  .toast-wrap, .toasts { bottom: calc(76px + env(safe-area-inset-bottom)) !important; }
+}
+.ph-qr { padding: 12px; background: #fff; border-radius: 18px; box-shadow: inset 0 0 0 1px var(--line-2); line-height: 0; }
+.ph-steps { margin: 0 0 10px; padding-left: 20px; line-height: 1.55; }
+.ph-url { display: inline-block; margin-top: 4px; padding: 4px 8px; border-radius: 8px; background: var(--soft); font-size: 12.5px; word-break: break-all; user-select: all; }

@@ -10,6 +10,7 @@ const path = require('path');
 const fs = require('fs');
 const { openDb } = require('./core/db');
 const { createApi } = require('./core/api');
+const { createPhoneAccess } = require('./core/phone');
 
 let win = null, api = null, db = null;
 
@@ -128,6 +129,20 @@ ipcMain.handle('print', (e, html, opts) => new Promise(resolve => {
 
 /* Only an owner or admin who is signed in may take a readable copy of the whole business, or put one back. */
 function signedInRole() { const id = api && api.signedInUserId(); const u = id && api.service.userById(id); return u && u.active ? u.role : null; }
+
+/* Phone access (Settings > Phone): owner or admin only, off again whenever Liquid restarts. */
+let phone = null;
+ipcMain.handle('phone', async (e, action) => {
+  const role = signedInRole();
+  if (['owner', 'admin'].indexOf(role) < 0) return { ok: false, error: 'Only an owner or admin can turn phone access on or off.' };
+  if (!phone) phone = createPhoneAccess(api, { uiDir: path.join(__dirname, 'ui') });
+  try {
+    const who = api.service.userById(api.signedInUserId());
+    if (action === 'on') { const st = await phone.start(); api.service.auditNote(who, 'phone.on', null, { port: st.port }); return { ok: true, value: st }; }
+    if (action === 'off') { const st = await phone.stop(); api.service.auditNote(who, 'phone.off', null, null); return { ok: true, value: st }; }
+    return { ok: true, value: phone.status() };
+  } catch (err) { return { ok: false, error: err.userError ? err.message : 'Phone access could not start: ' + err.message }; }
+});
 
 ipcMain.handle('backup', async () => {
   if (['owner', 'admin'].indexOf(signedInRole()) < 0) return { ok: false, error: 'Only an owner or admin can save a backup copy.' };
@@ -255,5 +270,5 @@ else if (cloudMode) {
     setInterval(dailyBackup, 60 * 60 * 1000);
     createWindow();
   }).catch(startupFailed);
-  app.on('window-all-closed', () => { if (db) db.close(); app.quit(); });
+  app.on('window-all-closed', () => { if (phone) phone.stop(); if (db) db.close(); app.quit(); });
 }

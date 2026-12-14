@@ -168,8 +168,9 @@
       '<button class="btn guide-btn" id="guideBtn" data-tour="help">' + A.icon('help', 18) + ' Guide</button>' +
       '<button class="chip me" id="meBtn" data-tip="Your look, animations and sign out."><span class="avatar">' + A.esc(A.initials(u.name)) + '</span>' + A.esc(u.name) + '<span class="muted small" style="text-transform:capitalize">' + A.esc(u.role) + '</span></button>' +
       '<button class="icon-btn" title="Sign out" id="signout">' + A.icon('out', 22) + '</button></header>' +
-      '<section class="view" id="view"></section></div></div>';
+      '<section class="view" id="view"></section></div>' + tabbar(items, u) + '</div>';
     A.$$('[data-nav]').forEach(b => b.onclick = () => A.go(b.dataset.nav));
+    A.$('#moreBtn').onclick = () => moreSheet(items, u);
     A.$('#signout').onclick = A.logout;
     A.$('#meBtn').onclick = userMenu;
     A.$('#searchBtn').onclick = () => A.openSearch();
@@ -198,6 +199,34 @@
     A.state.user.prefs = p;
     A.applyLook(A.state.settings.look, A.state.user);
     renderShell();
+  }
+  /* On a phone the side menu becomes a bar at the bottom: the four screens used most, and More for the rest. */
+  function tabbar(items, u) {
+    const want = ['sell', 'stock', 'reports', 'approvals'];
+    const prim = want.map(id => items.find(n => n.id === id)).filter(Boolean);
+    items.forEach(n => { if (prim.length < 4 && prim.indexOf(n) < 0) prim.push(n); });
+    const label = n => n.id === 'approvals' && !A.isApprover(u) ? 'Requests' : n.label;
+    return '<nav class="tabbar" aria-label="Main">' + prim.map(n => '<button class="tb" data-nav="' + n.id + '">' + A.icon(n.icon, 22) + '<span>' + label(n) + '</span>' +
+      (n.id === 'approvals' ? '<i class="tb-badge hidden" id="pendingBadge2"></i>' : '') + '</button>').join('') +
+      '<button class="tb" id="moreBtn">' + A.icon('more', 22) + '<span>More</span></button></nav>';
+  }
+  function moreSheet(items, u) {
+    const m = A.modal('<div class="mh"><h2>Liquid</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<div class="more-grid">' + items.map(n => '<button class="more-it' + (A.state.view === n.id ? ' on' : '') + '" data-go="' + n.id + '">' + A.icon(n.icon, 24) + '<span>' + (n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '</span></button>').join('') + '</div>' +
+      '<div class="more-chips" id="moreChips"></div>' +
+      '<div class="row" style="margin-top:14px"><button class="btn" data-mm="search">' + A.icon('search', 18) + ' Search</button><button class="btn" data-mm="guide">' + A.icon('help', 18) + ' Guide</button><span class="grow"></span><button class="btn danger" data-mm="out">' + A.icon('out', 18) + ' Sign out</button></div>', { sheet: true });
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    // The chips from the top bar (branch, cloud, licence) live here on a phone.
+    const chips = A.$('#moreChips', m);
+    ['#branchSel', '#cloudChip', '#licChip'].forEach(sel => {
+      const el = A.$(sel); if (!el) return;
+      const host = sel === '#branchSel' ? el.closest('.chip') : el;
+      if (host && !host.classList.contains('hidden')) { const c = host.cloneNode(true); c.removeAttribute('id'); const s2 = c.querySelector('select'); if (s2) { s2.removeAttribute('id'); s2.value = el.value; s2.onchange = () => { el.value = s2.value; el.dispatchEvent(new Event('change')); A.closeModal(); }; } else c.onclick = () => { A.closeModal(); host.click(); }; chips.appendChild(c); }
+    });
+    A.$$('[data-go]', m).forEach(b => b.onclick = () => { A.closeModal(); A.go(b.dataset.go); });
+    A.$('[data-mm=search]', m).onclick = () => { A.closeModal(); A.openSearch(); };
+    A.$('[data-mm=guide]', m).onclick = () => { A.closeModal(); A.$('#guideBtn').click(); };
+    A.$('[data-mm=out]', m).onclick = () => { A.closeModal(); A.logout(); };
   }
   function userMenu() {
     const l = A.state.settings.look, u = A.state.user, eff = A.effectiveLook(l, u);
@@ -302,6 +331,7 @@
       const n = (A.isApprover(A.state.user) ? pending.length : pending.filter(r => r.requested_by === A.state.user.id).length) + accounts;
       const incoming = (await A.call('listTransfers', { status: 'in_transit' })).filter(t => t.to_branch === A.branchId()).length;
       b.textContent = n; b.classList.toggle('hidden', !n);
+      const b2 = A.$('#pendingBadge2'); if (b2) { b2.textContent = n; b2.classList.toggle('hidden', !n); }
       const tb = A.$('[data-nav=transfers]');
       if (tb) { let x = tb.querySelector('.badge'); if (!x) { x = document.createElement('span'); x.className = 'badge'; tb.appendChild(x); } x.textContent = incoming; x.classList.toggle('hidden', !incoming); }
     } catch (e) { /* signed out */ }
@@ -412,7 +442,9 @@
 
   A.startTour = async function (force) {
     if (A.state.view !== 'sell') await A.go('sell');
-    const steps = (TOURS[A.state.user.role] || TOURS.cashier).filter(s => A.$(s[0]));
+    // Only what is on screen: on a phone the side menu is hidden and the bottom bar shows fewer screens.
+    const vis = sel => A.$$(sel).find(el => el.getClientRects().length && el.getBoundingClientRect().width > 0);
+    const steps = (TOURS[A.state.user.role] || TOURS.cashier).filter(s => vis(s[0]));
     let i = 0;
     const hole = document.createElement('div'); hole.className = 'tour-hole';
     const tip = document.createElement('div'); tip.className = 'tour-tip';
@@ -422,12 +454,12 @@
     const next = () => { i++; if (i >= steps.length) end(); else show(); };
     function show() {
       const [sel, title, text] = steps[i];
-      const r = A.$(sel).getBoundingClientRect(), pad = 6;
+      const r = vis(sel).getBoundingClientRect(), pad = 6;
       Object.assign(hole.style, { left: (r.left - pad) + 'px', top: (r.top - pad) + 'px', width: (r.width + pad * 2) + 'px', height: (r.height + pad * 2) + 'px' });
       tip.innerHTML = '<div class="n">' + (i + 1) + ' of ' + steps.length + '</div><h3>' + A.esc(title) + '</h3><p class="muted" style="margin:0 0 14px">' + A.esc(text) + '</p>' +
         '<div class="row"><button class="btn ghost" data-skip>Skip tour</button><span class="grow"></span><button class="btn primary" data-next>' + (i === steps.length - 1 ? 'Done' : 'Next') + '</button></div>';
       tip.style.animation = 'none'; void tip.offsetWidth; tip.style.animation = '';
-      const w = 340, h = tip.offsetHeight || 170;
+      const w = Math.min(340, innerWidth - 20), h = tip.offsetHeight || 170;
       let left = r.right + 16, top = r.top;
       if (left + w > innerWidth - 10) { left = Math.max(10, Math.min(r.left, innerWidth - w - 10)); top = r.bottom + 16; }
       if (top + h > innerHeight - 10) top = Math.max(10, r.top - h - 16);

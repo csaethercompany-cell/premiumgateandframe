@@ -16,7 +16,7 @@
       '<div class="search" data-tour="search">' + A.icon('search') + '<input id="sq" type="search" placeholder="Search by name or code, or scan a barcode" value="' + A.esc(sell.q) + '" autofocus></div>' +
       '<div class="cats"><button data-cat="" class="' + (sell.cat ? '' : 'on') + '">All</button>' + cats.map(c => '<button data-cat="' + A.esc(c) + '" class="' + (c === sell.cat ? 'on' : '') + '">' + A.esc(c) + '</button>').join('') + '</div>' +
       '<div class="tiles" id="tiles" data-tour="tiles"></div></div>' +
-      '<div class="card cart" data-tour="cart"><div class="head"><h2 style="margin:0">Sale</h2><span class="grow"></span>' +
+      '<div class="card cart" data-tour="cart"><button class="cart-handle" id="cartHandle" aria-label="Show the sale"><span id="chCount">Sale</span><b id="chTotal"></b>' + A.icon('chev', 18) + '</button><div class="head"><h2 style="margin:0">Sale</h2><span class="grow"></span>' +
         '<button class="btn ghost small" id="quoteBtn" data-tip="Write these prices down for the customer as a quotation. No stock moves until it is sold.">Quote</button>' +
         '<button class="btn ghost small" id="holdBtn" data-tip="Park this sale and serve the next customer. Pick it up later from Held.">Hold</button>' +
         '<button class="btn ghost small" id="heldBtn" data-tip="Sales parked on this computer.">Held' + (sell.held ? ' (' + sell.held + ')' : '') + '</button>' +
@@ -37,6 +37,8 @@
     };
     A.$$('[data-cat]').forEach(b => b.onclick = () => { sell.cat = b.dataset.cat; A.$$('[data-cat]').forEach(x => x.classList.toggle('on', x === b)); tiles(); });
     A.$('#recent').onclick = recent;
+    // On a phone the sale sits in a sheet at the bottom: tap the bar to open or close it.
+    A.$('#cartHandle').onclick = () => A.$('.sell').classList.toggle('cart-open');
     A.$('#holdBtn').onclick = hold;
     A.$('#quoteBtn').onclick = makeQuote;
     A.$('#heldBtn').onclick = heldList;
@@ -245,6 +247,7 @@
 
   async function totals() {
     const el = A.$('#totals'); if (!el) return;
+    const items = sell.cart.length;
     sell.quote = null; let err = '';
     if (sell.cart.length) {
       try { sell.quote = await A.call('quote', { customerId: sell.customerId || undefined, quoteId: sell.quoteId || undefined, lines: sell.cart.map(l => ({ code: l.code, qty: l.qty, pack: l.pack || undefined, discount: l.discount || 0 })) }); }
@@ -258,6 +261,8 @@
     const vatOn = A.state.settings.tax.vatRegistered;
     const cashDue = sell.payment === 'split' ? (sell.split || []).filter(p => p.method === 'cash').reduce((t, p) => t + Math.round(A.num(p.amount) * 100), 0) : q.totalCents;
     const change = (sell.payment === 'cash' || (sell.payment === 'split' && cashDue > 0)) && sell.tendered !== '' ? Math.round(A.num(sell.tendered) * 100) - cashDue : null;
+    const chC = A.$('#chCount'), chT = A.$('#chTotal');
+    if (chC) { chC.textContent = items ? 'Sale · ' + items + (items === 1 ? ' item' : ' items') : 'Sale is empty'; chT.textContent = items ? A.money(q.totalCents) : ''; }
     el.innerHTML = (err ? '<div class="bad small" style="margin-bottom:6px">' + A.esc(err) + '</div>' : '') +
       (q.discountCents ? '<div class="r"><span>Discounts</span><span>−' + A.money(q.discountCents) + '</span></div>' : '') +
       (vatOn ? '<div class="r"><span>VAT included</span><span>' + A.money(q.vatCents) + '</span></div>' : '') +

@@ -97,7 +97,9 @@ function createApi(db, opts) {
   const service = createService(db, Object.assign({}, o, { useMpesa: mpesa.useForSale }));
   const importer = createImporter(service, db);
   const cloud = createSyncClient(db, service);
-  let sessionUserId = null;
+  // Who is signed in. The computer's own window has one session; each phone on the shop Wi-Fi gets its own.
+  const main = { userId: null };
+  let cur = main;
   let events = [], soon = null;
 
   function syncAndReport() {
@@ -118,15 +120,15 @@ function createApi(db, opts) {
   }
 
   function actor() {
-    const u = sessionUserId && service.userById(sessionUserId);
-    if (!u || !u.active) { sessionUserId = null; throw new service.UserError('Please sign in.'); }
+    const u = cur.userId && service.userById(cur.userId);
+    if (!u || !u.active) { cur.userId = null; throw new service.UserError('Please sign in.'); }
     return u;
   }
 
   const handlers = Object.assign({}, PUBLIC, {
-    setup: (s, x) => { const r = s.setup(x); sessionUserId = r.ownerId; return r; },
-    login: (s, x) => { const r = s.login(x.userId, x.pin); if (r.ok) sessionUserId = r.user.id; return r; },
-    logout: () => { sessionUserId = null; return true; },
+    setup: (s, x) => { if (cur.phone) throw new s.UserError('Set up Liquid on the computer.'); const r = s.setup(x); cur.userId = r.ownerId; return r; },
+    login: (s, x) => { const r = s.login(x.userId, x.pin); if (r.ok) { cur.userId = r.user.id; if (cur.phone) s.auditNote(r.user, 'phone.signin', null, { from: cur.phone }); } return r; },
+    logout: () => { cur.userId = null; return true; },
     /* An admin at the till approves with their own PIN, without the cashier signing out. */
     approveWithPin: (s, x) => {
       const admin = s.approverByPin(String(x.pin || ''));
@@ -170,7 +172,15 @@ function createApi(db, opts) {
     console.error('[adaptable] ' + method + ' failed:', e);
     return { ok: false, error: 'Something went wrong and nothing was saved. Details: ' + (e && e.message) };
   }
-  function call(method, args) {
+  // Linking or joining the cloud changes the whole computer, so it is only done at the computer itself.
+  const COMPUTER_ONLY = ['cloudJoin', 'cloudActivate', 'cloudJoinCode', 'mpesaSave', 'mpesaClear', 'importLegacy', 'importCatalogue'];
+  function callAs(st, method, args) {
+    cur = st;
+    if (st.phone && COMPUTER_ONLY.indexOf(method) >= 0) return { ok: false, error: 'This can only be done on the computer itself, not on a phone.' };
+    return call1(method, args);
+  }
+  function call(method, args) { return callAs(main, method, args); }
+  function call1(method, args) {
     try {
       let value;
       if (Object.prototype.hasOwnProperty.call(SIGNED_IN, method)) value = SIGNED_IN[method](service, actor(), args || {});
@@ -184,7 +194,12 @@ function createApi(db, opts) {
     }
   }
 
-  return { call, service, importer, cloud, signedInUserId: () => sessionUserId };
+  /* A separate sign-in for one phone. label says where it is from (shown in the activity record). */
+  function phoneSession(label) {
+    const st = { userId: null, phone: String(label || 'phone') };
+    return { call: (m, a) => callAs(st, m, a), userId: () => st.userId };
+  }
+  return { call, phoneSession, service, importer, cloud, signedInUserId: () => main.userId };
 }
 
 module.exports = { createApi };

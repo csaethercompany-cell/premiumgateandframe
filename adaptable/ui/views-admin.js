@@ -123,7 +123,7 @@
   let setTab = 'business';
   A.views.settings = async function (el) {
     const s = A.state.settings = await A.call('publicSettings');
-    const TABS = [['business', 'Business'], ['look', 'Look'], ['receipt', 'Receipt'], ['tax', 'VAT'], ['pay', 'Payments'], ['users', 'Staff'], ['branches', 'Branches'], ['cloud', 'Cloud'], ['backup', 'Backup'], ['licence', 'Licence'], ['log', 'Activity']];
+    const TABS = [['business', 'Business'], ['look', 'Look'], ['receipt', 'Receipt'], ['tax', 'VAT'], ['pay', 'Payments'], ['users', 'Staff'], ['branches', 'Branches'], ['cloud', 'Cloud'], ['backup', 'Backup'], ['phone', 'Phone'], ['licence', 'Licence'], ['log', 'Activity']];
     el.innerHTML = '<div class="tabs">' + TABS.map(t => '<button data-st="' + t[0] + '" class="' + (t[0] === setTab ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div><div id="sbody" class="enter"></div>';
     A.$$('[data-st]').forEach(b => b.onclick = () => { setTab = b.dataset.st; A.go('settings'); });
     await SET[setTab](A.$('#sbody'), s);
@@ -557,6 +557,30 @@
       }
       const wp = A.$('#wp-save');
       if (wp) wp.onclick = async () => { if (await A.try('setWebPassword', { password: A.$('#wp').value }) !== null) { A.toast('Website password saved.', 'ok'); A.go('settings'); } };
+    },
+    async phone(el) {
+      if (!window.adaptable || !window.adaptable.phone) { el.innerHTML = '<div class="card" style="max-width:620px"><h3>Phone</h3><p class="muted">Phone access is turned on from Liquid on the computer.</p></div>'; return; }
+      const r = await window.adaptable.phone('status');
+      if (!r.ok) { el.innerHTML = '<div class="card"><p class="bad">' + A.esc(r.error) + '</p></div>'; return; }
+      const st = r.value;
+      const qr = st.on && st.url && window.Receipt ? window.Receipt.qrSvg(st.url, 52) : '';
+      el.innerHTML = '<div class="card" style="max-width:680px"><h3>Use Liquid on your phone</h3>' +
+        '<p class="muted">Your iPhone or Android phone opens Liquid from this computer, with the same data, over the shop Wi-Fi. Each person still signs in with their own PIN, and can do only what their role allows. Nothing is opened to the internet.</p>' +
+        '<div class="g-pref"><div><b>Phone access</b><div class="small muted">' + (st.on ? 'On since ' + A.time(st.startedAt) + '. ' + st.phones + (st.phones === 1 ? ' phone' : ' phones') + ' signed in.' : 'Off. It also turns off by itself when Liquid closes.') + '</div></div>' +
+        '<div class="seg" id="phSeg"><button data-v="on" class="' + (st.on ? 'on' : '') + '">On</button><button data-v="off" class="' + (st.on ? '' : 'on') + '">Off</button></div></div>' +
+        (st.on ? (st.url ? '<div class="row" style="align-items:flex-start;gap:22px;margin-top:16px"><div class="ph-qr">' + qr + '</div><div style="flex:1;min-width:240px">' +
+            '<ol class="ph-steps"><li>Join the phone to the <b>same Wi-Fi</b> as this computer.</li><li>Open the phone\'s <b>Camera</b> and point it at the code. Tap the link that appears.</li><li>Tap your name and type your PIN.</li><li>On iPhone, tap <b>Share</b>, then <b>Add to Home Screen</b>, to get a Liquid icon.</li></ol>' +
+            '<p class="small muted">Or type this into the phone\'s browser:<br><code class="ph-url">' + A.esc(st.url) + '</code></p>' +
+            (st.urls.length > 1 ? '<p class="small muted">If that does not open, this computer has other addresses: ' + st.urls.slice(1).map(u => '<code class="ph-url">' + A.esc(u) + '</code>').join(' ') + '</p>' : '') + '</div></div>'
+          : '<p class="warn">This computer is not on a Wi-Fi or network right now. Connect it, then turn phone access off and on.</p>') +
+          '<p class="small muted" style="margin-top:12px">The first time, Windows may ask whether Liquid may use the network: choose <b>Private networks</b> and Allow. Turning phone access off and on makes a new code, and phones that used the old one must scan again.</p>' : '') +
+        '</div>';
+      A.$$('#phSeg button').forEach(b => b.onclick = async () => {
+        const x = await window.adaptable.phone(b.dataset.v);
+        if (!x.ok) { A.toast(x.error, 'err'); return; }
+        A.toast(b.dataset.v === 'on' ? 'Phone access is on. Scan the code with your phone.' : 'Phone access is off. Phones are signed out.', 'ok');
+        A.go('settings');
+      });
     },
     backup(el) {
       el.innerHTML = '<div class="card" style="max-width:620px"><h3>Backups</h3><p class="muted">Liquid saves every sale to this computer the moment it happens, and keeps an automatic copy each day for the last 30 days.</p>' +
