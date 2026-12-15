@@ -42,3 +42,14 @@ test('each person keeps their own mode and animation switch; a locked mode stops
   assert.deepEqual(s.setMyPrefs(cashier, { motion: true }), { mode: 'liquid', motion: true }, 'animations can still be switched');
   assert.equal(s.publicSettings().look.mode, 'professional');
 });
+
+test('the look chosen at setup is kept, and Aesthetic is a look like the others', async () => {
+  const db = await openDb(null);
+  const s = createService(db, {});
+  s.setup({ company: { name: 'Boutique' }, businessType: 'shop', look: { mode: 'aesthetic' }, owner: { name: 'Wairimu', pin: '1234' }, branches: ['Westlands'] });
+  assert.equal(s.publicSettings().look.mode, 'aesthetic');
+  const owner = s.userById(s.listUsersForLogin()[0].id);
+  s.updateSettings(owner, { look: { mode: 'executive' } });
+  assert.equal(s.publicSettings().look.mode, 'executive');
+  assert.deepEqual(s.setMyPrefs(owner, { mode: 'aesthetic' }), { mode: 'aesthetic', motion: true });
+});

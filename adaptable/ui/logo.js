@@ -5,13 +5,15 @@
  * page change sloshes it, signing in pours it in, and a paid sale drops the droplet in with a splash.
  * When the water is still, the animation loop stops completely and the logo is exactly the drawn mark.
  *
- *   professional  nothing moves, ever; one-colour static logo
- *   normal        the water answers taps on main buttons, page changes, sales, and a hand moving over it
- *   liquid        as normal, and the water also tilts with every movement of the mouse
+ *   professional  nothing moves, ever; one-colour static logo (executive and functional too)
+ *   normal, liquid, aesthetic
+ *                 the water moves only when something happens: signing in pours it, a paid sale drops the
+ *                 droplet in, an error recoils, a page change gives a small settle, and a hand on the logo
+ *                 itself stirs it. Ordinary presses and mouse movement never move it (0.27 "Calm").
  * Every screen asks this one motion layer to move things ("nudge", "navigate", "success", "error", "pour"). */
 (function () {
   const A = window.A;
-  const MODES = ['professional', 'executive', 'functional', 'normal', 'liquid'];
+  const MODES = ['professional', 'executive', 'functional', 'normal', 'liquid', 'aesthetic'];
   /* The still looks: nothing moves, flat and sharp. Executive and Functional build on Professional. */
   const STILL = ['professional', 'executive', 'functional'];
   A.isStill = m => STILL.indexOf(m || A.lookState.mode) >= 0;
@@ -104,7 +106,7 @@
     root.dataset.motion = A.motionOn() ? 'on' : 'off';
     // How figures appear: each look has its own style; Adaptable lets the company pick Still, Normal or Liquid.
     A.lookState.fx = !eff.motion ? 'still' : l.theme === 'adaptable' ? (['still', 'normal', 'liquid'].indexOf(l.adaptMotion) >= 0 ? l.adaptMotion : 'normal')
-      : A.isStill(eff.mode) ? 'pro' : eff.mode === 'liquid' ? 'liquid' : 'normal';
+      : A.isStill(eff.mode) ? 'pro' : eff.mode === 'liquid' ? 'liquid' : eff.mode === 'aesthetic' ? 'aesthetic' : 'normal';
     root.dataset.fx = A.lookState.fx;
     // Light (the default), Dark, or Adaptable: every surface tinted from the company colour.
     const adapt = l.theme === 'adaptable' ? adaptable(l) : null;
@@ -115,7 +117,7 @@
     const dark = root.dataset.theme === 'dark';
     const g = A.glowFor(l, dark);
     // Text on the company colour: dark on a light colour, light on a dark one. In Liquid the main colour is the edge-light pair.
-    if (eff.mode === 'liquid') root.style.setProperty('--on-primary', lumOf(mixHex(g[0], g[1], 0.5)) > 0.6 ? '#0A0A0A' : '#FFFFFF');
+    if (eff.mode === 'liquid') root.style.setProperty('--on-primary', lumOf(mixHex(g[0], '#FFFFFF', 0.07)) > 0.6 ? '#0A0A0A' : '#FFFFFF');
     else if (adapt && adapt.onPrimary) root.style.setProperty('--on-primary', adapt.onPrimary);
     else if (!dark) root.style.setProperty('--on-primary', lumOf(l.primary) > 0.62 ? '#0A0A0A' : '#F4F4F5');
     A.lookState.glowLeft = g[0]; A.lookState.glowRight = g[1]; A.lookState.primary = l.primary || '#1B1C1E';
@@ -135,7 +137,7 @@
     const dark = opts && opts.onDark !== undefined ? !!opts.onDark : document.documentElement.dataset.theme === 'dark';
     // The full Liquid mark carries soft-focus layers that are costly to redraw while the water moves; at small
     // sizes (the sidebar) they cannot be seen anyway, so small logos use the lighter drawing of the same mark.
-    const src = mode === 'liquid' ? ((size || 24) < 64 ? M.normal : M.liquid) : mode === 'normal' ? M.normal : (dark ? M.proWhite : M.proBlack);  // still looks use the one-colour mark
+    const src = mode === 'liquid' ? ((size || 24) < 64 ? M.normal : M.liquid) : mode === 'normal' || mode === 'aesthetic' ? M.normal : (dark ? M.proWhite : M.proBlack);  // still looks use the one-colour mark
     if (!src) return '';
     const p = 'lq' + (++seq) + '_';
     const svg = src.split('{{P}}').join(p).split('{{L}}').join(A.lookState.glowLeft || '#FF3D9A').split('{{R}}').join(A.lookState.glowRight || '#2F7BFF')
@@ -267,7 +269,6 @@
   /* ---------- what makes the water move ---------- */
   let rush = [];
   function rushed() { const t = Date.now(); rush = rush.filter(x => t - x < 60000); return rush.length > FEEL.rushPerMinute; }
-  const isLiquid = () => A.lookState.mode === 'liquid';
   const fromSide = x => x == null ? (Math.random() < 0.5 ? -1 : 1) : (x > window.innerWidth / 2 ? 1 : -1);
 
   A.motion = {
@@ -278,13 +279,12 @@
       if (rushed()) return;                      // a fast cashier gets no decoration
       const s = strength || 0.5, side = fromSide(fromX);
       ripple(side > 0 ? X1 - 90 : X0 + 90, 260 * s, 2);
-      if (isLiquid()) S.lean.v += -side * 16 * s;
       kick();
     },
     /* Going deeper sloshes right, going back sloshes left. A branch change is stronger. */
     navigate(dir, strong) {
       if (!A.motionOn()) return;
-      slosh(dir < 0 ? -1 : 1, strong ? 120 : (isLiquid() ? 90 : 40));
+      slosh(dir < 0 ? -1 : 1, strong ? 90 : 30);
       kick();
     },
     /* The signature moment: a sale paid, stock saved, a day closed. The droplet falls in. */
@@ -319,21 +319,13 @@
       const speed = Math.hypot(e.clientX - pointer.x, e.clientY - (pointer.y || e.clientY)) / (t - pointer.t);
       ripple(x, Math.min(140, speed * 70), 1.2); kick();
     }
-    if (isLiquid() && pointer.x != null && t > pointer.t) {
-      const vx = (e.clientX - pointer.x) / (t - pointer.t);      // px per ms
-      pointer.vx = pointer.vx * 0.6 + Math.max(-3, Math.min(3, vx)) * 0.4;
-      pointer.moving = Math.abs(vx) > 0.02;
-    }
     pointer.x = e.clientX; pointer.y = e.clientY; pointer.t = t;
-    if (pointer.moving) kick();
   }
   function onClick(e) {
     const b = e.target.closest && e.target.closest('button');
     if (e.target.closest && e.target.closest('.lq-logo')) { const lg = e.target.closest('.lq-logo'); ripple(logoX(lg, e.clientX, lg.getBoundingClientRect()), 420, 1.4); kick(); return; }
+    // Presses do not move the water: it answers what happened (a sale paid, an error), not every tap.
     if (!b || b.disabled) return;
-    if (b.classList.contains('primary')) A.motion.nudge(1, e.clientX);
-    // Everyday presses (adding items, ordinary buttons) only stir the water in Liquid mode, so a busy till does no extra work.
-    else if (isLiquid() && (b.classList.contains('btn') || b.classList.contains('tile'))) A.motion.nudge(0.45, e.clientX);
   }
   function onVisible() { if (document.hidden && raf) { cancelAnimationFrame(raf); raf = 0; } }
   let wired = '';

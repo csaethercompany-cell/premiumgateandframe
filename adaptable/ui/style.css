@@ -10,6 +10,7 @@
 
 @font-face { font-family: "Outfit"; src: url(fonts/outfit.woff2) format("woff2"); font-weight: 300 600; font-display: swap; }
 @font-face { font-family: "Manrope"; src: url(fonts/manrope.woff2) format("woff2"); font-weight: 400 800; font-display: swap; }
+@font-face { font-family: "Cormorant Garamond"; src: url(fonts/cormorant-500.woff2) format("woff2"); font-weight: 400 700; font-display: swap; }
 
 :root {
   --primary: #1B1C1E; --accent: #A8A9AD; --on-primary: #F4F4F5;
@@ -237,7 +238,7 @@ input[type=checkbox]:disabled { opacity: .45; cursor: not-allowed; }
   background: color-mix(in srgb, var(--bg) 94%, transparent); box-shadow: 0 1px 0 var(--line); }
 .topbar .ttl { min-width: 0; }
 .topbar .title { font-family: var(--f-display); font-size: 23px; font-weight: 500; letter-spacing: -.01em; line-height: 1.15; }
-.topbar .subtitle { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 44vw; }
+.topbar .subtitle { font-size: 12.5px; line-height: 1.4; color: var(--muted); max-width: 44vw; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .topbar .sp { flex: 1; }
 .chip { display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 6px 13px; border-radius: 99px; border: 0; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2);
   font-weight: 700; font-size: 13.5px; white-space: nowrap; transition: background var(--dur), box-shadow var(--dur), transform .15s; }
@@ -268,7 +269,7 @@ table.t td.num, table.t th.num { text-align: right; font-variant-numeric: tabula
 .pill.ok::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 18%, transparent); }
 .pill.ok { color: var(--text); }
 .pill.low, .pill.info { background: var(--metal); color: var(--on-primary); box-shadow: none; }
-.pill.out { background: var(--bad); color: #fff; box-shadow: 0 6px 14px -8px var(--bad); }
+.pill.out { background: color-mix(in srgb, var(--bad) 9%, var(--panel)); color: var(--bad); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 22%, transparent); }
 .empty { text-align: center; padding: 42px 20px; color: var(--muted); }
 .empty svg { opacity: .45; margin-bottom: 6px; }
 .kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
@@ -288,7 +289,7 @@ table.t td.num, table.t th.num { text-align: right; font-variant-numeric: tabula
 .cats button:hover { color: var(--text); }
 .cats button.on { color: var(--on-primary); box-shadow: none; }
 .cats:not(.has-ind) button.on { background: var(--metal); }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 12px; overflow-y: auto; padding: 10px 2px 24px; align-content: start; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 12px; overflow-y: auto; padding: 10px 2px 24px; align-content: start; grid-auto-rows: max-content; }
 .tile { position: relative; overflow: hidden; background: var(--panel); border: 0; border-radius: 20px; padding: 0; text-align: left; cursor: pointer; display: flex; flex-direction: column;
   box-shadow: var(--ring); transition: transform .35s var(--ease), box-shadow .35s ease; }
 .tile .ph { position: relative; height: 96px; background: var(--plate); display: grid; place-items: center; overflow: hidden;
@@ -297,7 +298,13 @@ table.t td.num, table.t th.num { text-align: right; font-variant-numeric: tabula
 .tile .nm { font-family: var(--f-display); font-weight: 500; font-size: 15px; line-height: 1.22; min-height: 2.45em; padding: 10px 12px 0; }
 .tile .pr { font-weight: 800; font-size: 15px; padding: 4px 12px 0; }
 .tile .st { font-size: 11.5px; color: var(--muted); padding: 2px 12px 11px; }
-.tile:hover { transform: translateY(-4px); box-shadow: var(--lift); }
+.tile:hover { transform: translateY(-2px); box-shadow: var(--lift); }
+/* A product with no picture gets no placeholder block: name, price and stock, nothing pretending to be a photo. */
+.tile.noimg .nm { padding-top: 14px; }
+.tile .st { display: flex; align-items: center; gap: 6px; }
+.tile .st .sd { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--good); }
+.tile .st .sd.low { background: var(--warn); }
+.tile .st .sd.out { background: var(--bad); }
 .tile:hover .ph img { transform: scale(1.05); }
 .tile:active { transform: scale(.97); }
 .tile.dim { opacity: .5; }
@@ -709,15 +716,12 @@ table.hist tr.hist-change td { color: var(--muted); font-style: italic; }
 [data-fx="pro"] .chart-card.rv-chart .trend { animation: drawLine .7s .2s cubic-bezier(.4,0,.2,1) both; }
 
 /* Liquid: fuller and glassy. Figures float up, a band of light passes over each card once, bars fill and settle like liquid. */
-@keyframes lqRow { from { opacity: 0; transform: translateY(10px) scale(.985); } }
-@keyframes lqKpi { from { opacity: 0; transform: translateY(14px) scale(.97); } }
-@keyframes lqSheen { from { transform: translateX(-120%) skewX(-18deg); } to { transform: translateX(260%) skewX(-18deg); } }
-@keyframes lqFill { 0% { transform: scaleY(0); } 70% { transform: scaleY(1.06); } 85% { transform: scaleY(.98); } 100% { transform: scaleY(1); } }
-[data-fx="liquid"] table.t tr.rv { animation: lqRow .42s cubic-bezier(.2,.9,.25,1) both; animation-delay: calc(var(--i) * 28ms); }
+@keyframes lqRow { from { opacity: 0; transform: translateY(6px); } }
+@keyframes lqKpi { from { opacity: 0; transform: translateY(8px); } }
+@keyframes lqFill { from { transform: scaleY(0); } }
+[data-fx="liquid"] table.t tr.rv { animation: lqRow .32s cubic-bezier(.2,.9,.25,1) both; animation-delay: calc(var(--i) * 14ms); }
 [data-fx="liquid"] .kpi.rv-kpi { animation: lqKpi .55s cubic-bezier(.2,.9,.25,1) both; animation-delay: calc(var(--i) * 55ms); }
-[data-fx="liquid"] .kpi.rv-kpi::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 40%; pointer-events: none;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, #fff 34%, transparent), transparent); animation: lqSheen 1.1s calc(var(--i) * 55ms + 250ms) cubic-bezier(.4,0,.2,1) both; }
-[data-fx="liquid"] .bars .bar.rv-bar { animation: lqFill .8s cubic-bezier(.3,.8,.3,1) both; animation-delay: calc(var(--i) * 24ms); }
+[data-fx="liquid"] .bars .bar.rv-bar { animation: lqFill .6s cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(var(--i) * 24ms); }
 [data-mode="liquid"] .bars .bar:not(.zero) { background: linear-gradient(180deg, color-mix(in srgb, var(--lq-right) 70%, #fff) 0, var(--lq-right) 30%, var(--lq-left) 100%); }
 [data-fx="liquid"] .chart-area .trend polyline { stroke: color-mix(in srgb, var(--lq-left) 60%, #fff); }
 [data-fx="liquid"] .chart-card.rv-chart .trend { animation: drawLine 1.3s .45s cubic-bezier(.4,0,.2,1) both; }
@@ -884,6 +888,7 @@ html[data-mode="executive"] h3 { font-size: 13px; text-transform: uppercase; let
 html[data-mode="executive"] .topbar { padding: 14px 28px; box-shadow: 0 1px 0 var(--line); }
 html[data-mode="executive"] .topbar .title { font-size: 20px; font-weight: 600; }
 html[data-mode="executive"] .card { padding: 22px 24px; }
+html[data-mode="executive"] .card.cart { padding: 0; }
 html[data-mode="executive"] .kpi { border-radius: 4px; padding: 16px 18px; box-shadow: 0 0 0 1px var(--line); }
 html[data-mode="executive"] .kpi .l { text-transform: uppercase; letter-spacing: .12em; font-size: 10.5px; font-weight: 600; }
 html[data-mode="executive"] .kpi .v { font-size: 30px; font-weight: 300; letter-spacing: -.02em; margin-top: 6px; }
@@ -1033,8 +1038,8 @@ html[data-mode="executive"] .kpi .v { font-size: min(30px, 12.5cqi); }
 .entry-name { max-width: 100%; overflow: hidden; padding: 0 .04em .1em; font-family: var(--f-display); font-weight: 300; letter-spacing: -.03em; line-height: 1.04;
   font-size: clamp(38px, 6.6vw, 104px); text-align: center; color: #F4F4F5; }
 .entry-name .row { display: inline-block; white-space: nowrap; }
-.entry-name .ch { display: inline-block; transform: translate3d(0, 112%, 0); transition: transform .78s cubic-bezier(.2,.85,.2,1); transition-delay: calc(520ms + var(--i) * 24ms); }
-.entry.go .entry-name .ch { transform: none; }
+.entry-name .row { transform: translate3d(0, 112%, 0); transition: transform .8s cubic-bezier(.2,.85,.2,1) .45s; }
+.entry.go .entry-name .row { transform: none; }
 .entry-line { width: min(760px, 74vw); height: 1px; margin-top: -10px; transform: scaleX(0);
   background: linear-gradient(90deg, transparent, rgba(255,255,255,.8) 18%, rgba(255,255,255,.8) 82%, transparent); transition: transform 1.05s cubic-bezier(.65,0,.2,1) .05s; }
 .entry.go .entry-line { transform: scaleX(1); }
@@ -1105,11 +1110,10 @@ html[data-mode="executive"] .kpi .v { font-size: min(30px, 12.5cqi); }
 .topbar { position: sticky; }
 .topbar .idx { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 10.5px; letter-spacing: .2em; line-height: 1; color: var(--muted); margin: 1px 0 4px; }
 .topbar .idx:empty { display: none; }
-.topbar .title.rise { animation: titleRise .6s cubic-bezier(.2,.85,.2,1) both; }
-@keyframes titleRise { from { transform: translate3d(0, 70%, 0); opacity: 0; } }
+.topbar .title.rise { animation: titleRise .28s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes titleRise { from { transform: translate3d(0, 6px, 0); opacity: 0; } }
 .levelbar { position: absolute; left: 22px; right: 22px; bottom: 0; height: 2px; border-radius: 2px; pointer-events: none; opacity: 0; transform: scaleX(0); transform-origin: 0 50%;
   background: linear-gradient(90deg, var(--lq-left), var(--lq-right)); }
-.levelbar.run { animation: levelRun .95s cubic-bezier(.65,0,.2,1); }
 @keyframes levelRun { 0% { opacity: 1; transform: scaleX(0); } 62% { opacity: 1; transform: scaleX(1); } 100% { opacity: 0; transform: scaleX(1); } }
 [data-pro] .levelbar { display: none; }
 [data-pro] .topbar .title.rise { animation: none; }
@@ -1117,38 +1121,148 @@ html[data-motion="off"] .levelbar, html[data-motion="off"] .topbar .title.rise, 
 html[data-motion="off"] .login.depth .login-hero h1 .big { animation: none; }
 /* The company in the menu: its Liquid box and its full name, never cut mid-letter. */
 .side .co .lq-co { filter: drop-shadow(0 8px 10px rgba(0,0,0,.25)); }
-/* Floating glass boxes behind the sign-in: drawn once, moved only by the pointer. */
-.login.depth { --sb-water: color-mix(in srgb, var(--primary) 55%, #9FB4D9); }
-.stage-boxes { position: absolute; inset: 0; pointer-events: none; }
-.sbx { position: absolute; display: block; --px: 0px; --py: 0px; transition: transform 1.1s cubic-bezier(.2,.8,.2,1); animation: boxIn 1.4s cubic-bezier(.2,.85,.2,1) both; }
-.sbx svg { width: 100%; height: 100%; display: block; }
-.sb1 { width: 280px; height: 280px; left: 38%; top: -70px; transform: translate3d(var(--px), var(--py), 0) rotate(-9deg); animation-delay: .25s; }
-.sb2 { width: 170px; height: 170px; right: 4%; bottom: 6%; transform: translate3d(var(--px), var(--py), 0) rotate(7deg); opacity: .7; animation-delay: .4s; }
-.sb3 { width: 96px; height: 96px; left: 30%; bottom: 10%; transform: translate3d(var(--px), var(--py), 0) rotate(14deg); opacity: .45; animation-delay: .55s; }
-@keyframes boxIn { from { opacity: 0; translate: 0 50px; } }
-html[data-motion="off"] .sbx { animation: none; }
-@media (max-width: 1180px) { .sb1 { width: 200px; height: 200px; top: 4%; } .sb2 { display: none; } }
-@media (max-width: 760px) { .stage-boxes { display: none; } }
-/* Floating glass boxes behind the sign-in: drawn once, moved only by the pointer. */
-.login.depth { --sb-water: color-mix(in srgb, var(--primary) 55%, #9FB4D9); }
-.stage-boxes { position: absolute; inset: 0; pointer-events: none; }
-.sbx { position: absolute; display: block; --px: 0px; --py: 0px; transition: transform 1.1s cubic-bezier(.2,.8,.2,1); animation: boxIn 1.4s cubic-bezier(.2,.85,.2,1) both; }
-.sbx svg { width: 100%; height: 100%; display: block; }
-.sb1 { width: 280px; height: 280px; left: 38%; top: -70px; transform: translate3d(var(--px), var(--py), 0) rotate(-9deg); animation-delay: .25s; }
-.sb2 { width: 170px; height: 170px; right: 4%; bottom: 6%; transform: translate3d(var(--px), var(--py), 0) rotate(7deg); opacity: .7; animation-delay: .4s; }
-.sb3 { width: 96px; height: 96px; left: 30%; bottom: 10%; transform: translate3d(var(--px), var(--py), 0) rotate(14deg); opacity: .45; animation-delay: .55s; }
-@keyframes boxIn { from { opacity: 0; translate: 0 50px; } }
-html[data-motion="off"] .sbx { animation: none; }
-@media (max-width: 1180px) { .sb1 { width: 200px; height: 200px; top: 4%; } .sb2 { display: none; } }
-@media (max-width: 760px) { .stage-boxes { display: none; } }
-/* Product tiles: the liquid in each tile is its stock at this branch, level and still. */
-html:not([data-pro]) .tile .ph { isolation: isolate; font-family: var(--f-display); font-weight: 300; font-size: 30px; letter-spacing: .02em; color: color-mix(in srgb, var(--text) 55%, transparent);
-  background: linear-gradient(180deg, var(--panel-2), var(--plate)); }
-html:not([data-pro]) .tile .ph::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 100%; z-index: -1; transform-origin: 50% 100%; transform: scaleY(var(--lv, 0));
-  background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 26%, transparent), color-mix(in srgb, var(--primary) 12%, transparent)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--primary) 55%, transparent); }
-html[data-theme="dark"]:not([data-pro]) .tile .ph::after { background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 30%, rgba(255,255,255,.14)), color-mix(in srgb, var(--primary) 14%, rgba(255,255,255,.03))); box-shadow: inset 0 1px 0 rgba(255,255,255,.4); }
-html:not([data-pro]) .tile .ph.low::after { background: linear-gradient(180deg, color-mix(in srgb, var(--warn) 36%, transparent), color-mix(in srgb, var(--warn) 14%, transparent)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--warn) 70%, transparent); }
-html:not([data-pro]) .tile .ph img { position: relative; z-index: 1; }
 /* The company's first word on the sign-in is never broken: a long one is set smaller to fit its column. */
 .login.depth .login-hero h1 .big { font-size: min(clamp(40px, 6.2vw, 104px), calc(50vw / (var(--wl, 6) * .56))); overflow-wrap: normal; white-space: nowrap; }
 @media (max-width: 1180px) { .login.depth .login-hero h1 .big { font-size: min(clamp(34px, 8vw, 92px), calc(86vw / (var(--wl, 6) * .56))); } }
+
+/* ======================================================================================================
+   0.27 Calm. Liquid is glass, but tailored: no bubble shapes, no glossy bands, no coloured glows.
+   The main colour is one solid finish. Motion is for the way in and for moments that mean something.
+   ====================================================================================================== */
+[data-mode="liquid"] { --r-card: 20px; --r-in: 14px; --r-ctl: 12px;
+  --metal: linear-gradient(180deg, color-mix(in srgb, var(--lq-left) 86%, #fff), var(--lq-left));
+  --lift: 0 0 0 1px rgba(255,255,255,.9), 0 18px 34px -24px rgba(20,22,40,.4), var(--edge); }
+[data-mode="liquid"][data-theme="dark"] { --lift: 0 0 0 1px rgba(255,255,255,.14), 0 18px 34px -24px #000, var(--edge); }
+[data-mode="liquid"] .btn, [data-mode="liquid"] .btn.small, [data-mode="liquid"] .btn.big, [data-mode="liquid"] .chip { border-radius: 12px; }
+[data-mode="liquid"] .pays button { border-radius: 14px; }
+[data-mode="liquid"] .search input { border-radius: 14px; }
+[data-mode="liquid"] .kpi { border-radius: 18px; }
+[data-mode="liquid"] .tile { border-radius: 16px; }
+[data-mode="liquid"] .cart { border-radius: 22px; }
+[data-mode="liquid"] .modal, [data-mode="liquid"] .drawer, [data-mode="liquid"] .palette { border-radius: 22px; }
+[data-mode="liquid"] .btn.primary, [data-mode="liquid"] .navs .ind, [data-mode="liquid"] .pays button.on { background: var(--metal); }
+[data-mode="liquid"] .btn.primary, [data-mode="liquid"] .ind, [data-mode="liquid"] .pays button.on, [data-mode="liquid"] .avatar {
+  box-shadow: 0 8px 20px -12px rgba(10,12,20,.55), inset 0 1px 0 rgba(255,255,255,.16); }
+[data-mode="liquid"] .tile:hover { transform: translateY(-2px); }
+
+/* ======================================================================================================
+   Aesthetic: for fashion, beauty, boutiques and lounges. Ivory paper, a fine serif for names and figures,
+   hairlines instead of shadows, the company colour as one flat ink. Movement is slow fades only.
+   ====================================================================================================== */
+html[data-mode="aesthetic"] {
+  --f-display: "Cormorant Garamond", "Iowan Old Style", Georgia, serif;
+  --r-card: 6px; --r-in: 4px; --r-ctl: 4px;
+  --bg: #F5F2EC; --bg-2: #EFEBE4; --panel: #FCFBF8; --panel-2: #F4F0EA; --plate: #ECE7DF;
+  --line: rgba(40,32,24,.09); --line-2: rgba(40,32,24,.17); --text: #1D1A16; --muted: #7D756B;
+  --soft: color-mix(in srgb, var(--primary) 5%, var(--panel)); --soft-2: color-mix(in srgb, var(--primary) 9%, var(--panel));
+  --shadow: 0 0 0 1px var(--line); --ring: 0 0 0 1px var(--line);
+  --lift: 0 0 0 1px var(--line-2), 0 14px 30px -24px rgba(40,32,24,.35); --deep: 0 0 0 0 transparent;
+  --metal: var(--primary);
+}
+html[data-mode="aesthetic"][data-theme="dark"] {
+  --bg: #12100E; --bg-2: #171412; --panel: #1A1715; --panel-2: #211E1B; --plate: #24201C;
+  --line: rgba(255,245,230,.08); --line-2: rgba(255,245,230,.15); --text: #EEE8DF; --muted: #A39A8E;
+  --soft: rgba(255,245,230,.05); --soft-2: rgba(255,245,230,.09);
+  --lift: 0 0 0 1px var(--line-2), 0 14px 30px -24px #000; --metal: #E9E2D6; --on-primary: #12100E;
+}
+html[data-mode="aesthetic"] body { letter-spacing: .005em; }
+html[data-mode="aesthetic"] h1, html[data-mode="aesthetic"] h2 { font-weight: 500; letter-spacing: 0; }
+html[data-mode="aesthetic"] h1 { font-size: 2.3em; }
+html[data-mode="aesthetic"] h2 { font-size: 1.6em; }
+html[data-mode="aesthetic"] h3 { font-family: var(--f-body); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .18em; color: var(--muted); }
+html[data-mode="aesthetic"] .topbar .title { font-size: 31px; font-weight: 500; letter-spacing: 0; line-height: 1.05; }
+html[data-mode="aesthetic"] .eyebrow { letter-spacing: .26em; }
+html[data-mode="aesthetic"] .kpi { --kv: 34px; border-radius: var(--r-card); }
+html[data-mode="aesthetic"] .kpi .v, html[data-mode="aesthetic"] .cart .totals .grand { font-weight: 500; letter-spacing: 0; font-variant-numeric: lining-nums tabular-nums; }
+html[data-mode="aesthetic"] .kpi .l { text-transform: uppercase; letter-spacing: .14em; font-size: 10.5px; font-weight: 700; }
+html[data-mode="aesthetic"] .cart .totals .grand { font-size: 40px; }
+html[data-mode="aesthetic"] .cart .head h2 { font-size: 28px; }
+html[data-mode="aesthetic"] .btn, html[data-mode="aesthetic"] .btn.small, html[data-mode="aesthetic"] .btn.big, html[data-mode="aesthetic"] .chip, html[data-mode="aesthetic"] .seg,
+html[data-mode="aesthetic"] .seg button, html[data-mode="aesthetic"] .pays button, html[data-mode="aesthetic"] .search input, html[data-mode="aesthetic"] .cats button,
+html[data-mode="aesthetic"] .tile, html[data-mode="aesthetic"] .user-tile, html[data-mode="aesthetic"] .mode-card, html[data-mode="aesthetic"] .pill, html[data-mode="aesthetic"] .cart,
+html[data-mode="aesthetic"] .modal, html[data-mode="aesthetic"] .drawer, html[data-mode="aesthetic"] .palette, html[data-mode="aesthetic"] .navs .ind, html[data-mode="aesthetic"] .side .nav { border-radius: 4px; }
+html[data-mode="aesthetic"] .btn { font-weight: 600; letter-spacing: .02em; }
+html[data-mode="aesthetic"] .btn.primary, html[data-mode="aesthetic"] .btn.big { text-transform: uppercase; letter-spacing: .14em; font-size: 13px; font-family: var(--f-body); font-weight: 700; }
+html[data-mode="aesthetic"] .btn.primary, html[data-mode="aesthetic"] .pays button.on, html[data-mode="aesthetic"] .cats button.on, html[data-mode="aesthetic"] .avatar { box-shadow: none; }
+html[data-mode="aesthetic"] .card, html[data-mode="aesthetic"] .tile, html[data-mode="aesthetic"] .cart { box-shadow: 0 0 0 1px var(--line); }
+html[data-mode="aesthetic"] .tile:hover { transform: none; box-shadow: 0 0 0 1px var(--text); }
+html[data-mode="aesthetic"] .tile .nm { font-family: var(--f-body); font-weight: 600; font-size: 14px; }
+html[data-mode="aesthetic"] .tile .pr { font-weight: 700; }
+html[data-mode="aesthetic"] table.t th { font-size: 10.5px; letter-spacing: .16em; }
+html[data-mode="aesthetic"] table.t td { border-bottom: 1px solid var(--line); }
+html[data-mode="aesthetic"] table.t tr:nth-child(odd) td { background: transparent; }
+html[data-mode="aesthetic"] .side .nav { font-weight: 600; font-size: 13.5px; }
+html[data-mode="aesthetic"] .side .nav.on { color: var(--text); }
+html[data-mode="aesthetic"] .navs .ind { background: var(--plate); box-shadow: inset 2px 0 0 var(--text); }
+html[data-mode="aesthetic"][data-side="dark"] .side .nav.on, html[data-mode="aesthetic"][data-side="brand"] .side .nav.on { color: #fff; }
+html[data-mode="aesthetic"][data-side="dark"] .navs .ind, html[data-mode="aesthetic"][data-side="brand"] .navs .ind { background: rgba(255,255,255,.1); box-shadow: inset 2px 0 0 #fff; }
+html[data-mode="aesthetic"] .side .co .nm { font-size: 19px; font-weight: 500; line-height: 1.05; }
+html[data-mode="aesthetic"] .plate-dark { border-radius: 4px; }
+html[data-mode="aesthetic"] .bars .bar:not(.zero) { background: var(--text); opacity: .82; }
+/* The sign-in and the way in stay dark, like a boutique at night; the name is set in the serif. */
+html[data-mode="aesthetic"] .login.depth .login-hero h1 .big, html[data-mode="aesthetic"] .entry-name { font-weight: 500; letter-spacing: -.01em; }
+html[data-mode="aesthetic"] .login.depth .who h2, html[data-mode="aesthetic"] .login.depth .user-tile .nm { font-family: var(--f-display); font-weight: 500; letter-spacing: 0; }
+html[data-mode="aesthetic"] .login.depth .user-tile .nm { font-size: 24px; }
+/* Figures in reports: slow fades, nothing slides or bounces. */
+@keyframes aeFade { from { opacity: 0; } }
+[data-fx="aesthetic"] table.t tr.rv { animation: aeFade .5s ease both; animation-delay: calc(var(--i) * 10ms); }
+[data-fx="aesthetic"] .kpi.rv-kpi { animation: aeFade .7s ease both; animation-delay: calc(var(--i) * 60ms); }
+[data-fx="aesthetic"] .bars .bar.rv-bar { animation: aeFade .8s ease both; animation-delay: calc(var(--i) * 12ms); }
+[data-fx="aesthetic"] .chart-card.rv-chart .trend { animation: aeFade 1s .2s ease both; }
+html[data-mode="aesthetic"] .topbar .title.rise { animation: aeFade .4s ease both; }
+.mode-prev[data-prev="aesthetic"] { background: #F5F2EC; }
+/* ---------- first-run: choose the look (each preview is drawn in its own colours, not the page's) ---------- */
+.styles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.style-card { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; text-align: left; padding: 10px 10px 14px; border: 0; border-radius: 16px; cursor: pointer; color: inherit;
+  background: var(--panel); box-shadow: 0 0 0 1px var(--line); transition: box-shadow .2s ease, transform .2s ease; }
+.style-card:hover { box-shadow: 0 0 0 1px var(--line-2), var(--lift); }
+.style-card.on { box-shadow: 0 0 0 2px var(--text), var(--lift); }
+.style-card .st-top { display: flex; align-items: baseline; gap: 8px; margin-top: 4px; padding: 0 4px; }
+.style-card .st-top b { font-family: var(--f-display); font-weight: 500; font-size: 18px; }
+.style-card .st-kind { font-size: 10.5px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+.style-card .st-sug { margin: 0 4px; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: var(--soft-2); color: var(--text); }
+.style-card > .small { padding: 0 4px; line-height: 1.4; }
+.lkp { position: relative; width: 100%; aspect-ratio: 16 / 10; display: grid; grid-template-columns: 18% 1fr 30%; gap: 5px; padding: 6px; overflow: hidden; font-size: 7px; line-height: 1.2; }
+.lkp-side { display: flex; flex-direction: column; gap: 4px; padding: 6px 4px; }
+.lkp-side i { display: block; height: 5px; border-radius: 3px; background: currentColor; opacity: .18; }
+.lkp-side i.on { opacity: 1; }
+.lkp-main { display: flex; flex-direction: column; gap: 4px; padding: 4px 2px; min-width: 0; }
+.lkp-title { font-size: 10px; }
+.lkp-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.lkp-tile { height: 22px; padding: 4px; display: flex; flex-direction: column; gap: 3px; }
+.lkp-tile b, .lkp-tile s { display: block; height: 3px; border-radius: 2px; background: currentColor; opacity: .55; text-decoration: none; }
+.lkp-tile s { width: 55%; opacity: .9; }
+.lkp-cart { display: flex; flex-direction: column; justify-content: flex-end; gap: 3px; padding: 6px; }
+.lkp-tl { opacity: .6; }
+.lkp-amt { font-size: 10.5px; white-space: nowrap; }
+.lkp-pay { text-align: center; padding: 4px 2px; font-size: 6.5px; }
+/* Liquid: soft glass on a lit grey room */
+.lkp-liquid { border-radius: 12px; color: #16171A; background: radial-gradient(120% 90% at 0% 0%, #D9DBE0, transparent 60%), radial-gradient(120% 90% at 100% 100%, #E3E5EA, transparent 60%), #F1F2F4; font-family: "Outfit", sans-serif; }
+.lkp-liquid .lkp-side, .lkp-liquid .lkp-cart, .lkp-liquid .lkp-tile { background: rgba(255,255,255,.72); box-shadow: 0 0 0 1px rgba(255,255,255,.9), 0 6px 12px -10px rgba(20,22,40,.5); border-radius: 7px; }
+.lkp-liquid .lkp-title { font-weight: 300; font-size: 11px; }
+.lkp-liquid .lkp-amt { font-weight: 400; }
+.lkp-liquid .lkp-pay { border-radius: 6px; color: #fff; background: linear-gradient(180deg, #3A3B3F, #1B1C1E); }
+/* Executive: white paper, hairlines, square */
+.lkp-executive { border-radius: 4px; color: #111214; background: #F6F6F7; font-family: "Segoe UI", system-ui, sans-serif; }
+.lkp-executive .lkp-side { background: #fff; box-shadow: 1px 0 0 rgba(17,18,20,.08); }
+.lkp-executive .lkp-side i.on { box-shadow: -3px 0 0 #111214; opacity: .9; }
+.lkp-executive .lkp-tile, .lkp-executive .lkp-cart { background: #fff; box-shadow: 0 0 0 1px rgba(17,18,20,.09); border-radius: 2px; }
+.lkp-executive .lkp-title { font-weight: 600; }
+.lkp-executive .lkp-amt { font-weight: 300; }
+.lkp-executive .lkp-pay { border-radius: 2px; color: #fff; background: #111214; font-weight: 600; }
+/* Aesthetic: ivory, serif, hairlines */
+.lkp-aesthetic { border-radius: 4px; color: #1D1A16; background: #F5F2EC; font-family: "Cormorant Garamond", Georgia, serif; }
+.lkp-aesthetic .lkp-side { box-shadow: 1px 0 0 rgba(40,32,24,.12); }
+.lkp-aesthetic .lkp-side i { height: 3px; }
+.lkp-aesthetic .lkp-tile, .lkp-aesthetic .lkp-cart { background: #FCFBF8; box-shadow: 0 0 0 1px rgba(40,32,24,.1); border-radius: 2px; }
+.lkp-aesthetic .lkp-tile b, .lkp-aesthetic .lkp-tile s { height: 2px; }
+.lkp-aesthetic .lkp-title { font-size: 13px; font-weight: 500; }
+.lkp-aesthetic .lkp-amt { font-size: 12.5px; font-weight: 500; }
+.lkp-aesthetic .lkp-pay { border-radius: 1px; color: #F5F2EC; background: #1D1A16; font-family: "Manrope", sans-serif; letter-spacing: .14em; text-transform: uppercase; font-size: 5.5px; font-weight: 700; }
+@media (max-width: 1180px) { .styles { grid-template-columns: 1fr; } .style-card { display: grid; grid-template-columns: 160px 1fr; column-gap: 14px; } .style-card .lkp { grid-row: span 3; } }
+html[data-mode="aesthetic"] body, html[data-mode="aesthetic"] .kpi-inline { font-variant-numeric: lining-nums tabular-nums; }
+html[data-mode="aesthetic"] .ind, html[data-mode="aesthetic"] .cats button.on { border-radius: 4px; }
+@media (min-width: 761px) {
+  html[data-mode="aesthetic"] .side, html[data-mode="aesthetic"] .main { border-radius: 8px; }
+  html[data-mode="aesthetic"] .topbar { border-radius: 6px; }
+}

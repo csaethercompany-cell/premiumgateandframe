@@ -293,3 +293,24 @@ QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.
   once, when paid. Commission can never be more than the sale; voiding a sale cancels commission not yet paid;
   paid commission never changes, and cancelling its expense makes it owed again. Sales by staff shows each
   person's selling, less returns, with profit. The Number check covers commission too.
+
+## Calm (0.27)
+
+Built to pass a demanding buyer, in Nairobi or New York: nothing that reads as a toy.
+
+- **Choose the look at the start.** First-run setup now asks "How should Liquid look?" right after the type of
+  business: Liquid (balanced, the default), Executive (serious) or Aesthetic (refined), each with a small drawing
+  of the till, plus Functional, Professional and Normal. The look suiting the business type is marked
+  (hardware and pharmacy: Executive; bar and salon: Aesthetic). Changeable any time in Design.
+- **Aesthetic** (new): ivory paper, Cormorant Garamond for names and figures (OFL, ui/fonts), hairlines instead of
+  shadows, the company colour as one flat ink, square corners; figures fade in and are shown as they are.
+- **Liquid, calmer.** The water moves only when something happens (signing in, a paid sale, an error, a small
+  settle between screens, a hand on the logo itself). It no longer tilts with the mouse or stirs on every press.
+  Tailored corners instead of pills, one solid main colour instead of a two-colour gloss, no sweeping sheens,
+  report bars settle without bouncing. The entrance sets the name as one line (1.6 s). The sign-in has no
+  floating boxes and no line through the page. Setup ends without confetti.
+- **Product tiles** show no placeholder initials and no stock "liquid": name, price, code and stock with a small
+  dot (green, amber at the reorder level, red when out). About twice as many products fit on the till.
+- **Fixed:** with more products than fit on screen, tiles collapsed to thin lines (grid rows shrank to zero).
+  Executive's sale panel no longer pushes "Recent sales" onto a second line. Screen hints wrap instead of being
+  cut mid-sentence; the "01 / 14" screen counter is gone. Zero stock is a quiet red figure, not a red alarm.

@@ -54,7 +54,7 @@
     A.applyLook(s.look);
     const words = String(s.company.name || 'Liquid').trim().split(/\s+/);
     const depth = !A.isStill();
-    root.innerHTML = '<div class="login' + (depth ? ' depth' : '') + '">' + (depth ? '<div class="stage-light" aria-hidden="true"></div><div class="stage-line" aria-hidden="true"></div>' + (A.stageBoxes ? A.stageBoxes() : '') : '') + '<div class="box">' +
+    root.innerHTML = '<div class="login' + (depth ? ' depth' : '') + '">' + (depth ? '<div class="stage-light" aria-hidden="true"></div>' : '') + '<div class="box">' +
       '<div class="login-hero plate-dark enter">' + (s.company.logo && !A.hasBrandMark(s) ? '<img class="co-logo" src="' + A.esc(s.company.logo) + '" alt="">' : '') +
         '<div class="float' + (A.hasBrandMark(s) || (depth && !s.company.logo) ? ' co-float' : '') + '">' + (A.hasBrandMark(s) ? A.liquidCo(190, { onDark: true }) : depth && !s.company.logo ? A.liquidCo(190, { onDark: true, monogram: true }) : A.liquid(170, { onDark: true })) + '</div>' +
         '<p class="eyebrow">Point of sale</p><h1><span class="big" style="--wl:' + Math.max(6, words[0].length) + '">' + A.esc(words[0]) + '</span>' + A.esc(words.slice(1).join(' ')) + '</h1>' +
@@ -65,7 +65,6 @@
       '<p style="margin:0"><button class="btn ghost" id="newAcct">' + A.icon('user', 18) + ' New here? Create my account</button></p>' +
       '<div class="powered-by">' + A.liquid(22) + ' Powered by <b>Liquid</b></div></div></div></div>';
     if (A.motion) setTimeout(() => A.motion.pour(), 350);
-    if (depth && A.stageLight) A.stageLight(A.$('.login'));
     A.$('#newAcct').onclick = createAccount;
     A.$$('[data-user]').forEach(b => b.onclick = async () => {
       const u = users.find(x => x.id === b.dataset.user);
@@ -171,7 +170,7 @@
       items.map(n => '<button class="nav" data-nav="' + n.id + '">' + A.icon(n.icon) + '<span>' + (n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '</span>' + (n.id === 'approvals' ? '<span class="badge hidden" id="pendingBadge"></span>' : '') + (n.id === 'expenses' ? '<span class="badge hidden" data-xbadge></span>' : '') + '</button>').join('') +
       '</div><div class="grow"></div><div class="side-foot"><button class="side-help" id="brandBtn" data-tour="help" data-tip="Step-by-step help for this screen, the tour, and how to reach support. Shortcut: F1.">' + A.icon('help', 18) + '<span>Help</span></button>' +
       '<span class="runs" aria-label="Runs on Liquid">' + '<i class="lv" aria-hidden="true"></i><span>runs on <b>Liquid</b></span></span></div></nav>' +
-      '<div class="main"><header class="topbar"><div class="levelbar" aria-hidden="true"></div><div class="ttl"><div class="idx" id="titleIdx"></div><div class="title" id="title"></div><div class="subtitle" id="subtitle"></div></div><div class="sp"></div>' +
+      '<div class="main"><header class="topbar"><div class="levelbar" aria-hidden="true"></div><div class="ttl"><div class="title" id="title"></div><div class="subtitle" id="subtitle"></div></div><div class="sp"></div>' +
       '<button class="btn search-btn" id="searchBtn" data-tip="Search products, screens and actions from anywhere. Shortcut: Ctrl+K.">' + A.icon('search', 18) + '<span>Search</span><kbd>Ctrl K</kbd></button>' +
       '<button class="chip hidden" id="licChip"></button>' +
       '<button class="chip shift hidden" id="shiftChip" data-tip="Start your shift with the cash in the drawer; your sales are recorded under you. When someone takes over, they press your shift and you count the cash together. At closing, end the shift to print the Z report."></button>' +
@@ -202,11 +201,12 @@
 
   /* ---------- your look: mode and animations, per person ---------- */
   const MODE_INFO = [
-    ['executive', 'Executive', 'Boardroom calm: clean type, fine lines, figures first. What a CEO expects to see.'],
+    ['liquid', 'Liquid', 'The signature look. Clear glass and calm light; it moves only when something happens. Suits most businesses.'],
+    ['executive', 'Executive', 'Boardroom calm: clean type, fine lines, figures first. Nothing moves. For wholesalers, hardware, offices and factories.'],
+    ['aesthetic', 'Aesthetic', 'Ivory paper, a fine serif and hairlines. For fashion, beauty, boutiques and lounges.'],
     ['functional', 'Functional', 'Nothing to distract you. Large, clear text and big buttons. The easiest to read.'],
     ['professional', 'Professional', 'Calm and sharp. Nothing moves. For factories, offices and wholesalers.'],
-    ['normal', 'Normal', 'Clean, with small quiet movement. For most shops.'],
-    ['liquid', 'Liquid', 'Glass and light, and a logo that is alive. For clubs, lounges and fashion.']
+    ['normal', 'Normal', 'Clean, with small quiet movement. For most shops.']
   ];
   A.MODE_INFO = MODE_INFO;
   async function savePrefs(patch) {
@@ -251,7 +251,7 @@
       '<h3>My look</h3>' + (locked ? '<p class="muted small">Your admin has set one look for everyone.</p>' : '') +
       '<div class="modes">' + MODE_INFO.map(x => '<button class="mode-card' + (eff.mode === x[0] ? ' on' : '') + '" data-mode="' + x[0] + '"' + (locked ? ' disabled' : '') + '>' +
         '<span class="mode-prev on-dark-' + (x[0] === 'liquid' ? 'yes' : 'no') + '" data-prev="' + x[0] + '"></span><b>' + x[1] + '</b><span class="small muted">' + x[2] + '</span></button>').join('') + '</div>' +
-      (u.prefs && u.prefs.mode && !locked ? '<p class="small"><button class="btn ghost small" data-mode="">Use the company look (' + A.esc((MODE_INFO.find(x => x[0] === (l.mode || 'normal')) || MODE_INFO[1])[1]) + ')</button></p>' : '') +
+      (u.prefs && u.prefs.mode && !locked ? '<p class="small"><button class="btn ghost small" data-mode="">Use the company look (' + A.esc((MODE_INFO.find(x => x[0] === (l.mode || 'normal')) || MODE_INFO[5])[1]) + ')</button></p>' : '') +
       '<div class="g-pref" style="border-top:1px solid var(--line);margin-top:10px"><div><b>Animations</b><div class="small muted">Off freezes everything at once. Colours and looks stay.' + '</div></div>' +
       '<div class="seg" id="motSeg"><button data-v="1" class="' + (eff.motion ? 'on' : '') + '">On</button><button data-v="0" class="' + (eff.motion ? '' : 'on') + '">Off</button></div></div>' +
       '<div class="row end" style="margin-top:16px"><button class="btn" id="mmGuide">' + A.icon('help', 18) + ' Guide</button><button class="btn danger" id="mmOut">' + A.icon('out', 18) + ' Sign out</button></div>');
@@ -348,7 +348,7 @@
       { label: 'Open the guide', hint: 'Help for this screen (F1)', kw: 'help how manual explain lost', icon: 'help', run: () => A.openGuide() },
       { label: 'Get help or report a problem', hint: 'Contact Liquid support', kw: 'problem issue bug error broken support contact help call email whatsapp not working', icon: 'help', run: () => A.openHelpDesk() },
       { label: 'Design: themes, colours, look and logo', hint: 'Change how Liquid looks', kw: 'design colour color theme logo dark light font look style appearance executive functional', icon: 'brush', run: () => A.go('design') },
-      { label: 'My look and animations', hint: 'Executive, Functional, Professional, Normal or Liquid', kw: 'my look animation motion still', icon: 'user', run: userMenu },
+      { label: 'My look and animations', hint: 'Liquid, Executive, Aesthetic, Functional, Professional or Normal', kw: 'my look animation motion still', icon: 'user', run: userMenu },
       adm && { label: 'Receipt design and printer', hint: 'Settings, Receipt', kw: 'receipt printer print paper logo qr footer etr kra thermal', icon: 'print', run: setTab('receipt') },
       adm && { label: 'VAT', hint: 'Settings, VAT', kw: 'vat tax kra 16', icon: 'settings', run: setTab('tax') },
       adm && { label: 'Staff and PINs', hint: 'Settings, Staff', kw: 'staff user employee cashier pin password reset role permission', icon: 'users', run: setTab('users') },
@@ -412,8 +412,6 @@
     A.state.view = view;
     A.$$('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === view));
     A.$('#title').textContent = TITLES[view] || '';
-    const ix = A.$('#titleIdx'), pos = A.$$('.side [data-nav]').findIndex(b => b.dataset.nav === view);
-    if (ix) ix.textContent = pos >= 0 ? String(pos + 1).padStart(2, '0') + ' / ' + String(A.$$('.side [data-nav]').length).padStart(2, '0') : '';
     if (A.depthNavigate && from !== to) A.depthNavigate();
     A.$('#subtitle').textContent = (A.SCREEN_HINTS || {})[view] || '';
     if (A.guideViewChanged) A.guideViewChanged();

@@ -310,8 +310,9 @@
     };
     requestAnimationFrame(tick);
   }
-  /* Styles: 'pro' precise and quick, 'normal' gentle, 'liquid' fuller and glassy, 'still' nothing moves. */
-  const FX = { pro: { count: 520, rows: 18 }, normal: { count: 650, rows: ROWS }, liquid: { count: 900, rows: ROWS } };
+  /* Styles: 'pro' precise and quick, 'normal' gentle, 'liquid' a little fuller, 'aesthetic' slow fades with
+   * figures shown as they are (no counting up), 'still' nothing moves. */
+  const FX = { pro: { count: 520, rows: 18 }, normal: { count: 650, rows: ROWS }, liquid: { count: 700, rows: ROWS }, aesthetic: { count: 0, rows: ROWS } };
   A.reveal = function (root) {
     const fx = FX[A.lookState && A.lookState.fx];
     if (!root || !fx) return;
@@ -321,7 +322,7 @@
       tr.classList.add('rv'); tr.style.setProperty('--i', i++);
     });
     root.querySelectorAll('.kpi').forEach((k, n) => { k.classList.remove('rv-kpi'); void k.offsetWidth; k.classList.add('rv-kpi'); k.style.setProperty('--i', n); });
-    root.querySelectorAll('.kpi .v').forEach(v => countUp(v, fx.count));
+    if (fx.count) root.querySelectorAll('.kpi .v').forEach(v => countUp(v, fx.count));
     root.querySelectorAll('.chart-card').forEach(c => { c.classList.remove('rv-chart'); void c.offsetWidth; c.classList.add('rv-chart'); });
     root.querySelectorAll('.bars .bar').forEach((b, n) => { b.classList.add('rv-bar'); b.style.setProperty('--i', n); });
   };

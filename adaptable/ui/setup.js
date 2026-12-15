@@ -24,18 +24,33 @@
     appointments: { t: 'Appointments', d: 'Book customers in.', later: true }
   };
   const TYPE_ICON = { hardware: 'wrench', shop: 'sell', restaurant: 'utensils', bar: 'glass', pharmacy: 'pill', salon: 'scissors', other: 'products' };
+  /* The three main looks, chosen at the very start. Each type of business gets a suggestion; Liquid is the default. */
+  const STYLES = [
+    ['liquid', 'Liquid', 'Balanced', 'Clear glass and calm light. Modern without shouting. Suits almost any business.'],
+    ['executive', 'Executive', 'Serious', 'Sharp lines, figures first, nothing moves. For wholesalers, hardware, offices and factories.'],
+    ['aesthetic', 'Aesthetic', 'Refined', 'Ivory paper, a fine serif, hairlines. For fashion, beauty, boutiques and lounges.']
+  ];
+  const MORE_STYLES = [['functional', 'Functional'], ['professional', 'Professional'], ['normal', 'Normal']];
+  const SUGGEST = { hardware: 'executive', pharmacy: 'executive', shop: 'liquid', restaurant: 'liquid', other: 'liquid', bar: 'aesthetic', salon: 'aesthetic' };
+  /* A small drawing of the till in each look. Drawn with its own colours, so all three show side by side. */
+  function stylePreview(k) {
+    return '<div class="lkp lkp-' + k + '" aria-hidden="true"><div class="lkp-side"><i></i><i class="on"></i><i></i><i></i></div><div class="lkp-main">' +
+      '<div class="lkp-title">Sell</div><div class="lkp-tiles">' + '<div class="lkp-tile"><b></b><s></s></div>'.repeat(6) + '</div></div>' +
+      '<div class="lkp-cart"><div class="lkp-tl">Total</div><div class="lkp-amt">KSh 2,450</div><div class="lkp-pay">Complete sale</div></div></div>';
+  }
+
   const PALETTES = [['#1B1C1E', '#A8A9AD'], ['#1E2A3B', '#B08D57'], ['#0f766e', '#f59e0b'], ['#1d4ed8', '#f97316'], ['#7c3aed', '#22c55e'], ['#b91c1c', '#facc15'], ['#0f172a', '#38bdf8'], ['#166534', '#eab308'], ['#9d174d', '#fb7185'], ['#334155', '#f59e0b']];
 
   A.startSetup = function (settings, onDone) {
     const types = settings.businessTypes;
     const st = {
       step: 0, name: '', tagline: '', logo: '', logoInfo: null, suggested: [],
-      look: { primary: '#1B1C1E', accent: '#A8A9AD', theme: 'light', animation: 'liquid' },
+      look: { primary: '#1B1C1E', accent: '#A8A9AD', theme: 'light', mode: 'liquid' },
       type: 'hardware', features: types.hardware.features.slice(),
       owner: { name: '', pin: '', pin2: '', email: '' }, branches: [''], kraPin: '', vat: false,
       printer: '', width: 80, created: false
     };
-    const STEPS = ['welcome', 'name', 'look', 'type', 'features', 'owner', 'printer', 'products'];
+    const STEPS = ['welcome', 'name', 'type', 'style', 'look', 'features', 'owner', 'printer', 'products'];
     const root = document.getElementById('root');
 
     function preview() {
@@ -96,8 +111,16 @@
         (st.suggested.length ? '<p class="small muted" style="margin:14px 0 6px">Colours from your logo</p><div class="swatches">' + st.suggested.map(c => '<div class="swatch" data-sug="' + c + '" style="background:' + c + '" title="' + c + '"></div>').join('') + '</div>' : '') +
         '<p class="small muted" style="margin:14px 0 6px">Ready-made colour pairs</p><div class="swatches">' + PALETTES.map((p, i) => '<div class="swatch' + (p[0] === st.look.primary && p[1] === st.look.accent ? ' on' : '') + '" data-pal="' + i + '" style="background:linear-gradient(135deg,' + p[0] + ' 55%,' + p[1] + ' 55%)"></div>').join('') + '</div>' +
         '<div class="row" style="margin-top:16px"><label class="row small"><input type="color" id="c1" value="' + st.look.primary + '"> Main colour</label><label class="row small"><input type="color" id="c2" value="' + st.look.accent + '"> Highlight colour</label></div>' +
-        '<div class="row" style="margin-top:16px"><div><div class="small muted">Theme</div><div class="seg" data-seg="theme">' + seg([['light', 'Light'], ['dark', 'Dark'], ['adaptable', 'Adaptable']], st.look.theme) + '</div></div>' +
-        '<div><div class="small muted">Animations</div><div class="seg" data-seg="animation">' + seg([['liquid', 'Liquid'], ['snappy', 'Snappy'], ['calm', 'Calm'], ['off', 'Off']], st.look.animation) + '</div></div></div>';
+        '<div class="row" style="margin-top:16px"><div><div class="small muted">Theme</div><div class="seg" data-seg="theme">' + seg([['light', 'Light'], ['dark', 'Dark'], ['adaptable', 'Adaptable']], st.look.theme) + '</div></div></div>';
+      if (key === 'style') {
+        const sug = SUGGEST[st.type] || 'liquid', typeName = (types[st.type] || {}).label || '';
+        return '<h1>How should Liquid look?</h1><p class="lead">Choose the feel your customers and staff will see every day. You can change it any time in Design.</p>' +
+          '<div class="styles">' + STYLES.map(x => '<button class="style-card' + (st.look.mode === x[0] ? ' on' : '') + '" data-style="' + x[0] + '">' + stylePreview(x[0]) +
+            '<span class="st-top"><b>' + x[1] + '</b><span class="st-kind">' + x[2] + '</span></span>' +
+            (x[0] === sug && x[0] !== 'liquid' && typeName ? '<span class="st-sug" title="' + A.esc(typeName) + '">Suggested for your business</span>' : '') +
+            '<span class="small muted">' + x[3] + '</span></button>').join('') + '</div>' +
+          '<div class="row" style="margin-top:14px"><span class="small muted">Other looks</span><div class="seg" data-seg="mode">' + seg(MORE_STYLES, st.look.mode) + '</div></div>';
+      }
       if (key === 'type') return '<h1>What kind of business is it?</h1><p class="lead">Liquid sets itself up with what this kind of business needs.</p><div class="types">' +
         Object.keys(types).map(k => '<button class="type' + (k === st.type ? ' on' : '') + (types[k].ready ? '' : ' locked') + '" data-type="' + k + '">' +
           (types[k].ready ? '' : '<span class="soon">Coming soon</span>') + '<div class="em">' + A.icon(TYPE_ICON[k] || 'products', 30) + '</div><div class="nm">' + A.esc(types[k].label) + '</div></button>').join('') + '</div>';
@@ -167,6 +190,10 @@
         A.$('#c2').oninput = e => { st.look.accent = e.target.value; A.applyLook(st.look); };
         A.$$('[data-seg] button').forEach(b => b.onclick = () => { st.look[b.parentNode.dataset.seg] = b.dataset.v; render(); });
       }
+      if (key === 'style') {
+        A.$$('[data-style]').forEach(b => b.onclick = () => { st.look.mode = b.dataset.style; render(); });
+        A.$$('[data-seg] button').forEach(b => b.onclick = () => { st.look.mode = b.dataset.v; render(); });
+      }
       if (key === 'type') A.$$('[data-type]').forEach(b => b.onclick = () => {
         if (!types[b.dataset.type].ready) { A.toast(types[b.dataset.type].label + ' is coming in a later update.'); return; }
         st.type = b.dataset.type; st.features = types[st.type].features.slice(); render();
@@ -200,7 +227,7 @@
         A.$$('[data-imp]').forEach(b => b.onclick = () => A.importFlow(b.dataset.imp, res => {
           A.$('#impres').innerHTML = '<div class="card pop"><b class="good">' + A.icon('check') + ' Done.</b> ' + res.added + ' products added, ' + res.updated + ' updated' + (res.stockLines ? ', stock brought in for ' + res.stockLines + ' product lines' : '') + '.</div>';
         }));
-        A.$('[data-finish]').onclick = () => { celebrate(); setTimeout(onDone, 900); };
+        A.$('[data-finish]').onclick = () => { celebrate(); setTimeout(onDone, 500); };
       }
     }
 
@@ -223,18 +250,8 @@
       st.step++; render();
     }
 
-    function celebrate() {
-      if (document.documentElement.dataset.anim === 'off') return;
-      const colors = [st.look.primary, st.look.accent, '#38bdf8', '#ffffff'];
-      for (let i = 0; i < 70; i++) {
-        const d = document.createElement('i');
-        d.style.cssText = 'position:fixed;z-index:99;top:-12px;left:' + (Math.random() * 100) + 'vw;width:10px;height:14px;border-radius:3px;background:' + colors[i % 4] +
-          ';transition:transform 1.4s cubic-bezier(.2,.7,.3,1),opacity 1.4s;';
-        document.body.appendChild(d);
-        requestAnimationFrame(() => { d.style.transform = 'translate(' + (Math.random() * 200 - 100) + 'px,' + (60 + Math.random() * 50) + 'vh) rotate(' + (Math.random() * 720) + 'deg)'; d.style.opacity = '0'; });
-        setTimeout(() => d.remove(), 1500);
-      }
-    }
+    /* Done: the droplet lands in the box once. Calm, no confetti. */
+    function celebrate() { if (A.motion) A.motion.success(); }
 
     render();
   };
