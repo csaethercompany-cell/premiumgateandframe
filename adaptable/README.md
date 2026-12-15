@@ -280,3 +280,16 @@ QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.
 - **Shell.** The menu and the page float as two panes; the company's Liquid box is back at the top with its full name (a long single word is set smaller, never broken). Each title shows its number and rises out of a level line that draws under the top bar on every screen change.
 - **Product tiles** hold a level of liquid that is the stock at this branch (full at three times the reorder level, amber when at or under it).
 - Speed: only transform and opacity animate, each once; after sign-in no animation is running and the water is idle.
+
+## A4 papers and commission (0.26)
+
+- Any sale (Recent sales) has A4 invoice and Delivery note; any quotation has A4. Print on an office printer
+  (Settings, Invoices picks it) or Save as PDF to send by WhatsApp or email. "Tax invoice" when VAT is on.
+  Payment details (paybill, bank), terms and a bottom line come from Settings, Invoices; the customer's
+  KRA PIN and address from their customer card.
+- Commission: on the till, Commission (under the customer) writes it down for an agent, fundi or staff member,
+  typed or from the agent's rate (% of the sale before VAT). It is owed until a manager pays it on the
+  Commission screen; paying records one expense (category Commission) with the M-Pesa code, so profit counts it
+  once, when paid. Commission can never be more than the sale; voiding a sale cancels commission not yet paid;
+  paid commission never changes, and cancelling its expense makes it owed again. Sales by staff shows each
+  person's selling, less returns, with profit. The Number check covers commission too.

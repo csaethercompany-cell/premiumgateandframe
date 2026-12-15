@@ -119,7 +119,7 @@
   let setTab = 'business';
   A.views.settings = async function (el) {
     const s = A.state.settings = await A.call('publicSettings');
-    const TABS = [['business', 'Business'], ['look', 'Look'], ['receipt', 'Receipt'], ['tax', 'VAT'], ['pay', 'Payments'], ['expenses', 'Expenses'], ['users', 'Staff'], ['branches', 'Branches'], ['cloud', 'Cloud'], ['backup', 'Backup'], ['phone', 'Phone'], ['hq', 'HQ'], ['licence', 'Licence'], ['log', 'Activity']];
+    const TABS = [['business', 'Business'], ['look', 'Look'], ['receipt', 'Receipt'], ['invoice', 'Invoices'], ['tax', 'VAT'], ['pay', 'Payments'], ['expenses', 'Expenses'], ['users', 'Staff'], ['branches', 'Branches'], ['cloud', 'Cloud'], ['backup', 'Backup'], ['phone', 'Phone'], ['hq', 'HQ'], ['licence', 'Licence'], ['log', 'Activity']];
     el.innerHTML = '<div class="tabs">' + TABS.map(t => '<button data-st="' + t[0] + '" class="' + (t[0] === setTab ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div><div id="sbody" class="enter"></div>';
     A.$$('[data-st]').forEach(b => b.onclick = () => { setTab = b.dataset.st; A.go('settings'); });
     await SET[setTab](A.$('#sbody'), s);
@@ -404,6 +404,30 @@
       A.$('#r-save').onclick = async () => { const saved = await saveSettings({ receipt: clean() }, 'Receipt saved. Every receipt prints like this now.'); if (saved) { s = saved; } };
       A.$('#r-test').onclick = () => A.printReceipt(sample, Object.assign({}, s, { receipt: clean() }));
       A.$('#r-undo').onclick = () => SET.receipt(el, s);
+    },
+    /* A4 invoices, quotations and delivery notes: what prints at the bottom, and the office printer. */
+    invoice(el, s) {
+      const v = Object.assign({ payDetails: '', terms: '', footer: '', printer: '', showLogo: true }, s.invoice || {});
+      const vat = s.tax.vatRegistered ? s.tax.vatRate : 0;
+      const sample = { number: 'KAM-000123', at: new Date().toISOString(), branch: A.branchName(), cashier: A.state.user.name, payment: 'split', status: 'complete', customer: 'Acme Builders Ltd',
+        customer_info: { phone: '0712 345 678', address: 'Box 12, Ruiru', kraPin: 'P051234567X', email: '' },
+        lines: [{ line_no: 1, product_code: 'GATE-01', name: 'Sliding gate 4m, black', qty: 1, price_cents: 1480000, discount_cents: 0, vat_rate: vat, vat_cents: Math.round(1480000 * vat / (100 + vat)), total_cents: 1480000 },
+          { line_no: 2, product_code: 'RL-100', name: 'V Groove Gate Rollers 100mm', qty: 4, price_cents: 120000, discount_cents: 20000, vat_rate: vat, vat_cents: Math.round(460000 * vat / (100 + vat)), total_cents: 460000 }],
+        discount_cents: 20000, total_cents: 1940000, payments: [{ method: 'mpesa', amount_cents: 1000000, ref: 'UKN6C2HXQJ' }, { method: 'credit', amount_cents: 940000 }], returns: [] };
+      el.innerHTML = '<div class="rd"><div class="stack rd-form"><div class="card stack"><div><h3>A4 invoices, quotations and delivery notes</h3><p class="small muted" style="margin:2px 0 0">Open any sale (Recent sales) and press A4 invoice or Delivery note; open a quotation and press A4. Print on an office printer or save as a PDF to send by WhatsApp or email.</p></div>' +
+        '<label class="switch"><input type="checkbox" id="iv-logo"' + (v.showLogo !== false ? ' checked' : '') + '><i></i> Print the company logo in colour</label>' +
+        '<label class="field"><span>How to pay (prints on invoices and quotations)</span><textarea id="iv-pay" rows="4" placeholder="e.g. M-Pesa Paybill 123456, account: your invoice number&#10;Bank: Co-op Bank, Kamakis branch, account 0112...">' + A.esc(v.payDetails) + '</textarea></label>' +
+        '<label class="field"><span>Terms</span><textarea id="iv-terms" rows="4" placeholder="e.g. Goods once sold are not returnable after 7 days. Payment due within 30 days.">' + A.esc(v.terms) + '</textarea></label>' +
+        '<label class="field"><span>Bottom line</span><input id="iv-foot" type="text" value="' + A.esc(v.footer) + '" placeholder="e.g. Thank you for building with us"></label>' +
+        '<label class="field"><span>A4 printer</span><select id="iv-pr"><option value="">Ask each time</option></select></label>' +
+        '<p class="small muted">Your business name, address, phone, email and KRA PIN come from Settings, Business. The customer\'s KRA PIN and address come from their customer card.</p>' +
+        '<div class="row"><button class="btn primary" id="iv-save">Save</button><button class="btn" id="iv-view">' + A.icon('quote', 18) + ' Preview a sample</button></div></div></div></div>';
+      if (window.adaptable) window.adaptable.printers().then(list => { const sel = A.$('#iv-pr'); if (!sel) return;
+        list.forEach(p => { const o = document.createElement('option'); o.value = p.name; o.textContent = p.name + (p.isDefault ? ' (Windows default)' : ''); if (p.name === v.printer) o.selected = true; sel.appendChild(o); });
+        if (v.printer && !list.some(p => p.name === v.printer)) { const o = document.createElement('option'); o.value = v.printer; o.textContent = v.printer + ' (not connected)'; o.selected = true; sel.appendChild(o); } });
+      const read = () => ({ payDetails: A.$('#iv-pay').value, terms: A.$('#iv-terms').value, footer: A.$('#iv-foot').value, printer: A.$('#iv-pr').value, showLogo: A.$('#iv-logo').checked });
+      A.$('#iv-save').onclick = async () => { const saved = await saveSettings({ invoice: read() }, 'Saved. Every A4 paper prints like this now.'); if (saved) A.state.settings = saved; };
+      A.$('#iv-view').onclick = () => { const keep = A.state.settings; A.state.settings = Object.assign({}, keep, { invoice: read() }); A.showPaper(sample, 'invoice'); A.state.settings = keep; };
     },
     expenses(el, s) {
       const e = s.expenses || { on: true, categories: [] };

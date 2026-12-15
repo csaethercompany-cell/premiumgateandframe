@@ -42,13 +42,15 @@
       '<div class="cols-2"><label class="field"><span>Prices</span><select id="cu-list"' + (admin ? '' : ' disabled') + '><option value="retail">Retail (normal prices)</option><option value="wholesale"' + (v.priceList === 'wholesale' ? ' selected' : '') + '>Wholesale prices</option></select></label>' +
       '<label class="field"><span>Credit limit KSh (0 = no limit)</span><input id="cu-limit" type="text" inputmode="decimal" value="' + (v.creditLimitCents / 100) + '"' + (admin ? '' : ' disabled') + '></label></div>' +
       (admin ? '' : '<p class="small muted">Only an admin can give wholesale prices or set a credit limit.</p>') +
+      '<div class="cols-2"><label class="field"><span>KRA PIN (for invoices)</span><input id="cu-kra" type="text" value="' + A.esc(v.kraPin || '') + '" placeholder="P051234567X"></label>' +
+      '<label class="field"><span>Address (for invoices)</span><input id="cu-addr" type="text" value="' + A.esc(v.address || '') + '" placeholder="e.g. Box 12, Ruiru"></label></div>' +
       '<label class="field"><span>Note</span><input id="cu-note" type="text" value="' + A.esc(v.note || '') + '" placeholder="e.g. Contractor, pays every Friday"></label>' +
       (c ? '<label class="switch"><input type="checkbox" id="cu-active"' + (v.active ? ' checked' : '') + '><i></i> Active</label>' : '') +
       '<div class="row end" style="margin-top:16px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="cu-save">Save</button></div>');
     A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
     A.$('#cu-save').onclick = async () => {
       const g = id => A.$('#cu-' + id).value;
-      const r = await A.try('saveCustomer', { id: c ? c.id : undefined, name: g('name'), phone: g('phone'), email: g('email'), note: g('note'), priceList: g('list'), creditLimit: g('limit'), active: c ? A.$('#cu-active').checked : true });
+      const r = await A.try('saveCustomer', { id: c ? c.id : undefined, name: g('name'), phone: g('phone'), email: g('email'), kraPin: g('kra'), address: g('addr'), note: g('note'), priceList: g('list'), creditLimit: g('limit'), active: c ? A.$('#cu-active').checked : true });
       if (!r) return;
       A.closeModal(); A.toast('Customer saved.', 'ok');
       if (done) done(r);
@@ -242,10 +244,11 @@
       (q.state === 'sold' ? '<p class="small muted">Sold as ' + A.esc(q.sale_number || '') + '.</p>' : '') +
       A.receiptFrame(q, null, { quote: true }) +
       '<div class="row end" style="margin-top:14px">' + (canSell ? '<button class="btn danger" data-cancelq>Cancel quotation</button><span class="grow"></span>' : '') +
-      '<button class="btn" data-close>Close</button><button class="btn" data-print>' + A.icon('print') + ' Print</button>' +
+      '<button class="btn" data-close>Close</button><button class="btn" data-a4q>' + A.icon('quote', 18) + ' A4</button><button class="btn" data-print>' + A.icon('print') + ' Print</button>' +
       (canSell ? '<button class="btn primary" data-sellq>' + A.icon('sell', 18) + ' Sell this</button>' : '') + '</div>');
     A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
     m.querySelector('[data-print]').onclick = () => A.printReceipt(q, null, { quote: true });
+    m.querySelector('[data-a4q]').onclick = () => A.showPaper(q, 'quote');
     const sq = m.querySelector('[data-sellq]'); if (sq) sq.onclick = () => A.sellFromQuote(q);
     const cq = m.querySelector('[data-cancelq]'); if (cq) cq.onclick = async () => {
       if (!await A.confirm('Cancel quotation ' + q.number + '?', 'Use this when the customer turned it down. It stays in the list as Cancelled.', 'Cancel quotation')) return;

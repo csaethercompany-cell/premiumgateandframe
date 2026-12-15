@@ -21,7 +21,8 @@
         '<button class="btn ghost small" id="holdBtn" data-tip="Park this sale and serve the next customer. Pick it up later from Held.">Hold</button>' +
         '<button class="btn ghost small" id="heldBtn" data-tip="Sales parked on this computer.">Held' + (sell.held ? ' (' + sell.held + ')' : '') + '</button>' +
         '<button class="btn ghost small" id="recent">Recent sales</button></div>' +
-        '<div class="cust-row"><button class="chip cust" id="custBtn" data-tip="Who is buying. Needed for credit; wholesale customers get wholesale prices.">' + A.icon('user', 16) + '<span id="custName">' + (sell.customerName ? A.esc(sell.customerName) : 'Add customer') + '</span></button></div>' +
+        '<div class="cust-row"><button class="chip cust" id="custBtn" data-tip="Who is buying. Needed for credit; wholesale customers get wholesale prices.">' + A.icon('user', 16) + '<span id="custName">' + (sell.customerName ? A.esc(sell.customerName) : 'Add customer') + '</span></button>' +
+          '<button class="chip cust" id="comBtn" data-tip="Someone who earns commission on this sale: a fundi who brought the customer, or a sales agent. A manager pays it later from Commission.">' + A.icon('percent', 16) + '<span id="comName">' + comLabel() + '</span></button></div>' +
       '<div id="qtBanner"></div><div class="lines" id="lines"></div><div class="totals" id="totals"></div></div></div>';
     const sq = A.$('#sq');
     sq.oninput = () => { sell.q = sq.value; tiles(); };
@@ -43,6 +44,7 @@
     A.$('#quoteBtn').onclick = makeQuote;
     A.$('#heldBtn').onclick = heldList;
     A.$('#custBtn').onclick = pickCustomer;
+    A.$('#comBtn').onclick = pickCommission;
     A.call('listHeld', { branchId: A.branchId() }).then(h => { sell.held = h.length; const b = A.$('#heldBtn'); if (b) b.textContent = 'Held' + (h.length ? ' (' + h.length + ')' : ''); }).catch(() => {});
     tiles(); cart();
   };
@@ -71,13 +73,59 @@
     cart();
   }
 
+  /* ---------- commission on the sale (a fundi or agent who brought the customer) ---------- */
+  function comLabel() { const c = sell.commission; return c ? 'Commission: ' + A.esc(c.agentName) + (c.amount ? ' ' + A.money(Math.round(A.num(c.amount) * 100)) : c.rate ? ' ' + c.rate + '%' : '') : 'Commission'; }
+  function setCommission(c) { sell.commission = c; const n = A.$('#comName'); if (n) n.innerHTML = comLabel(); }
+  async function pickCommission() {
+    const list = await A.call('listAgents', {});
+    const cur = sell.commission || {};
+    const m = A.modal('<div class="mh"><h2>Commission on this sale</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="muted small" style="margin-top:-4px">Who brought this customer? It is written down as owed. A manager pays it later from the Commission screen, with the M-Pesa code.</p>' +
+      '<div class="search">' + A.icon('search') + '<input id="agq" type="search" placeholder="Search agents, or type a new name" value="' + A.esc(cur.agentId ? '' : cur.agentName || '') + '" autofocus></div><div id="aglist" class="pal-list" style="max-height:30vh;margin-top:8px"></div>' +
+      '<div class="cols-2" style="margin-top:10px"><label class="field"><span>Phone (for a new agent)</span><input id="agph" type="text" inputmode="tel" value="' + A.esc(cur.phone || '') + '" placeholder="07XX XXX XXX"></label>' +
+      '<label class="field"><span>Commission KSh</span><input id="agamt" type="text" inputmode="decimal" value="' + A.esc(cur.amount || '') + '" placeholder="Amount"></label></div>' +
+      '<p class="small muted" id="aghint"></p>' +
+      '<div class="row end">' + (sell.commission ? '<button class="btn ghost" id="agnone">No commission</button><span class="grow"></span>' : '') + '<button class="btn" data-close>Cancel</button><button class="btn primary" id="agok">' + A.icon('check', 18) + ' Use</button></div>');
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    let chosen = cur.agentId ? list.find(a => a.id === cur.agentId) || null : null;
+    const hint = () => {
+      const h = A.$('#aghint');
+      h.textContent = chosen ? (chosen.rate > 0 ? 'Leave the amount empty to use ' + chosen.name + '\'s rate: ' + chosen.rate + '% of the sale before VAT.' : 'Type the amount agreed with ' + chosen.name + '.') + (chosen.owedCents ? ' Already owed: ' + A.money(chosen.owedCents) + '.' : '')
+        : (A.$('#agq').value.trim() ? 'New agent: ' + A.$('#agq').value.trim() + '. Add their phone so they can be paid by M-Pesa.' : 'Pick an agent or type a new name.');
+    };
+    const draw = () => {
+      const t = A.$('#agq').value.trim().toLowerCase();
+      const hits = list.filter(a => !t || (a.name + ' ' + a.phone).toLowerCase().indexOf(t) >= 0).slice(0, 30);
+      A.$('#aglist').innerHTML = hits.map(a => '<button class="pal-item' + (chosen && chosen.id === a.id ? ' on' : '') + '" data-ag="' + a.id + '">' + A.icon('percent', 18) + '<span class="grow"><b>' + A.esc(a.name) + '</b> <span class="small muted">' + A.esc(a.phone) + '</span></span>' +
+        (a.rate > 0 ? '<span class="pill info">' + a.rate + '%</span>' : '') + (a.owedCents ? '<span class="pill low">Owed ' + A.money(a.owedCents) + '</span>' : '') + '</button>').join('') || (list.length ? '' : '<div class="empty small">No agents yet. Type a name to add one.</div>');
+      A.$$('[data-ag]', m).forEach(b => b.onclick = () => { chosen = list.find(a => a.id === b.dataset.ag); A.$('#agph').value = chosen.phone; draw(); A.$('#agamt').focus(); });
+      hint();
+    };
+    A.$('#agq').oninput = () => { chosen = null; draw(); };
+    draw();
+    const none = A.$('#agnone'); if (none) none.onclick = () => { setCommission(null); A.closeModal(); };
+    A.$('#agok').onclick = () => {
+      // A typed name that matches an agent exactly is that agent, never a second one with the same name.
+      const typed = A.$('#agq').value.trim();
+      if (!chosen && typed) chosen = list.find(a => a.name.toLowerCase() === typed.toLowerCase()) || null;
+      const name = chosen ? chosen.name : typed;
+      const amount = A.$('#agamt').value.trim();
+      if (!name) { A.toast('Pick an agent or type a name.', 'err'); return; }
+      if (!amount && !(chosen && chosen.rate > 0)) { A.toast('Type the commission amount.', 'err'); A.$('#agamt').focus(); return; }
+      if (amount && !(A.num(amount) > 0)) { A.toast('The commission must be more than zero.', 'err'); return; }
+      if (amount && sell.quote && Math.round(A.num(amount) * 100) > sell.quote.totalCents) { A.toast('That commission is more than the whole sale. Check the amount.', 'err'); return; }
+      setCommission({ agentId: chosen ? chosen.id : '', agentName: name, phone: A.$('#agph').value.trim(), amount, rate: chosen && !amount ? chosen.rate : 0 });
+      A.closeModal();
+    };
+  }
+
   /* ---------- held sales ---------- */
   async function hold() {
     if (!sell.cart.length) { A.toast('There is nothing to hold yet.', 'err'); return; }
     const label = sell.customerName || '';
-    const r = await A.try('holdSale', { branchId: A.branchId(), label, customerId: sell.customerId || null, cart: sell.cart.map(l => ({ code: l.code, qty: l.qty, pack: l.pack || '', discount: l.discount || '', batchId: l.batchId || '' })) });
+    const r = await A.try('holdSale', { branchId: A.branchId(), label, customerId: sell.customerId || null, commission: sell.commission || null, cart: sell.cart.map(l => ({ code: l.code, qty: l.qty, pack: l.pack || '', discount: l.discount || '', batchId: l.batchId || '' })) });
     if (!r) return;
-    Object.assign(sell, { cart: [], tendered: '', ref: '', payment: 'cash', split: null, customerId: '', customerName: '', quoteId: '', quoteNumber: '', quoteUntil: '', customer: '' });
+    Object.assign(sell, { cart: [], tendered: '', ref: '', payment: 'cash', split: null, customerId: '', customerName: '', quoteId: '', quoteNumber: '', quoteUntil: '', customer: '', commission: null });
     A.toast('Sale held. Serve the next customer.', 'ok');
     A.go('sell');
   }
@@ -93,7 +141,7 @@
       if (!d) return;
       A.closeModal();
       sell.cart = d.cart; sell.split = null; sell.payment = 'cash';
-      sell.customerId = ''; sell.customerName = '';
+      sell.customerId = ''; sell.customerName = ''; sell.commission = d.commission || null;
       if (d.customerId) { const c = (await A.call('listCustomers', {})).find(x => x.id === d.customerId); if (c) { sell.customerId = c.id; sell.customerName = c.name + (c.priceList === 'wholesale' ? ' · wholesale' : ''); } }
       for (const l of sell.cart) await loadBatches(l.code);
       A.go('sell');
@@ -126,6 +174,7 @@
       A.closeModal();
       Object.assign(sell, { cart: [], tendered: '', ref: '', payment: 'cash', split: null, customerId: '', customerName: '', customer: '', quoteId: '', quoteNumber: '', quoteUntil: '' });
       const cn = A.$('#custName'); if (cn) cn.textContent = 'Add customer';
+      setCommission(null);
       cart();
       if (A.motion) A.motion.success();
       A.showQuote(q, true);
@@ -334,11 +383,13 @@
       payment: sell.payment === 'split' ? undefined : sell.payment, payments: sell.payment === 'split' ? sell.split : undefined,
       tendered: sell.payment === 'cash' || sell.payment === 'split' ? sell.tendered : '', paymentRef: checkoutId ? '' : sell.ref,
       mpesaCheckoutId: checkoutId || undefined,
+      commission: sell.commission ? { agentId: sell.commission.agentId || undefined, agentName: sell.commission.agentId ? undefined : sell.commission.agentName, phone: sell.commission.phone, amount: sell.commission.amount || undefined } : undefined,
       lines: sell.cart.map(l => ({ code: l.code, qty: l.qty, pack: l.pack || undefined, discount: l.discount || 0, batchId: l.batchId || undefined }))
     });
     if (!sale) { if (btn) btn.disabled = false; if (sell.mpesaReady) sell.unused = await A.call('mpesaUnused'); totals(); return; }
     const sold = Array.from(new Set(sell.cart.map(c => c.code)));
-    Object.assign(sell, { quoteId: '', quoteNumber: '', quoteUntil: '', cart: [], tendered: '', ref: '', customer: '', customerId: '', customerName: '', split: null, payment: 'cash', batches: {}, phone: '', mpesaManual: false, paid: null, waiting: null });
+    Object.assign(sell, { quoteId: '', quoteNumber: '', quoteUntil: '', cart: [], tendered: '', ref: '', customer: '', customerId: '', customerName: '', split: null, payment: 'cash', batches: {}, phone: '', mpesaManual: false, paid: null, waiting: null, commission: null });
+    setCommission(null);
     const cn = A.$('#custName'); if (cn) cn.textContent = 'Add customer';
     if (A.motion) A.motion.success();
     showReceipt(sale, true);
@@ -354,9 +405,16 @@
       (fresh && sale.change_cents ? '<div class="kpi pop" style="margin-bottom:12px"><div class="l">Change to give</div><div class="v">' + A.money(sale.change_cents) + '</div></div>' : '') +
       A.receiptFrame(sale) +
       (sale.returns && sale.returns.length ? '<p class="small muted" style="margin-top:8px">Returned: ' + sale.returns.map(r => A.esc(r.number) + ' (' + A.money(r.refund_cents) + ')').join(', ') + '</p>' : '') +
+      (sale.commissions && sale.commissions.length ? '<p class="small muted" style="margin-top:8px">Commission: ' + sale.commissions.map(c => A.esc(c.agent) + ' ' + A.money(c.amount_cents) + ' (' + A.esc(c.status) + ')').join(', ') + '</p>' : '') +
+      '<div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><button class="btn small" data-a4inv data-tip="A full-page invoice with your details and the customer\'s, to print or save as PDF.">' + A.icon('quote', 16) + ' A4 invoice</button>' +
+        '<button class="btn small" data-dnote data-tip="A delivery note without prices, with space for the customer to sign.">' + A.icon('box', 16) + ' Delivery note</button>' +
+        (sale.status !== 'voided' ? '<button class="btn small" data-addcom data-tip="Write down commission for whoever brought this customer.">' + A.icon('percent', 16) + ' Commission</button>' : '') + '</div>' +
       '<div class="row end" style="margin-top:14px">' + (!fresh && sale.status !== 'voided' ? '<button class="btn danger" data-void>Ask to void</button><button class="btn" data-return>Return items</button><span class="grow"></span>' : '') +
       '<button class="btn" data-close>' + (fresh ? 'New sale' : 'Close') + '</button><button class="btn primary" data-print>' + A.icon('print') + ' Print</button></div>');
     m.querySelector('[data-print]').onclick = () => A.printReceipt(sale, null, fresh ? null : { copy: true });
+    m.querySelector('[data-a4inv]').onclick = () => A.showPaper(sale, 'invoice');
+    m.querySelector('[data-dnote]').onclick = () => A.showPaper(sale, 'delivery');
+    const ac = m.querySelector('[data-addcom]'); if (ac) ac.onclick = () => A.addCommissionTo(sale, async () => { const s2 = await A.try('getSale', { id: sale.id }); if (s2) showReceipt(s2, false); });
     const v = m.querySelector('[data-void]'); if (v) v.onclick = () => askVoid(sale);
     const rt = m.querySelector('[data-return]'); if (rt) rt.onclick = () => askReturn(sale);
   }

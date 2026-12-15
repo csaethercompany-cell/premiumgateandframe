@@ -31,6 +31,7 @@
     transfers: 'Stock moving between your branches. The branch that receives it counts and confirms what arrived.',
     approvals: 'Stock changes waiting for an admin. Nothing changes until an admin approves.',
     expenses: 'Money the business pays out: rent, lunch, fuel, transport, commission. Staff ask, a manager pays and types the M-Pesa code.',
+    commission: 'Commission for agents and fundis who bring customers: what each one is owed, paying them with the M-Pesa code, and each staff member\'s sales.',
     reports: 'Sales, profit, stock value, the day sheet for each branch, and stock that is on the road. Download any of it for your accountant.',
     settings: 'Your business details, colours, receipt, VAT, payments, staff, branches, cloud and backups.'
   };
@@ -312,6 +313,12 @@
       good: ['Stock leaves oldest deliveries first and comes back into the same deliveries, so the job cost is exact.', 'Profit and loss shows job materials as their own line, taken off net profit.', 'Nothing sent or brought back can ever be changed or deleted.'],
       nudge: 'Press New job when work starts at a site, then Send stock.'
     },
+    commission: {
+      what: 'Commission for whoever brings a sale: a fundi who sends a customer, a sales agent, or one of your staff on a rate.',
+      steps: ['On the till, press Commission under the customer, pick the agent (or type a new name and phone) and type the amount. An agent with a rate needs no amount.', 'For an earlier sale, open it from Recent sales and press Commission.', 'Here, under Owed, tick what you are paying and press Pay. Type the M-Pesa code.', 'Month shows each agent\u2019s earned, paid and owed, with a download for the accountant. Sales by staff shows each person\u2019s own selling.'],
+      good: ['Paying records one expense under Commission, so profit counts it once, on the day it is paid.', 'Commission can never be more than the sale. Voiding a sale cancels commission not yet paid.', 'Paid commission is never changed. Cancelling the payment makes it owed again.'],
+      nudge: 'Open Owed to see who is waiting to be paid, then tick and press Pay.'
+    },
     reports: {
       what: 'How the business is doing: sales, profit from real buying prices, stock value, expenses, and stock on the road.',
       steps: ['Pick a period at the top: Today, Last 7 days, This month, Last month or your own dates.', 'Pick one branch or all branches.', 'Switch Show profit off to hide profit and buying prices, so you can share the screen or the file.', 'Use the tabs below for details, and Download CSV to open it in Excel.'],
@@ -393,7 +400,7 @@
   A.SEARCH_WORDS = {
     sell: 'till checkout cashier sale pos', quotes: 'quotation estimate proforma', customers: 'debtors credit owes client buyer',
     stock: 'inventory stock take count shelf quantity', products: 'items prices catalogue price list', purchases: 'supplier delivery grn order lpo goods',
-    transfers: 'move send branch', approvals: 'requests approve pending', expenses: 'expense rent lunch fuel fare salary bills paid out petty cash', jobs: 'job site project mwihoko installation fitting production run event materials labour',
+    transfers: 'move send branch', approvals: 'requests approve pending', expenses: 'expense rent lunch fuel fare salary bills paid out petty cash', commission: 'commission agent fundi broker referral salesperson sales rep staff performance', jobs: 'job site project mwihoko installation fitting production run event materials labour',
     reports: 'report profit sales summary accountant excel csv day sheet', design: 'colour color theme logo look font dark light', settings: 'setup configure staff vat receipt printer backup'
   };
 
@@ -409,6 +416,7 @@
     approvals: 'Stock changes waiting for a yes or no from an admin.',
     expenses: 'Money paid out, with the M-Pesa code. Staff ask, managers pay.',
     jobs: 'Work you do yourselves: stock sent to a site, leftovers back, and what each job really cost.',
+    commission: 'Who brought which sale, what each agent is owed, and paying it with the M-Pesa code.',
     reports: 'How the business is doing. Turn off profit to share safely.',
     settings: 'Your business, your look, your staff and your devices.'
   };

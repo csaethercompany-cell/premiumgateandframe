@@ -15,11 +15,12 @@
     { id: 'approvals', label: 'Approvals', icon: 'approvals', roles: ['owner', 'admin', 'accountant', 'cashier'] },
     { id: 'jobs', label: 'Jobs', icon: 'wrench', roles: ['owner', 'admin', 'accountant'] },
     { id: 'expenses', label: 'Expenses', icon: 'wallet', roles: ['owner', 'admin', 'accountant', 'cashier'] },
+    { id: 'commission', label: 'Commission', icon: 'percent', roles: ['owner', 'admin', 'accountant'] },
     { id: 'reports', label: 'Reports', icon: 'reports', roles: ['owner', 'admin', 'accountant'] },
     { id: 'design', label: 'Design', icon: 'brush', roles: ['owner', 'admin', 'accountant', 'cashier'] },
     { id: 'settings', label: 'Settings', icon: 'settings', roles: ['owner', 'admin'] }
   ];
-  const TITLES = { design: 'Design', sell: 'Sell', quotes: 'Quotations', customers: 'Customers', stock: 'Stock', products: 'Products', purchases: 'Deliveries', transfers: 'Transfers', jobs: 'Jobs', approvals: 'Approvals', expenses: 'Expenses', reports: 'Reports', settings: 'Settings' };
+  const TITLES = { design: 'Design', sell: 'Sell', quotes: 'Quotations', customers: 'Customers', stock: 'Stock', products: 'Products', purchases: 'Deliveries', transfers: 'Transfers', jobs: 'Jobs', approvals: 'Approvals', expenses: 'Expenses', commission: 'Commission', reports: 'Reports', settings: 'Settings' };
 
   /* This computer's branch. Kept on the computer, since each shop has its own computer. */
   A.branchId = function () {
@@ -467,6 +468,44 @@
     const s = settings || A.state.settings;
     const w = Number(s.receipt.width) === 58 ? 58 : 80;
     return '<div class="receipt-frame"><iframe style="width:' + Math.round(w * 3.78) + 'px;height:560px" srcdoc="' + A.esc(window.Receipt.render(sale, s, opts)) + '"></iframe></div>';
+  };
+
+  /* ---------- A4 papers: invoice, quotation, delivery note ---------- */
+  /* Prints on the A4 printer chosen in Settings > Invoices, or Windows asks which printer. */
+  A.printA4 = async function (html) {
+    const inv = A.state.settings.invoice || {};
+    if (window.adaptable) {
+      let r = await window.adaptable.print(html, { printer: inv.printer || undefined, a4: true });
+      if (r.ok || r.reason === 'cancelled') return r;
+      // The chosen printer is missing or failed: let Windows ask for another one.
+      A.toast(r.reason === 'not-found' ? 'The A4 printer ' + inv.printer + ' is not connected. Choose another printer.' : 'Printing did not work: ' + (r.reason || 'unknown problem') + '. Choose another printer.', 'err');
+      r = await window.adaptable.print(html, { a4: true });
+      if (!r.ok && r.reason !== 'cancelled') A.toast('Printing did not work: ' + r.reason, 'err');
+      return r;
+    }
+    const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;width:0;height:0;border:0';
+    document.body.appendChild(f);
+    f.contentDocument.open(); f.contentDocument.write(html); f.contentDocument.close();
+    setTimeout(() => { f.contentWindow.print(); setTimeout(() => f.remove(), 1000); }, 250);
+  };
+  /* Saves the paper as a PDF to send by WhatsApp or email. Off the desktop app, the print window offers "Save as PDF". */
+  A.savePdf = async function (html, name) {
+    if (!(window.adaptable && window.adaptable.savePdf)) { A.toast('Choose "Save as PDF" as the printer.', 'ok'); return A.printA4(html); }
+    const r = await window.adaptable.savePdf(html, name);
+    if (r && r.ok) A.toast('Saved: ' + r.path, 'ok');
+    else if (r && r.reason !== 'cancelled') A.toast('Could not save the PDF: ' + r.reason, 'err');
+  };
+  /* Shows an A4 paper with Print and Save as PDF. kind: invoice, delivery or quote. */
+  A.showPaper = function (doc, kind) {
+    const html = window.Invoice.render(doc, A.state.settings, kind);
+    const name = { invoice: (A.state.settings.tax.vatRegistered ? 'Tax invoice' : 'Invoice'), delivery: 'Delivery note', quote: 'Quotation' }[kind] || 'Paper';
+    const m = A.modal('<div class="mh"><h2>' + A.esc(name) + ' ' + A.esc(doc.number) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<div class="receipt-frame"><iframe aria-label="' + A.esc(name) + '" style="width:794px;height:1123px;flex:none" srcdoc="' + A.esc(html) + '"></iframe></div>' +
+      (kind !== 'delivery' && !(A.state.settings.invoice || {}).payDetails && A.isApprover(A.state.user) ? '<p class="small muted" style="margin:8px 0 0">Add your paybill or bank details in Settings, Invoices, so they print at the bottom.</p>' : '') +
+      '<div class="row end" style="margin-top:14px"><button class="btn" data-close>Close</button><button class="btn" data-pdf>' + A.icon('upload', 18) + ' Save as PDF</button><button class="btn primary" data-a4>' + A.icon('print', 18) + ' Print A4</button></div>', { wide: true });
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    m.querySelector('[data-a4]').onclick = () => A.printA4(html);
+    m.querySelector('[data-pdf]').onclick = () => A.savePdf(html, name + ' ' + doc.number + (doc.customer ? ' ' + doc.customer : '') + '.pdf');
   };
 
   /* Saves a file made by the app: a save dialog on the desktop, a download in a browser. */

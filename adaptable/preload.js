@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('adaptable', {
   call: (method, args) => ipcRenderer.invoke('api', method, args),
   print: (html, opts) => ipcRenderer.invoke('print', html, opts),
   printers: () => ipcRenderer.invoke('printers'),
+  savePdf: (html, name) => ipcRenderer.invoke('save-pdf', html, name),
   backupNow: () => ipcRenderer.invoke('backup'),
   restorePick: () => ipcRenderer.invoke('restore-pick'),
   restoreApply: () => ipcRenderer.invoke('restore-apply'),

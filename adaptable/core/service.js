@@ -38,6 +38,8 @@ const DEFAULT_SETTINGS = {
     fontSize: 'normal', logo: { show: true, size: 'M', image: '', style: 'bw' }, details: { tagline: false, address: true, phone: true, email: false, kraPin: true },
     socialsTitle: 'Follow us', socials: [], qrs: [], etr: { cuSerial: '', note: '' }, order: [], hidden: [] },
   sales: { allowNegativeStock: false, requireShift: false },
+  /* A4 invoices, quotations and delivery notes: how to pay (paybill, bank), terms, a bottom line, and the office printer. */
+  invoice: { payDetails: '', terms: '', footer: '', printer: '', showLogo: true },
   /* Expenses are optional: a business that keeps them elsewhere can switch the section off. */
   expenses: { on: true, categories: ['Rent', 'Salaries and wages', 'Casual labour', 'Lunch and food', 'Fuel', 'Transport and fares', 'Delivery of goods',
     'Commission', 'Airtime and bundles', 'Electricity', 'Water', 'Repairs and maintenance', 'Materials for jobs', 'Packaging', 'Licences and fees', 'Bank and M-Pesa charges', 'Other'] },
@@ -227,14 +229,14 @@ function createService(db, opts) {
   function publicSettings() {
     const s = getSettings();
     return { company: s.company, look: s.look, businessType: s.businessType, features: s.features, tax: s.tax,
-      receipt: s.receipt, sales: s.sales, expenses: s.expenses, website: s.website, currency: s.currency, setUp: isSetUp(), businessTypes: BUSINESS_TYPES,
+      receipt: s.receipt, invoice: s.invoice, sales: s.sales, expenses: s.expenses, website: s.website, currency: s.currency, setUp: isSetUp(), businessTypes: BUSINESS_TYPES,
       licence: isSetUp() ? licenceStatus() : null };
   }
 
   function updateSettings(actor, patch) {
     need(actor, APPROVERS, 'change settings');
     return db.tx(() => {
-      const allowed = ['company', 'look', 'businessType', 'features', 'tax', 'receipt', 'sales', 'website', 'expenses'];
+      const allowed = ['company', 'look', 'businessType', 'features', 'tax', 'receipt', 'invoice', 'sales', 'website', 'expenses'];
       const p = {};
       allowed.forEach(k => { if (patch && patch[k] !== undefined) p[k] = patch[k]; });
       if (p.businessType && !BUSINESS_TYPES[p.businessType]) fail('Unknown business type.');
@@ -244,6 +246,7 @@ function createService(db, opts) {
         p.tax.vatRate = r;
       }
       if (p.receipt) p.receipt = cleanReceipt(p.receipt);
+      if (p.invoice) p.invoice = { payDetails: clean(p.invoice.payDetails, 600), terms: clean(p.invoice.terms, 1200), footer: clean(p.invoice.footer, 300), printer: clean(p.invoice.printer, 200), showLogo: p.invoice.showLogo !== false };
       if (p.look && p.look.theme !== undefined && ['light', 'dark', 'adaptable'].indexOf(p.look.theme) < 0) p.look = Object.assign({}, p.look, { theme: 'light' });
       if (p.look && p.look.side !== undefined && ['classic', 'light', 'dark', 'brand'].indexOf(p.look.side) < 0) p.look = Object.assign({}, p.look, { side: 'classic' });
       if (p.look && p.look.mode !== undefined && MODES.indexOf(p.look.mode) < 0) p.look = Object.assign({}, p.look, { mode: 'normal' });
@@ -841,6 +844,11 @@ function createService(db, opts) {
     add('Job cost and batch values differ', db.all(`SELECT jm.number, jl.product_code, jl.cost_cents, x.c FROM job_lines jl JOIN job_moves jm ON jm.id=jl.move_id
       JOIN (SELECT m.ref_id, m.product_code, SUM(ABS(m.qty) * b.unit_cost_cents) AS c, COUNT(*) AS n FROM movements m JOIN batches b ON b.id=m.batch_id WHERE m.ref_type='job' GROUP BY m.ref_id, m.product_code) x
       ON x.ref_id=jm.id AND x.product_code=jl.product_code WHERE ABS(jl.cost_cents - x.c) > x.n * 0.5 + 0.001 LIMIT 20`));
+    add('Commission on a sale is more than the sale', db.all(`SELECT s.number, s.total_cents, x.c FROM sales s JOIN (SELECT sale_id, SUM(amount_cents) AS c FROM commissions WHERE status<>'cancelled' GROUP BY sale_id) x ON x.sale_id=s.id
+      WHERE x.c > s.total_cents LIMIT 20`));
+    add('Commission paid and its expense differ', db.all(`SELECT e.number, e.amount_cents, e.status, x.c FROM expenses e JOIN (SELECT expense_id, SUM(amount_cents) AS c FROM commissions WHERE status='paid' GROUP BY expense_id) x ON x.expense_id=e.id
+      WHERE e.amount_cents<>x.c OR e.status<>'paid' LIMIT 20`));
+    add('Commission marked paid with no payment', db.all("SELECT number FROM commissions WHERE status='paid' AND (expense_id IS NULL OR expense_id NOT IN (SELECT id FROM expenses)) LIMIT 20"));
     const counts = db.get('SELECT (SELECT COUNT(*) FROM movements) AS movements, (SELECT COUNT(*) FROM sales) AS sales, (SELECT COUNT(*) FROM products) AS products');
     return { ok: problems.length === 0, problems, checkedAt: now(), counts };
   }
@@ -1215,6 +1223,7 @@ function createService(db, opts) {
     if (!r) fail('Unknown quotation.');
     r.lines = db.all('SELECT * FROM quote_lines WHERE quote_id=? ORDER BY line_no', [r.id]);
     r.state = quoteState(r);
+    r.customer_info = customerInfo(r.customer_id);
     if (r.sale_id) { const s = db.get('SELECT number FROM sales WHERE id=?', [r.sale_id]); r.sale_number = s ? s.number : null; }
     return r;
   }
@@ -1247,6 +1256,8 @@ function createService(db, opts) {
     s.payments = db.all('SELECT method, amount_cents, ref FROM sale_payments WHERE sale_id=? ORDER BY line_no', [s.id]);
     if (!s.payments.length) s.payments = [{ method: s.payment, amount_cents: s.total_cents, ref: s.payment_ref }];
     s.returns = db.all('SELECT id, number, at, refund_method, refund_cents FROM returns WHERE sale_id=? ORDER BY at', [s.id]);
+    s.customer_info = customerInfo(s.customer_id);
+    s.commissions = db.all('SELECT c.id, c.number, c.amount_cents, c.status, a.name AS agent FROM commissions c JOIN agents a ON a.id=c.agent_id WHERE c.sale_id=? ORDER BY c.number', [s.id]);
     s.returned = {};
     db.all('SELECT rl.sale_line_no, SUM(rl.qty) AS q FROM return_lines rl JOIN returns r ON r.id=rl.return_id WHERE r.sale_id=? GROUP BY rl.sale_line_no', [s.id]).forEach(r => { s.returned[r.sale_line_no] = round3(r.q); });
     return s;
@@ -2162,6 +2173,8 @@ function createService(db, opts) {
   }
 
   /* ---------- customers and credit ---------- */
+  /* Contact details printed on an A4 invoice, quotation or delivery note. */
+  function customerInfo(id) { const c = id && db.get('SELECT phone, email, kra_pin, address FROM customers WHERE id=?', [id]); return c ? { phone: c.phone || '', email: c.email || '', kraPin: c.kra_pin || '', address: c.address || '' } : null; }
   function customerRow(id) { const c = db.get('SELECT * FROM customers WHERE id=?', [id]); if (!c) fail('Unknown customer.'); return c; }
   /* What a customer owes: credit taken on sales, less returns credited back, less what they paid. */
   function customerBalance(id) {
@@ -2245,7 +2258,7 @@ function createService(db, opts) {
     if (!input.cart || !input.cart.length) fail('There is nothing to hold.');
     const id = uuid();
     db.tx(() => db.run('INSERT INTO held_sales(id, at, branch_id, user_id, label, data) VALUES (?,?,?,?,?,?)',
-      [id, now(), branch.id, actor.id, clean(input.label, 60) || null, JSON.stringify({ cart: input.cart, customerId: input.customerId || null })]));
+      [id, now(), branch.id, actor.id, clean(input.label, 60) || null, JSON.stringify({ cart: input.cart, customerId: input.customerId || null, commission: input.commission && (input.commission.agentId || input.commission.agentName) ? input.commission : null })]));
     return { id };
   }
   function listHeld(branchId) {

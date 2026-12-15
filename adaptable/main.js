@@ -132,8 +132,9 @@ function printOnce(html, o, withSize) {
     // A printer that never answers (switched off, cable out) must not leave the till waiting.
     const timer = setTimeout(() => finish({ ok: false, reason: 'The printer did not answer. Check that it is switched on and connected.' }), o.printer ? 45000 : 600000);
     pw.webContents.once('did-finish-load', () => {
-      const opt = { silent: !!o.printer, deviceName: o.printer || undefined, printBackground: true, margins: { marginType: 'none' } };
-      if (withSize) opt.pageSize = { width: (o.widthMm || 80) * 1000, height: 297000 };
+      // A4 papers (invoices, quotations, delivery notes) use the printer's normal margins; receipts use none.
+      const opt = { silent: !!o.printer, deviceName: o.printer || undefined, printBackground: true, margins: { marginType: o.a4 ? 'default' : 'none' } };
+      if (withSize) opt.pageSize = o.a4 ? 'A4' : { width: (o.widthMm || 80) * 1000, height: 297000 };
       pw.webContents.print(opt, (ok, reason) => finish({ ok, reason: ok ? null : String(reason || 'failed').toLowerCase().indexOf('cancel') >= 0 ? 'cancelled' : reason }));
     });
     pw.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(err => finish({ ok: false, reason: err.message }));
@@ -344,6 +345,23 @@ ipcMain.handle('open-file', async (e, kind) => {
   }
   if (kind === 'zip') return { name: path.basename(file), base64: fs.readFileSync(file).toString('base64') };
   return { name: path.basename(file), text: fs.readFileSync(file, 'utf8') };
+});
+
+/* Saves an A4 paper (invoice, quotation, delivery note) as a PDF to send by WhatsApp or email.
+ * The page is drawn with scripts off, exactly as it prints; the person picks where it goes. */
+ipcMain.handle('save-pdf', async (e, html, name) => {
+  const safe = path.basename(String(name || 'document.pdf')).replace(/[^A-Za-z0-9._ -]/g, '_').replace(/(\.pdf)?$/i, '.pdf');
+  const r = await dialog.showSaveDialog(win, { title: 'Save as PDF', defaultPath: path.join(app.getPath('documents'), safe), filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+  if (r.canceled || !r.filePath) return { ok: false, reason: 'cancelled' };
+  const pw = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, javascript: false } });
+  try {
+    await pw.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(String(html)));
+    const pdf = await pw.webContents.printToPDF({ pageSize: 'A4', printBackground: true, margins: { top: 0.4, bottom: 0.4, left: 0.4, right: 0.4 } });
+    fs.writeFileSync(r.filePath, pdf);
+    return { ok: true, path: r.filePath };
+  } catch (err) {
+    return { ok: false, reason: err.message };
+  } finally { if (!pw.isDestroyed()) pw.destroy(); }
 });
 
 /* Saves a file the screen made (a catalogue zip). Only zip files, and the person picks where. */

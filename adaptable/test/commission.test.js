@@ -126,3 +126,48 @@ test('customer KRA PIN and address are kept for A4 invoices', async () => {
   const c = s.saveCustomer(owner, { name: 'Acme Builders', kraPin: 'p051234567x', address: 'Box 1, Ruiru' });
   assert.equal(c.kraPin, 'P051234567X'); assert.equal(c.address, 'Box 1, Ruiru');
 });
+
+test('random day of commission: owed + paid + cancelled always add up, profit counts paid once, number check stays clean', async () => {
+  const { s, owner, jane, cashier, kam } = await fresh();
+  let seed = 7; const rnd = n => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) % n; };
+  s.receiveGoods(owner, { branchId: kam, supplier: 'A', lines: [{ code: 'GATE', qty: 2000, unitCost: 9100 }, { code: 'HNG', qty: 2000, unitCost: 155 }] });
+  const agents = ['Raphael', 'Kirui', 'Magdaline'].map((n, i) => s.saveAgent(owner, { name: n, phone: '07' + i, rate: i === 1 ? 2.5 : 0 }));
+  const sales = [];
+  for (let i = 0; i < 400; i++) {
+    const r = rnd(10);
+    try {
+      if (r < 4) {
+        const a = agents[rnd(3)];
+        sales.push(s.completeSale(cashier, { branchId: kam, lines: [{ code: rnd(2) ? 'HNG' : 'GATE', qty: 1 + rnd(2) }], payment: 'cash', commission: rnd(3) ? { agentId: a.id, amount: a.rate ? undefined : 1 + rnd(900) } : undefined }));
+      } else if (r < 5) {
+        const owed = s.listCommissions(jane, { status: 'owed' });
+        if (owed.length) { const a = owed[rnd(owed.length)]; const mine = owed.filter(c => c.agent_id === a.agent_id && c.sale_status === 'complete'); if (mine.length) s.payCommission(jane, { agentId: a.agent_id, ids: mine.slice(0, 1 + rnd(2)).map(c => c.id), method: 'mpesa', ref: 'R' + i }); }
+      } else if (r < 7 && sales.length) {
+        s.requestVoid(owner, { saleId: sales[rnd(sales.length)].id, reason: 'x' });
+      } else if (r < 8) {
+        const paid = s.listExpenses(owner, { status: 'paid', category: 'Commission' });
+        if (paid.length) s.cancelExpense(owner, { id: paid[rnd(paid.length)].id, reason: 'wrong' });
+      } else if (r < 9 && sales.length) {
+        const sale = s.getSale(sales[rnd(sales.length)].id);
+        if (sale.status === 'complete' && !(sale.returned[1] >= sale.lines[0].qty)) s.requestReturn(owner, { saleId: sale.id, lines: [{ lineNo: 1, qty: 1 }], refundMethod: 'cash', reason: 'r' });
+      } else if (sales.length) {
+        s.addCommission(owner, { saleId: sales[rnd(sales.length)].id, agentId: agents[rnd(3)].id, amount: 1 + rnd(500) });
+      }
+    } catch (e) { if (!e.userError) throw e; if (process.env.DBG) console.log(r, e.message); }
+    if (i % 50 === 49) {
+      const all = s.listCommissions(jane, { limit: 5000 });
+      const paidCents = all.filter(c => c.status === 'paid').reduce((t, c) => t + c.amount_cents, 0);
+      assert.equal(s.profitAndLoss({}).expensesCents, paidCents, 'profit counts exactly the paid commission');
+      const rep = s.commissionReport(jane, {});
+      assert.equal(rep.totals.paidCents, paidCents);
+      assert.equal(rep.totals.owedCents, all.filter(c => c.status === 'owed').reduce((t, c) => t + c.amount_cents, 0));
+      assert.equal(rep.owedAll.cents, rep.totals.owedCents);
+      all.filter(c => c.status === 'owed').forEach(c => assert.equal(c.sale_status, 'complete', 'nothing owed on a voided sale'));
+      const chk = s.checkNumbers();
+      assert.ok(chk.ok, chk.problems.join('\n'));
+    }
+  }
+  const st = {}; s.listCommissions(jane, { limit: 5000 }).forEach(c => { st[c.status] = (st[c.status] || 0) + 1; });
+  assert.ok(st.owed > 5 && st.paid > 5 && st.cancelled > 5, 'every path was used: ' + JSON.stringify(st));
+  assert.ok(s.listExpenses(owner, { status: 'cancelled' }).length > 3, 'payments were cancelled too');
+});
