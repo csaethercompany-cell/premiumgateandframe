@@ -36,7 +36,9 @@
     A.state.device = await A.call('deviceInfo');
     A.applyLook(A.state.settings.look);
     if (!A.state.settings.setUp) { A.startSetup(A.state.settings, afterSetup); return; }
-    showLogin();
+    const opening = A.entrance ? A.entrance(A.state.settings) : null;
+    await showLogin();
+    if (opening) await opening;
   }
   A.restart = start;
   async function afterSetup() {
@@ -50,10 +52,11 @@
     const s = A.state.settings, users = await A.call('listUsersForLogin');
     A.applyLook(s.look);
     const words = String(s.company.name || 'Liquid').trim().split(/\s+/);
-    root.innerHTML = '<div class="login"><div class="box">' +
+    const depth = !A.isStill();
+    root.innerHTML = '<div class="login' + (depth ? ' depth' : '') + '">' + (depth ? '<div class="stage-light" aria-hidden="true"></div><div class="stage-line" aria-hidden="true"></div>' + (A.stageBoxes ? A.stageBoxes() : '') : '') + '<div class="box">' +
       '<div class="login-hero plate-dark enter">' + (s.company.logo && !A.hasBrandMark(s) ? '<img class="co-logo" src="' + A.esc(s.company.logo) + '" alt="">' : '') +
-        '<div class="float' + (A.hasBrandMark(s) ? ' co-float' : '') + '">' + (A.hasBrandMark(s) ? A.liquidCo(190, { onDark: true }) : A.liquid(170, { onDark: true })) + '</div>' +
-        '<p class="eyebrow">Point of sale</p><h1><span class="big">' + A.esc(words[0]) + '</span>' + A.esc(words.slice(1).join(' ')) + '</h1>' +
+        '<div class="float' + (A.hasBrandMark(s) || (depth && !s.company.logo) ? ' co-float' : '') + '">' + (A.hasBrandMark(s) ? A.liquidCo(190, { onDark: true }) : depth && !s.company.logo ? A.liquidCo(190, { onDark: true, monogram: true }) : A.liquid(170, { onDark: true })) + '</div>' +
+        '<p class="eyebrow">Point of sale</p><h1><span class="big" style="--wl:' + Math.max(6, words[0].length) + '">' + A.esc(words[0]) + '</span>' + A.esc(words.slice(1).join(' ')) + '</h1>' +
         '<p class="tagline">' + A.esc(s.company.tagline || 'Powered by Liquid') + '</p></div>' +
       '<div class="who enter" style="animation-delay:120ms"><p class="eyebrow">Welcome</p><h2>Who is signing in?</h2><p class="muted" style="margin:0">Tap your name, then type your PIN.</p>' +
       '<div class="users">' + users.map((u, i) => '<button class="user-tile pop" style="animation-delay:' + (i * 50) + 'ms" data-user="' + u.id + '"><div class="avatar">' + A.esc(A.initials(u.name)) + '</div>' +
@@ -61,6 +64,7 @@
       '<p style="margin:0"><button class="btn ghost" id="newAcct">' + A.icon('user', 18) + ' New here? Create my account</button></p>' +
       '<div class="powered-by">' + A.liquid(22) + ' Powered by <b>Liquid</b></div></div></div></div>';
     if (A.motion) setTimeout(() => A.motion.pour(), 350);
+    if (depth && A.stageLight) A.stageLight(A.$('.login'));
     A.$('#newAcct').onclick = createAccount;
     A.$$('[data-user]').forEach(b => b.onclick = async () => {
       const u = users.find(x => x.id === b.dataset.user);
@@ -150,6 +154,8 @@
     if (!A.state.user.tourDone) setTimeout(() => A.startTour(), 700);
   }
 
+  // A long single word (a name like "premiumgateandframe") is set smaller so it is never broken mid-word.
+  const nameFit = n => { const w = Math.max.apply(null, String(n || '').split(/\s+/).map(x => x.length)); return w > 11 ? ' style="font-size:' + Math.max(10.5, Math.min(15, 128 / (w * 0.6))).toFixed(1) + 'px"' : ''; };
   let shellAsked = false;
   A.renderShell = () => renderShell();
   function renderShell() {
@@ -159,15 +165,12 @@
     // One brand: the company at the top (its logo in the Liquid box, or its first word filled with liquid),
     // and at the bottom only a Help button and a quiet "runs on Liquid" line.
     const darkSide = ['dark', 'brand'].indexOf(document.documentElement.dataset.side) >= 0 || document.documentElement.dataset.theme === 'dark';
-    const word = !s.company.logo;
-    const head = word
-      ? '<div class="co co-word" data-tip="' + A.esc(s.company.name) + '. The liquid lifts with each sale.">' + A.wordmark(s.company.name) + '<span class="co-ini">' + A.wordmark(A.firstWord(s.company.name).slice(0, 1)) + '</span><span class="eb">' + A.esc(A.branchName()) + '</span></div>'
-      : '<div class="co">' + (A.hasBrandMark(s) ? A.liquidCo(40, { onDark: darkSide }) : '<img src="' + A.esc(s.company.logo) + '" alt="">') + '<div class="nm"><span class="nmt">' + A.esc(s.company.name) + '</span><span class="eb">' + A.esc(A.branchName()) + '</span></div></div>';
+    const head = '<div class="co" data-tip="' + A.esc(s.company.name) + '. The water in the box lifts with each sale.">' + (A.hasBrandMark(s) ? A.liquidCo(42, { onDark: darkSide }) : s.company.logo ? '<img src="' + A.esc(s.company.logo) + '" alt="">' : A.liquidCo(42, { onDark: darkSide, monogram: true })) + '<div class="nm"><span class="nmt"' + nameFit(s.company.name) + '>' + A.esc(s.company.name) + '</span><span class="eb">' + A.esc(A.branchName()) + '</span></div></div>';
     root.innerHTML = '<div class="app"><nav class="side">' + head + '<div class="navs">' +
       items.map(n => '<button class="nav" data-nav="' + n.id + '">' + A.icon(n.icon) + '<span>' + (n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '</span>' + (n.id === 'approvals' ? '<span class="badge hidden" id="pendingBadge"></span>' : '') + (n.id === 'expenses' ? '<span class="badge hidden" data-xbadge></span>' : '') + '</button>').join('') +
       '</div><div class="grow"></div><div class="side-foot"><button class="side-help" id="brandBtn" data-tour="help" data-tip="Step-by-step help for this screen, the tour, and how to reach support. Shortcut: F1.">' + A.icon('help', 18) + '<span>Help</span></button>' +
       '<span class="runs" aria-label="Runs on Liquid">' + '<i class="lv" aria-hidden="true"></i><span>runs on <b>Liquid</b></span></span></div></nav>' +
-      '<div class="main"><header class="topbar"><div class="ttl"><div class="title" id="title"></div><div class="subtitle" id="subtitle"></div></div><div class="sp"></div>' +
+      '<div class="main"><header class="topbar"><div class="levelbar" aria-hidden="true"></div><div class="ttl"><div class="idx" id="titleIdx"></div><div class="title" id="title"></div><div class="subtitle" id="subtitle"></div></div><div class="sp"></div>' +
       '<button class="btn search-btn" id="searchBtn" data-tip="Search products, screens and actions from anywhere. Shortcut: Ctrl+K.">' + A.icon('search', 18) + '<span>Search</span><kbd>Ctrl K</kbd></button>' +
       '<button class="chip hidden" id="licChip"></button>' +
       '<button class="chip shift hidden" id="shiftChip" data-tip="Start your shift with the cash in the drawer; your sales are recorded under you. When someone takes over, they press your shift and you count the cash together. At closing, end the shift to print the Z report."></button>' +
@@ -186,7 +189,6 @@
     A.$('#searchBtn').onclick = () => A.openSearch();
     A.$('#brandBtn').onclick = () => A.openGuide();
     A.$('#guideBtn').onclick = () => A.openGuide();
-    if (A.fitWords) A.fitWords(root);
     A.licenceChip();
     if (A.shiftChip) A.shiftChip(!shellAsked);
     shellAsked = true;
@@ -409,6 +411,9 @@
     A.state.view = view;
     A.$$('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === view));
     A.$('#title').textContent = TITLES[view] || '';
+    const ix = A.$('#titleIdx'), pos = A.$$('.side [data-nav]').findIndex(b => b.dataset.nav === view);
+    if (ix) ix.textContent = pos >= 0 ? String(pos + 1).padStart(2, '0') + ' / ' + String(A.$$('.side [data-nav]').length).padStart(2, '0') : '';
+    if (A.depthNavigate && from !== to) A.depthNavigate();
     A.$('#subtitle').textContent = (A.SCREEN_HINTS || {})[view] || '';
     if (A.guideViewChanged) A.guideViewChanged();
     const el = A.$('#view');

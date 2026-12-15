@@ -272,3 +272,11 @@ QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.
 - **The level.** In Liquid, money and stock are a straight line of liquid. The company's mark shows it: water in the box lies flat and only moves when something happens (sign-in fills it, a sale lifts it, a tap ripples it), then settles still.
 - The side menu carries one brand: the company at the top (its logo in the Liquid box, or with no logo its first word filled with liquid in the company colour, and the branch under it). At the bottom only Help and a small "runs on Liquid" line. The Guide button left the top bar on computers (it stays on phones).
 - Adaptable uses one colour: main buttons are the company colour itself, not silver or a second colour. Liquid panes catch light on their top edge and the main colour is a glossy pill (painted, never blurred). Big figures shrink to fit their card instead of breaking onto two lines.
+
+## Depth 0.25
+
+- **The way in.** Liquid opens on a dark stage: a hairline level draws out, the company's Liquid box fills, the company name rises letter by letter out of the level, then the stage lifts away to the sign-in. About two seconds, once per start; any key or click skips it; never with animations off or in the still looks (ui/depth.js).
+- **Sign-in stage.** Dark, large type, staff as a list where a level of light rises behind a name under the pointer, and three glass boxes floating at different depths that lean with the pointer (moved only while it moves).
+- **Shell.** The menu and the page float as two panes; the company's Liquid box is back at the top with its full name (a long single word is set smaller, never broken). Each title shows its number and rises out of a level line that draws under the top bar on every screen change.
+- **Product tiles** hold a level of liquid that is the stock at this branch (full at three times the reorder level, amber when at or under it).
+- Speed: only transform and opacity animate, each once; after sign-in no animation is running and the water is idle.

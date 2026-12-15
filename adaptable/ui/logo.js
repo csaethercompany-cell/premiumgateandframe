@@ -121,10 +121,6 @@
     A.lookState.glowLeft = g[0]; A.lookState.glowRight = g[1]; A.lookState.primary = l.primary || '#1B1C1E';
     root.style.setProperty('--lq-left', g[0]);
     root.style.setProperty('--lq-right', g[1]);
-    // The liquid in a company wordmark: the company colour when it has one, otherwise the text colour itself.
-    // On a dark menu it is lifted so it still reads; on a menu in the company colour it is the menu's text.
-    const darkSide = dark || root.dataset.side === 'dark', sat = hexToHsl(l.primary).s >= 0.22;
-    root.style.setProperty('--wm-fill', root.dataset.side === 'brand' || !sat ? 'currentColor' : darkSide ? mixHex(l.primary, '#FFFFFF', 0.6) : l.primary);
     root.dataset.anim = 'liquid';
     refreshLogos();
     wire();
@@ -149,7 +145,6 @@
   function refreshLogos() {
     // A mode change swaps every logo on screen for the right version.
     A.$$('.lq-logo').forEach(el => {
-      if (el.dataset.word) return;      // a company wordmark is coloured by the look itself (--wm-fill)
       const w = parseInt(el.style.width, 10) || 24, o = el.dataset.dark || el.closest('.on-dark') ? { onDark: true } : {};
       const tmp = document.createElement('div'); tmp.innerHTML = el.dataset.co && A.liquidCo ? A.liquidCo(w, Object.assign(o, { monogram: el.dataset.co === 'mono' })) : A.liquid(w, o);
       if (tmp.firstChild) el.replaceWith(tmp.firstChild);
@@ -313,8 +308,8 @@
   };
 
   /* ---------- listeners: attached only when they are needed, removed when they are not ---------- */
-  // Where a hand is over a logo, in the water's own units: the box spans 120..904, a wordmark's water 150..880.
-  const logoX = (el, cx, r) => el.dataset.word ? X0 + (cx - r.left) / r.width * (X1 - X0) : 120 + (cx - r.left) / r.width * 784;
+  // Where a hand is over a logo, in the water's own units (the box spans 120..904).
+  const logoX = (el, cx, r) => 120 + (cx - r.left) / r.width * 784;
   function onPointer(e) {
     const t = performance.now();
     const logo = e.target.closest && e.target.closest('.lq-logo');
