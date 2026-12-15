@@ -57,6 +57,7 @@ const SIGNED_IN = {
   saveCustomer: (s, a, x) => s.saveCustomer(a, x || {}),
   customerStatement: (s, a, x) => s.customerStatement(x && x.id),
   receiveCustomerPayment: (s, a, x) => s.receiveCustomerPayment(a, x || {}),
+  refundDeposit: (s, a, x) => s.refundDeposit(a, x || {}),
   holdSale: (s, a, x) => s.holdSale(a, x || {}),
   listHeld: (s, a, x) => s.listHeld(x && x.branchId),
   takeHeld: (s, a, x) => s.takeHeld(a, x && x.id),

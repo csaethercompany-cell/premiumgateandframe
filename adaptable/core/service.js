@@ -39,7 +39,7 @@ const DEFAULT_SETTINGS = {
     socialsTitle: 'Follow us', socials: [], qrs: [], etr: { cuSerial: '', note: '' }, order: [], hidden: [] },
   sales: { allowNegativeStock: false, requireShift: false },
   /* A4 invoices, quotations and delivery notes: how to pay (paybill, bank), terms, a bottom line, and the office printer. */
-  invoice: { payDetails: '', terms: '', footer: '', printer: '', showLogo: true },
+  invoice: { payDetails: '', terms: '', footer: '', printer: '', showLogo: true, labelPrinter: '' },
   /* Expenses are optional: a business that keeps them elsewhere can switch the section off. */
   expenses: { on: true, categories: ['Rent', 'Salaries and wages', 'Casual labour', 'Lunch and food', 'Fuel', 'Transport and fares', 'Delivery of goods',
     'Commission', 'Airtime and bundles', 'Electricity', 'Water', 'Repairs and maintenance', 'Materials for jobs', 'Packaging', 'Licences and fees', 'Bank and M-Pesa charges', 'Other'] },
@@ -246,7 +246,7 @@ function createService(db, opts) {
         p.tax.vatRate = r;
       }
       if (p.receipt) p.receipt = cleanReceipt(p.receipt);
-      if (p.invoice) p.invoice = { payDetails: clean(p.invoice.payDetails, 600), terms: clean(p.invoice.terms, 1200), footer: clean(p.invoice.footer, 300), printer: clean(p.invoice.printer, 200), showLogo: p.invoice.showLogo !== false };
+      if (p.invoice) p.invoice = { payDetails: clean(p.invoice.payDetails, 600), terms: clean(p.invoice.terms, 1200), footer: clean(p.invoice.footer, 300), printer: clean(p.invoice.printer, 200), labelPrinter: clean(p.invoice.labelPrinter, 200), showLogo: p.invoice.showLogo !== false };
       if (p.look && p.look.theme !== undefined && ['light', 'dark', 'adaptable'].indexOf(p.look.theme) < 0) p.look = Object.assign({}, p.look, { theme: 'light' });
       if (p.look && p.look.side !== undefined && ['classic', 'light', 'dark', 'brand'].indexOf(p.look.side) < 0) p.look = Object.assign({}, p.look, { side: 'classic' });
       if (p.look && p.look.mode !== undefined && MODES.indexOf(p.look.mode) < 0) p.look = Object.assign({}, p.look, { mode: 'normal' });
@@ -2180,7 +2180,7 @@ function createService(db, opts) {
   function customerBalance(id) {
     const credit = db.get("SELECT COALESCE(SUM(p.amount_cents),0) AS c FROM sale_payments p JOIN sales s ON s.id=p.sale_id WHERE s.customer_id=? AND s.status='complete' AND p.method='credit'", [id]).c;
     const returned = db.get("SELECT COALESCE(SUM(r.refund_cents),0) AS c FROM returns r JOIN sales s ON s.id=r.sale_id WHERE s.customer_id=? AND r.refund_method='credit'", [id]).c;
-    const paid = db.get('SELECT COALESCE(SUM(amount_cents),0) AS c FROM customer_payments WHERE customer_id=?', [id]).c;
+    const paid = db.get("SELECT COALESCE(SUM(CASE WHEN kind='refund' THEN -amount_cents ELSE amount_cents END),0) AS c FROM customer_payments WHERE customer_id=?", [id]).c;
     return credit - returned - paid;
   }
   function publicCustomer(c) {
@@ -2227,8 +2227,8 @@ function createService(db, opts) {
       .forEach(r => rows.push({ at: r.at, what: 'Sale ' + r.number + ' on credit', cents: r.amount_cents }));
     db.all("SELECT r.number, r.at, r.refund_cents FROM returns r JOIN sales s ON s.id=r.sale_id WHERE s.customer_id=? AND r.refund_method='credit'", [id])
       .forEach(r => rows.push({ at: r.at, what: 'Return ' + r.number, cents: -r.refund_cents }));
-    db.all('SELECT number, at, amount_cents, method FROM customer_payments WHERE customer_id=?', [id])
-      .forEach(r => rows.push({ at: r.at, what: 'Paid ' + r.number + ' (' + r.method + ')', cents: -r.amount_cents }));
+    db.all('SELECT number, at, amount_cents, method, kind, note FROM customer_payments WHERE customer_id=?', [id])
+      .forEach(r => rows.push({ at: r.at, what: ({ deposit: 'Deposit ', refund: 'Deposit given back ', payment: 'Paid ' }[r.kind] || 'Paid ') + r.number + ' (' + r.method + ')' + (r.note ? ', ' + r.note : ''), cents: r.kind === 'refund' ? r.amount_cents : -r.amount_cents }));
     rows.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
     let bal = 0; rows.forEach(r => { bal += r.cents; r.balanceCents = bal; });
     return { customer: publicCustomer(c), rows };
@@ -2240,13 +2240,39 @@ function createService(db, opts) {
     const amount = M.toCents(input.amount);
     if (!(amount > 0)) fail('Type the amount paid.');
     if (['cash', 'mpesa', 'card', 'bank'].indexOf(input.method) < 0) fail('Choose how they paid.');
-    const owed = customerBalance(c.id);
-    if (amount > owed) fail(c.name + ' owes ' + M.format(owed) + '. The payment cannot be more than that.');
+    // A deposit is money paid before buying, so it may be more than what is owed; the account then holds it.
+    const kind = input.deposit ? 'deposit' : 'payment';
+    if (!c.active) fail(c.name + ' is switched off.');
     return db.tx(() => {
+      const owed = customerBalance(c.id);
+      if (kind === 'payment' && amount > owed) fail(owed > 0 ? c.name + ' owes ' + M.format(owed) + '. The payment cannot be more than that. If they are paying ahead, take a deposit instead.' : c.name + ' owes nothing. If they are paying ahead, take a deposit instead.');
       const id = uuid(), number = nextNumber('customer_payments', branch.code + '-PAY-');
-      db.run('INSERT INTO customer_payments(id, number, at, customer_id, branch_id, method, amount_cents, ref, user_id) VALUES (?,?,?,?,?,?,?,?,?)',
-        [id, number, now(), c.id, branch.id, input.method, amount, clean(input.ref, 60) || null, actor.id]);
-      audit(actor, 'customer.payment', id, { number, customer: c.name, amount });
+      db.run('INSERT INTO customer_payments(id, number, at, customer_id, branch_id, method, amount_cents, ref, user_id, kind, note) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        [id, number, now(), c.id, branch.id, input.method, amount, clean(input.ref, 60) || null, actor.id, kind, clean(input.note, 120) || null]);
+      audit(actor, 'customer.' + kind, id, { number, customer: c.name, amount });
+      return { id, number, balanceCents: customerBalance(c.id) };
+    });
+  }
+
+  /* A deposit the customer will not use is given back, never more than the account holds for them. Managers only. */
+  function refundDeposit(actor, input) {
+    need(actor, MANAGERS, 'give a deposit back');
+    const x = input || {};
+    const c = customerRow(x.customerId);
+    const branch = branchRow(x.branchId);
+    const amount = M.toCents(x.amount);
+    if (!(amount > 0)) fail('Type the amount given back.');
+    if (['cash', 'mpesa', 'card', 'bank'].indexOf(x.method) < 0) fail('Choose how it was given back.');
+    const why = clean(x.reason, 120);
+    if (!why) fail('Say why the deposit is given back.');
+    if (x.method === 'cash') mustOwn(branch.id);
+    return db.tx(() => {
+      const held = -customerBalance(c.id);
+      if (amount > held) fail(held > 0 ? c.name + ' has ' + M.format(held) + ' on their account. You cannot give back more than that.' : c.name + ' has no deposit on their account.');
+      const id = uuid(), number = nextNumber('customer_payments', branch.code + '-PAY-');
+      db.run("INSERT INTO customer_payments(id, number, at, customer_id, branch_id, method, amount_cents, ref, user_id, kind, note) VALUES (?,?,?,?,?,?,?,?,?,'refund',?)",
+        [id, number, now(), c.id, branch.id, x.method, amount, clean(x.ref, 60) || null, actor.id, why]);
+      audit(actor, 'customer.refund', id, { number, customer: c.name, amount, reason: why });
       return { id, number, balanceCents: customerBalance(c.id) };
     });
   }
@@ -2400,7 +2426,7 @@ function createService(db, opts) {
     const refunds = { cash: 0, mpesa: 0, card: 0, bank: 0, credit: 0 };
     db.all('SELECT refund_method, refund_cents FROM returns WHERE branch_id=? AND at>=? AND at<?', [branchId, from, to]).forEach(r => { refunds[r.refund_method] += r.refund_cents; });
     const collected = { cash: 0, mpesa: 0, card: 0, bank: 0 };
-    db.all('SELECT method, amount_cents FROM customer_payments WHERE branch_id=? AND at>=? AND at<?', [branchId, from, to]).forEach(p => { collected[p.method] += p.amount_cents; });
+    db.all('SELECT method, amount_cents, kind FROM customer_payments WHERE branch_id=? AND at>=? AND at<?', [branchId, from, to]).forEach(p => { collected[p.method] += p.kind === 'refund' ? -p.amount_cents : p.amount_cents; });
     const voided = db.get("SELECT COUNT(*) AS n, COALESCE(SUM(total_cents),0) AS c FROM sales WHERE branch_id=? AND status='voided' AND at>=? AND at<?", [branchId, from, to]);
     const byPerson = db.all("SELECT COALESCE(u.name,'?') AS name, COUNT(*) AS sales, SUM(s.total_cents) AS totalCents FROM sales s LEFT JOIN users u ON u.id=s.user_id WHERE s.branch_id=? AND s.status='complete' AND s.at>=? AND s.at<? GROUP BY s.user_id ORDER BY totalCents DESC", [branchId, from, to]);
     const total = Object.values(by).reduce((a, b) => a + b, 0);
@@ -2428,7 +2454,8 @@ function createService(db, opts) {
         const part = ps.length ? ps.reduce((t, p) => t + p.amount_cents, 0) : (sl.payment === 'credit' ? sl.total_cents : 0);
         if (part) credit[sl.who || '?'] = (credit[sl.who || '?'] || 0) + part;
       });
-      const paidBack = list('SELECT c.name AS who, p.method, SUM(p.amount_cents) AS cents FROM customer_payments p LEFT JOIN customers c ON c.id=p.customer_id WHERE p.branch_id=? AND p.at>=? AND p.at<? GROUP BY p.customer_id, p.method ORDER BY c.name', [b.id, from, to]);
+      // Debts paid back, deposits taken (paid before buying) and deposits given back, each on its own line.
+      const paidBack = list("SELECT c.name AS who, p.method, p.kind, SUM(CASE WHEN p.kind='refund' THEN -p.amount_cents ELSE p.amount_cents END) AS cents FROM customer_payments p LEFT JOIN customers c ON c.id=p.customer_id WHERE p.branch_id=? AND p.at>=? AND p.at<? GROUP BY p.customer_id, p.method, p.kind ORDER BY c.name", [b.id, from, to]);
       const expenses = list("SELECT number, category, payee, site, method, ref, amount_cents FROM expenses WHERE branch_id=? AND status='paid' AND at>=? AND at<? ORDER BY at", [b.id, from, to]);
       const shifts = list('SELECT number, counted_cents, expected_cents FROM shifts WHERE branch_id=? AND closed_at>=? AND closed_at<? ORDER BY closed_at', [b.id, from, to])
         .map(z => ({ number: z.number, countedCents: z.counted_cents, expectedCents: z.expected_cents, varianceCents: z.counted_cents - z.expected_cents }));
@@ -2518,7 +2545,7 @@ function createService(db, opts) {
     productHistory, checkNumbers, supplierBalances, supplierStatement, paySupplier,
     quote, completeSale, getSale, listSales, salesBook, saveQuote, getQuote, listQuotes, cancelQuote, packsOf,
     takeOverShift, staffOverview,
-    listCustomers, saveCustomer, customerStatement, receiveCustomerPayment, customerBalance,
+    listCustomers, saveCustomer, customerStatement, receiveCustomerPayment, refundDeposit, customerBalance,
     holdSale, listHeld, takeHeld, requestReturn, openShift, closeShift, shiftStatus, listShifts,
     requestAdjustment, requestTransfer, requestVoid, listRequests, getRequest, decide, cancelRequest,
     listTransfers, getTransfer, receiveTransfer, resolveShortfall, applyPending, ownsBranch, setWebPassword, webLogin,

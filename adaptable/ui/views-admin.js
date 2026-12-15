@@ -420,12 +420,13 @@
         '<label class="field"><span>Terms</span><textarea id="iv-terms" rows="4" placeholder="e.g. Goods once sold are not returnable after 7 days. Payment due within 30 days.">' + A.esc(v.terms) + '</textarea></label>' +
         '<label class="field"><span>Bottom line</span><input id="iv-foot" type="text" value="' + A.esc(v.footer) + '" placeholder="e.g. Thank you for building with us"></label>' +
         '<label class="field"><span>A4 printer</span><select id="iv-pr"><option value="">Ask each time</option></select></label>' +
+        '<label class="field"><span>Label printer (for barcode labels on a roll)</span><select id="iv-lp"><option value="">Ask each time</option></select></label>' +
         '<p class="small muted">Your business name, address, phone, email and KRA PIN come from Settings, Business. The customer\'s KRA PIN and address come from their customer card.</p>' +
         '<div class="row"><button class="btn primary" id="iv-save">Save</button><button class="btn" id="iv-view">' + A.icon('quote', 18) + ' Preview a sample</button></div></div></div></div>';
-      if (window.adaptable) window.adaptable.printers().then(list => { const sel = A.$('#iv-pr'); if (!sel) return;
-        list.forEach(p => { const o = document.createElement('option'); o.value = p.name; o.textContent = p.name + (p.isDefault ? ' (Windows default)' : ''); if (p.name === v.printer) o.selected = true; sel.appendChild(o); });
-        if (v.printer && !list.some(p => p.name === v.printer)) { const o = document.createElement('option'); o.value = v.printer; o.textContent = v.printer + ' (not connected)'; o.selected = true; sel.appendChild(o); } });
-      const read = () => ({ payDetails: A.$('#iv-pay').value, terms: A.$('#iv-terms').value, footer: A.$('#iv-foot').value, printer: A.$('#iv-pr').value, showLogo: A.$('#iv-logo').checked });
+      if (window.adaptable) window.adaptable.printers().then(list => [['#iv-pr', v.printer], ['#iv-lp', v.labelPrinter || '']].forEach(([id, cur]) => { const sel = A.$(id); if (!sel) return;
+        list.forEach(p => { const o = document.createElement('option'); o.value = p.name; o.textContent = p.name + (p.isDefault ? ' (Windows default)' : ''); if (p.name === cur) o.selected = true; sel.appendChild(o); });
+        if (cur && !list.some(p => p.name === cur)) { const o = document.createElement('option'); o.value = cur; o.textContent = cur + ' (not connected)'; o.selected = true; sel.appendChild(o); } }));
+      const read = () => ({ payDetails: A.$('#iv-pay').value, terms: A.$('#iv-terms').value, footer: A.$('#iv-foot').value, printer: A.$('#iv-pr').value, labelPrinter: A.$('#iv-lp').value, showLogo: A.$('#iv-logo').checked });
       A.$('#iv-save').onclick = async () => { const saved = await saveSettings({ invoice: read() }, 'Saved. Every A4 paper prints like this now.'); if (saved) A.state.settings = saved; };
       A.$('#iv-view').onclick = () => { const keep = A.state.settings; A.state.settings = Object.assign({}, keep, { invoice: read() }); A.showPaper(sample, 'invoice'); A.state.settings = keep; };
     },

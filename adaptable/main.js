@@ -133,8 +133,10 @@ function printOnce(html, o, withSize) {
     const timer = setTimeout(() => finish({ ok: false, reason: 'The printer did not answer. Check that it is switched on and connected.' }), o.printer ? 45000 : 600000);
     pw.webContents.once('did-finish-load', () => {
       // A4 papers (invoices, quotations, delivery notes) use the printer's normal margins; receipts use none.
-      const opt = { silent: !!o.printer, deviceName: o.printer || undefined, printBackground: true, margins: { marginType: o.a4 ? 'default' : 'none' } };
-      if (withSize) opt.pageSize = o.a4 ? 'A4' : { width: (o.widthMm || 80) * 1000, height: 297000 };
+      // Label sheets (exact) and label rolls (pageMm) are laid out to the millimetre, so they print with no margins.
+      const opt = { silent: !!o.printer, deviceName: o.printer || undefined, printBackground: true, margins: { marginType: o.a4 && !o.exact ? 'default' : 'none' } };
+      const mm = o.pageMm && +o.pageMm.w > 0 && +o.pageMm.h > 0 ? { width: Math.round(o.pageMm.w * 1000), height: Math.round(o.pageMm.h * 1000) } : null;
+      if (withSize) opt.pageSize = mm || (o.a4 ? 'A4' : { width: (o.widthMm || 80) * 1000, height: 297000 });
       pw.webContents.print(opt, (ok, reason) => finish({ ok, reason: ok ? null : String(reason || 'failed').toLowerCase().indexOf('cancel') >= 0 ? 'cancelled' : reason }));
     });
     pw.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(err => finish({ ok: false, reason: err.message }));

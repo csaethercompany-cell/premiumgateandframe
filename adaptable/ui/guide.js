@@ -398,7 +398,7 @@
 
   /* Other words people use for each screen, so search finds it. */
   A.SEARCH_WORDS = {
-    sell: 'till checkout cashier sale pos', quotes: 'quotation estimate proforma', customers: 'debtors credit owes client buyer',
+    sell: 'till checkout cashier sale pos', quotes: 'quotation estimate proforma', customers: 'debtors credit owes client buyer deposit advance paid ahead lay-by layby',
     stock: 'inventory stock take count shelf quantity', products: 'items prices catalogue price list', purchases: 'supplier delivery grn order lpo goods',
     transfers: 'move send branch', approvals: 'requests approve pending', expenses: 'expense rent lunch fuel fare salary bills paid out petty cash', commission: 'commission agent fundi broker referral salesperson sales rep staff performance', jobs: 'job site project mwihoko installation fitting production run event materials labour',
     reports: 'report profit sales summary accountant excel csv day sheet', design: 'colour color theme logo look font dark light', settings: 'setup configure staff vat receipt printer backup'
