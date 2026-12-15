@@ -12,6 +12,7 @@ on:
     branches:
       - main
       - claude/project-thread-bwhnyg
+      - claude/project-thread-9ua1h3
     paths:
       - 'hq/**'
       - '.github/workflows/liquid-hq.yml'
