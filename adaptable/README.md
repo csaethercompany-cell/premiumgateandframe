@@ -293,3 +293,14 @@ QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.
   once, when paid. Commission can never be more than the sale; voiding a sale cancels commission not yet paid;
   paid commission never changes, and cancelling its expense makes it owed again. Sales by staff shows each
   person's selling, less returns, with profit. The Number check covers commission too.
+
+## Deposits and barcode labels (0.27)
+
+- Deposits: on a customer's card, Take a deposit records money paid before buying (it may be more than they
+  owe; the account then holds it). A later sale on Credit (on account) uses it first. Give deposit back
+  (managers, with a reason) never gives back more than is held; cash given back leaves the shift's drawer.
+  Customer payment rows can never be changed or deleted. The day sheet shows deposits and deposits given back
+  on their own lines.
+- Barcode labels: Products, Labels. Code 128 of the product's barcode (or its code), with name, price and
+  business name, on A4 sheets (24 or 65 labels, skipping labels already used) or a 50x25 / 40x30 label roll.
+  Scanning a label on the till adds the product. Settings, Invoices picks the label printer.

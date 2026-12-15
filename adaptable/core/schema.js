@@ -11,7 +11,7 @@
  *    the cloud sync arrives in Phase 2. Human numbers (receipt numbers) are separate.
  *  - Money is whole cents. Quantities are REAL rounded to 3 decimals.
  */
-const SCHEMA_VERSION = 13;
+const SCHEMA_VERSION = 14;
 
 const SCHEMA = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -396,7 +396,16 @@ WHEN NEW.sale_id IS NOT OLD.sale_id OR NEW.agent_id IS NOT OLD.agent_id
 BEGIN SELECT RAISE(ABORT, 'Refused: paid or cancelled commission can never be changed'); END;
 CREATE TRIGGER guard_agent_delete BEFORE DELETE ON agents BEGIN SELECT RAISE(ABORT, 'Refused: an agent can never be deleted, only switched off'); END;
 `;
-const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 9: V9, 10: V10, 11: V11, 12: V12, 13: V13 };
+/* V14: deposits. A customer can pay before buying (a deposit for a gate being made); the account then holds
+ * money for them, and a later sale "on account" takes it from there. A deposit can be given back (refund).
+ * Customer payment rows are never changed or deleted. */
+const V14 = `
+ALTER TABLE customer_payments ADD COLUMN kind TEXT NOT NULL DEFAULT 'payment' CHECK (kind IN ('payment','deposit','refund'));
+ALTER TABLE customer_payments ADD COLUMN note TEXT;
+CREATE TRIGGER guard_customer_payment_edit BEFORE UPDATE ON customer_payments BEGIN SELECT RAISE(ABORT, 'Refused: a customer payment can never be changed'); END;
+CREATE TRIGGER guard_customer_payment_delete BEFORE DELETE ON customer_payments BEGIN SELECT RAISE(ABORT, 'Refused: a customer payment can never be deleted'); END;
+`;
+const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 9: V9, 10: V10, 11: V11, 12: V12, 13: V13, 14: V14 };
 
 /* Runs after every open: (re)creates the triggers that record changes for the cloud. */
 function prepare(db) { require('./sync').installTriggers(db); }

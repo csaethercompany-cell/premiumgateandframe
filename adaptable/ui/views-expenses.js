@@ -4,6 +4,7 @@
   const HOW = { mpesa: 'M-Pesa', bank: 'Bank', till_cash: 'Cash from the drawer', cash: 'Other cash', cheque: 'Cheque' };
   const ST = { asked: ['info', 'Waiting to be paid'], paid: ['ok', 'Paid'], declined: ['', 'Declined'], cancelled: ['bad', 'Cancelled'] };
   const ex = { tab: 'paid', month: '', branch: '', category: '' };
+  const KIND = { payment: 'Paid back', deposit: 'Deposit', refund: 'Deposit given back' };
   const monthNow = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
   const todayLocal = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
   function monthRange(m) {
@@ -207,7 +208,7 @@
       const parts = Object.keys(NAME).filter(k => b.byMethod[k]).map(k => NAME[k] + ' ' + n(b.byMethod[k]));
       if (parts.length) txt.push(parts.join(' | '));
       b.credit.forEach(c => txt.push('Unpaid: ' + c.who + ' ' + n(c.cents)));
-      b.paidBack.forEach(p => txt.push('Paid back: ' + p.who + ' ' + n(p.cents) + ' (' + NAME[p.method] + ')'));
+      b.paidBack.forEach(p => txt.push(KIND[p.kind || 'payment'] + ': ' + p.who + ' ' + n(p.cents) + ' (' + NAME[p.method] + ')'));
       if (b.refundsCents) txt.push('Refunds: ' + n(b.refundsCents));
       b.expenses.forEach(e => txt.push('Expense: ' + e.category + (e.payee ? ' (' + e.payee + ')' : '') + ' ' + n(e.amount_cents) + (e.method ? ', ' + HOW[e.method] + (e.ref ? ' ' + e.ref : '') : '')));
       b.shifts.forEach(z => txt.push('Shift ' + z.number + ': counted ' + n(z.countedCents) + (z.varianceCents ? ', ' + (z.varianceCents > 0 ? 'over ' : 'short ') + n(Math.abs(z.varianceCents)) : ', exact')));
@@ -222,7 +223,7 @@
       '<div class="cols-2">' + d.branches.map(b => '<div class="card"><h3>' + A.esc(b.branch) + (b.sales ? '' : ' <span class="pill">No sales</span>') + '</h3><table class="t">' +
         row('Sales (' + b.sales + ')', A.money(b.totalCents), 'b') + Object.keys(NAME).filter(k => b.byMethod[k]).map(k => row('&nbsp;&nbsp;' + NAME[k], A.money(b.byMethod[k]))).join('') +
         b.credit.map(c => row('Unpaid: ' + A.esc(c.who), A.money(c.cents), 'warn')).join('') +
-        b.paidBack.map(p => row('Paid back: ' + A.esc(p.who) + ' (' + NAME[p.method] + ')', A.money(p.cents))).join('') +
+        b.paidBack.map(p => row(KIND[p.kind || 'payment'] + ': ' + A.esc(p.who) + ' (' + NAME[p.method] + ')', A.money(p.cents))).join('') +
         (b.refundsCents ? row('Refunds', '-' + A.money(b.refundsCents)) : '') +
         b.expenses.map(e => row('Expense: ' + A.esc(e.category) + (e.method ? ' <span class="small muted">' + A.esc(HOW[e.method] + (e.ref ? ' ' + e.ref : '')) + '</span>' : ''), '-' + A.money(e.amount_cents))).join('') +
         b.shifts.map(z => row('Shift ' + A.esc(z.number) + ' counted', A.money(z.countedCents) + (z.varianceCents ? ' <span class="' + (z.varianceCents < 0 ? 'bad' : 'warn') + '">(' + (z.varianceCents > 0 ? '+' : '') + A.money(z.varianceCents) + ')</span>' : ''))).join('') +

@@ -145,7 +145,7 @@
     const products = await A.call('listProducts', { includeInactive: true });
     const admin = A.isApprover(A.state.user);
     el.innerHTML = '<div class="row" style="margin-bottom:14px"><div class="search grow">' + A.icon('search') + '<input id="pq" type="search" placeholder="Search products" value="' + A.esc(prodQ) + '"></div>' +
-      '<button class="btn" id="imp">' + A.icon('upload') + ' Import</button><button class="btn" id="expzip">Export catalogue</button>' +
+      '<button class="btn" id="labelsBtn" data-tip="Print barcode labels for shelves and products. Scanning one on the till adds the product.">' + A.icon('print') + ' Labels</button><button class="btn" id="imp">' + A.icon('upload') + ' Import</button><button class="btn" id="expzip">Export catalogue</button>' +
       (admin ? '<button class="btn" id="opening">Opening stock</button>' : '') + '<button class="btn primary" id="addp">' + A.icon('plus') + ' New product</button></div>' +
       '<div class="card" style="padding:6px 8px"><table class="t" id="pt"></table></div>';
     function draw() {
@@ -159,6 +159,7 @@
     }
     A.$('#pq').oninput = e => { prodQ = e.target.value; draw(); };
     A.$('#addp').onclick = () => editProduct(null);
+    A.$('#labelsBtn').onclick = () => A.printLabels();
     A.$('#imp').onclick = () => {
       const opt = (k, t, d) => '<button class="feat" data-k="' + k + '" style="width:100%;text-align:left;margin-bottom:8px"><div><b>' + t + '</b><div class="d">' + d + '</div></div></button>';
       const m = A.modal('<div class="mh"><h2>Import products</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +

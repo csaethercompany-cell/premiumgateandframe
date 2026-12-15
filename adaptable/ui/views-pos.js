@@ -21,7 +21,7 @@
       A.$('#ctab').innerHTML = '<tr><th>Name</th><th>Phone</th><th>Prices</th><th class="num">Credit limit</th><th class="num">Owes</th><th></th></tr>' +
         (rows.map(c => '<tr class="click" data-c="' + c.id + '"><td><b>' + A.esc(c.name) + '</b>' + (c.active ? '' : ' <span class="pill">Off</span>') + '</td><td>' + A.esc(c.phone || '') + '</td>' +
           '<td>' + (c.priceList === 'wholesale' ? '<span class="pill info">Wholesale</span>' : 'Retail') + '</td><td class="num">' + (c.creditLimitCents ? A.money(c.creditLimitCents) : '<span class="muted">No limit</span>') + '</td>' +
-          '<td class="num ' + (c.balanceCents > 0 ? 'warn' : '') + '">' + A.money(c.balanceCents) + '</td><td class="num"><button class="btn small" data-edit="' + c.id + '">Edit</button></td></tr>').join('') ||
+          '<td class="num ' + (c.balanceCents > 0 ? 'warn' : '') + '">' + (c.balanceCents < 0 ? '<span class="pill ok">Deposit ' + A.money(-c.balanceCents) + '</span>' : A.money(c.balanceCents)) + '</td><td class="num"><button class="btn small" data-edit="' + c.id + '">Edit</button></td></tr>').join('') ||
           '<tr><td colspan="6" class="empty">' + (list.length ? 'No customer matches.' : 'No customers yet. Press New customer, or add one from the till.') + '</td></tr>');
       A.$$('[data-c]').forEach(r => r.onclick = e => { if (e.target.closest('[data-edit]')) return; statement(r.dataset.c); });
       A.$$('[data-edit]').forEach(b => b.onclick = () => A.customerForm(list.find(c => c.id === b.dataset.edit), () => A.go('customers')));
@@ -62,29 +62,43 @@
     const c = st.customer;
     const d = A.drawer('<div class="row"><h2 class="grow" style="margin:0">' + A.esc(c.name) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
       '<p class="muted">' + A.esc([c.phone, c.priceList === 'wholesale' ? 'Wholesale prices' : 'Retail prices', c.creditLimitCents ? 'Limit ' + A.money(c.creditLimitCents) : ''].filter(Boolean).join(' · ')) + '</p>' +
-      '<div class="kpis"><div class="kpi"><div class="l">Owes now</div><div class="v ' + (c.balanceCents > 0 ? 'warn' : 'good') + '">' + A.money(c.balanceCents) + '</div></div></div>' +
-      '<div class="row" style="margin:12px 0">' + (c.balanceCents > 0 ? '<button class="btn primary" id="cpay">' + A.icon('cash', 18) + ' Receive payment</button>' : '') + '<button class="btn" id="cprint">' + A.icon('print', 18) + ' Print statement</button></div>' +
+      '<div class="kpis"><div class="kpi"><div class="l">' + (c.balanceCents < 0 ? 'Deposit held for them' : 'Owes now') + '</div><div class="v ' + (c.balanceCents > 0 ? 'warn' : 'good') + '">' + A.money(Math.abs(c.balanceCents)) + '</div></div></div>' +
+      (c.balanceCents < 0 ? '<p class="small muted">On the till, pick ' + A.esc(c.name) + ' and choose Credit (on account): the sale is taken from this deposit first.</p>' : '') +
+      '<div class="row wrap" style="margin:12px 0">' + (c.balanceCents > 0 ? '<button class="btn primary" id="cpay">' + A.icon('cash', 18) + ' Receive payment</button>' : '') +
+        '<button class="btn" id="cdep" data-tip="Money paid before buying, such as a deposit on a gate being made. It stays on their account until a sale uses it.">' + A.icon('wallet', 18) + ' Take a deposit</button>' +
+        (c.balanceCents < 0 && A.isManager(A.state.user) ? '<button class="btn" id="cback">Give deposit back</button>' : '') +
+        '<button class="btn" id="cprint">' + A.icon('print', 18) + ' Print statement</button></div>' +
       '<table class="t"><tr><th>Date</th><th>What</th><th class="num">Amount</th><th class="num">Balance</th></tr>' +
       (st.rows.map(r => '<tr><td class="small">' + A.date(r.at) + '</td><td>' + A.esc(r.what) + '</td><td class="num">' + A.money(r.cents) + '</td><td class="num">' + A.money(r.balanceCents) + '</td></tr>').join('') || '<tr><td colspan="4" class="empty">Nothing on credit yet.</td></tr>') + '</table>');
     A.$$('[data-close]', d).forEach(b => b.onclick = A.closeDrawer);
     const p = A.$('#cpay'); if (p) p.onclick = () => receivePayment(c);
+    A.$('#cdep').onclick = () => receivePayment(c, 'deposit');
+    const bk = A.$('#cback'); if (bk) bk.onclick = () => receivePayment(c, 'refund');
     A.$('#cprint').onclick = () => A.printHtml(statementHtml(st));
   }
 
-  function receivePayment(c) {
+  /* kind: payment (paying what they owe), deposit (paying before buying) or refund (a deposit given back). */
+  function receivePayment(c, kind) {
+    const k = kind || 'payment';
     A.closeDrawer();
-    const m = A.modal('<div class="mh"><h2>Payment from ' + A.esc(c.name) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
-      '<p class="muted">They owe ' + A.money(c.balanceCents) + '. The money is counted in this shift at ' + A.esc(A.branchName()) + '.</p>' +
-      '<div class="cols-2"><label class="field"><span>Amount KSh</span><input id="rp-amt" inputmode="decimal" value="' + (c.balanceCents / 100) + '" autofocus></label>' +
-      '<label class="field"><span>Paid by</span><select id="rp-m">' + METHODS.map(x => '<option value="' + x[0] + '">' + x[1] + '</option>').join('') + '</select></label></div>' +
+    const held = Math.max(0, -c.balanceCents);
+    const title = { payment: 'Payment from ', deposit: 'Deposit from ', refund: 'Give deposit back to ' }[k] + A.esc(c.name);
+    const intro = k === 'payment' ? 'They owe ' + A.money(c.balanceCents) + '.' : k === 'deposit' ? (c.balanceCents > 0 ? 'They already owe ' + A.money(c.balanceCents) + '; this pays that first, the rest is held for them.' : held ? 'They already have ' + A.money(held) + ' on their account.' : 'The money is held on their account until a sale uses it.') : 'Their account holds ' + A.money(held) + '.';
+    const m = A.modal('<div class="mh"><h2>' + title + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="muted">' + intro + ' The money is counted in this shift at ' + A.esc(A.branchName()) + '.</p>' +
+      '<div class="cols-2"><label class="field"><span>Amount KSh</span><input id="rp-amt" inputmode="decimal" value="' + (k === 'payment' ? c.balanceCents / 100 : k === 'refund' ? held / 100 : '') + '" autofocus></label>' +
+      '<label class="field"><span>' + (k === 'refund' ? 'Given back by' : 'Paid by') + '</span><select id="rp-m">' + METHODS.map(x => '<option value="' + x[0] + '">' + x[1] + '</option>').join('') + '</select></label></div>' +
       '<label class="field"><span>Reference (M-Pesa code, cheque no.)</span><input id="rp-ref" type="text"></label>' +
-      '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="rp-go">Save payment</button></div>');
+      (k !== 'payment' ? '<label class="field"><span>' + (k === 'refund' ? 'Why is it given back?' : 'What is it for? (optional)') + '</span><input id="rp-note" type="text" placeholder="' + (k === 'refund' ? 'e.g. Order cancelled' : 'e.g. Gate 4m, ready Friday') + '"></label>' : '') +
+      '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="rp-go">' + (k === 'refund' ? 'Give back' : k === 'deposit' ? 'Save deposit' : 'Save payment') + '</button></div>');
     A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
     A.$('#rp-go').onclick = async () => {
-      const r = await A.try('receiveCustomerPayment', { customerId: c.id, branchId: A.branchId(), amount: A.$('#rp-amt').value, method: A.$('#rp-m').value, ref: A.$('#rp-ref').value });
+      const note = A.$('#rp-note') ? A.$('#rp-note').value : '';
+      const args = { customerId: c.id, branchId: A.branchId(), amount: A.$('#rp-amt').value, method: A.$('#rp-m').value, ref: A.$('#rp-ref').value };
+      const r = k === 'refund' ? await A.try('refundDeposit', Object.assign(args, { reason: note })) : await A.try('receiveCustomerPayment', Object.assign(args, { deposit: k === 'deposit', note }));
       if (!r) return;
       A.closeModal();
-      A.toast('Payment ' + r.number + ' saved. ' + (r.balanceCents > 0 ? 'Still owes ' + A.money(r.balanceCents) + '.' : 'Fully paid.'), 'ok');
+      A.toast((k === 'refund' ? 'Given back ' : k === 'deposit' ? 'Deposit ' : 'Payment ') + r.number + ' saved. ' + (r.balanceCents > 0 ? 'Still owes ' + A.money(r.balanceCents) + '.' : r.balanceCents < 0 ? 'Held for them: ' + A.money(-r.balanceCents) + '.' : 'Account is at zero.'), 'ok');
       if (A.motion) A.motion.success();
       if (A.state.view === 'customers') A.go('customers');
     };
