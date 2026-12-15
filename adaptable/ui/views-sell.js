@@ -12,7 +12,8 @@
     sell.mpesaReady = await A.call('mpesaReady');
     sell.unused = sell.mpesaReady ? await A.call('mpesaUnused') : [];
     const cats = Array.from(new Set(sell.products.map(p => p.category).filter(Boolean))).sort();
-    el.innerHTML = '<div class="sell"><div class="left">' +
+    // The looks that print the company above the products (Executive) read it from data-co.
+    el.innerHTML = '<div class="sell" data-co="' + A.esc([A.state.settings.company.name, A.branchName()].filter(Boolean).join('  ·  ')) + '"><div class="left">' +
       '<div class="search" data-tour="search">' + A.icon('search') + '<input id="sq" type="search" placeholder="Search by name or code, or scan a barcode" value="' + A.esc(sell.q) + '" autofocus></div>' +
       '<div class="cats"><button data-cat="" class="' + (sell.cat ? '' : 'on') + '">All</button>' + cats.map(c => '<button data-cat="' + A.esc(c) + '" class="' + (c === sell.cat ? 'on' : '') + '">' + A.esc(c) + '</button>').join('') + '</div>' +
       '<div class="tiles" id="tiles" data-tour="tiles"></div></div>' +
@@ -229,7 +230,7 @@
     const list = filtered().slice(0, 160);
     const el = A.$('#tiles'); if (!el) return;
     if (!sell.products.length) { el.innerHTML = '<div class="empty" style="grid-column:1/-1">' + A.icon('box', 40) + '<p>No products yet.' + (A.isManager(A.state.user) ? ' Add them on the Products screen.' : ' Ask an admin to add them.') + '</p></div>'; return; }
-    el.innerHTML = list.map((p, i) => {
+    el.innerHTML = (list.length ? '<div class="tiles-head" aria-hidden="true"><span>SKU</span><span>Item</span><span>In stock</span><span>Price</span></div>' : '') + list.map((p, i) => {
       const q = stockHere(p);
       // A picture when the product has one; otherwise no placeholder, just name, price and the stock here.
       const img = p.img && !/^\.\.\//.test(p.img);
@@ -237,9 +238,12 @@
       return '<button class="tile' + (q <= 0 ? ' dim' : '') + (img ? '' : ' noimg') + '" data-add="' + A.esc(p.code) + '" ' + (i < 16 ? 'style="animation:enter var(--enter) var(--ease) both;animation-delay:' + i * 8 + 'ms"' : '') + '>' +
         '<span class="flash"></span>' + (img ? '<div class="ph"><img src="' + A.esc(p.img) + '" alt="" loading="lazy"></div>' : '') +
         '<span class="nm">' + A.esc(p.name) + '</span><span class="pr">' + (p.priceCents > 0 ? A.money(p.priceCents) : '<span class="warn small">No price</span>') + '</span>' +
-        '<span class="st"><i class="sd ' + state + '"></i>' + A.esc(p.code) + ' · ' + A.qty(q) + ' ' + A.esc(p.unit) + '</span></button>';
+        '<span class="st"><i class="sd ' + state + '"></i>' + A.esc(p.code) + ' · ' + A.qty(q) + ' ' + A.esc(p.unit) + '</span>' +
+        // The same facts as separate columns, for the looks that show products as a table or a ledger.
+        '<span class="sku">' + A.esc(p.code) + '</span><span class="sq ' + state + '">' + A.qty(q) + '</span></button>';
     }).join('') || '<div class="empty" style="grid-column:1/-1">Nothing matches “' + A.esc(sell.q) + '”.</div>';
     A.$$('[data-add]', el).forEach(b => b.onclick = () => { add(b.dataset.add); b.classList.remove('added'); void b.offsetWidth; b.classList.add('added'); });
+    markTiles();
   }
 
   async function add(code, pack) {
@@ -272,11 +276,14 @@
   async function cart() {
     const el = A.$('#lines'); if (!el) return;
     const admin = A.isApprover(A.state.user);
+    // Lines already on screen keep still when the cart is redrawn; only a new line rises in (see looks.css).
+    const seen = sell.shown || new Set(), now = new Set();
     el.innerHTML = sell.cart.length ? sell.cart.map((l, i) => {
       const p = sell.products.find(x => x.code === l.code) || { name: l.code, unit: '', packs: [] };
+      const key = l.code + '|' + (l.pack || '') + '|' + (l.batchId || ''); const kept = seen.has(key); now.add(key);
       const bs = sell.batches[l.code] || [];
       const packs = p.packs || [];
-      return '<div class="cline"><div><div class="nm">' + A.esc(p.name) + '</div><div class="small muted"><span data-unit="' + i + '">' + A.money(p.priceCents) + '</span> / ' +
+      return '<div class="cline' + (kept ? ' kept' : '') + '"><div><div class="nm">' + A.esc(p.name) + '</div><div class="small muted"><span data-unit="' + i + '">' + A.money(p.priceCents) + '</span> / ' +
         (packs.length ? '<select class="packsel" data-pack="' + i + '" data-tip="Sell by the piece or by the pack. Stock always counts in ' + A.esc(p.unit) + '."><option value="">' + A.esc(p.unit) + '</option>' +
           packs.map(k => '<option value="' + A.esc(k.name) + '"' + (k.name === l.pack ? ' selected' : '') + '>' + A.esc(k.name) + ' (' + A.qty(k.factor) + ' ' + A.esc(p.unit) + ')</option>').join('') + '</select>'
           : A.esc(p.unit)) + '</div></div>' +
@@ -287,6 +294,7 @@
         (admin && bs.length > 1 ? '<select data-batch="' + i + '" style="width:auto;padding:4px 8px"><option value="">Oldest first</option>' + bs.map(b => '<option value="' + b.id + '"' + (b.id === l.batchId ? ' selected' : '') + '>' + A.dateShort(b.received_at) + ' · ' + A.qty(b.remaining) + ' left · cost ' + A.money(b.unit_cost_cents) + '</option>').join('') + '</select>' : '') +
         '</div></div>';
     }).join('') : '<div class="empty">' + A.icon('sell', 36) + '<p>Tap a product to start a sale.</p></div>';
+    sell.shown = now;
     A.$$('[data-inc]', el).forEach(b => b.onclick = () => { const l = sell.cart[+b.dataset.inc]; l.qty = Math.round((l.qty + 1) * 1000) / 1000; cart(); });
     A.$$('[data-dec]', el).forEach(b => b.onclick = () => { const l = sell.cart[+b.dataset.dec]; l.qty = Math.round((l.qty - 1) * 1000) / 1000; if (l.qty <= 0) sell.cart.splice(+b.dataset.dec, 1); cart(); });
     A.$$('[data-rm]', el).forEach(b => b.onclick = () => { sell.cart.splice(+b.dataset.rm, 1); cart(); });
@@ -295,7 +303,21 @@
     A.$$('[data-batch]', el).forEach(s => s.onchange = () => { sell.cart[+s.dataset.batch].batchId = s.value; cart(); });
     A.$$('[data-pack]', el).forEach(s => s.onchange = () => { sell.cart[+s.dataset.pack].pack = s.value; cart(); });
     banner();
+    markTiles();
     await totals();
+  }
+  /* Products already on the sale carry their count on the tile (shown by the looks that use it, such as Functional). */
+  function markTiles() {
+    const qty = {}; sell.cart.forEach(l => { qty[l.code] = Math.round(((qty[l.code] || 0) + l.qty) * 1000) / 1000; });
+    // Only tiles whose count changed are touched, so a tap restyles one tile, not the whole grid.
+    A.$$('#tiles [data-add]').forEach(b => { const q = qty[b.dataset.add], v = q ? A.qty(q) : null; if (v === (b.getAttribute('data-n'))) return; if (v) b.setAttribute('data-n', v); else b.removeAttribute('data-n'); });
+    if (A.lookState.mode !== 'flow') return;
+    // Liquid only: the panel knows how long the sale is, and the wave behind the screen shifts a little with each
+    // change (one transform on one element, so nothing else on the page is restyled).
+    const sl = A.$('.sell'); if (sl && sl.dataset.count !== String(sell.cart.length)) sl.dataset.count = sell.cart.length;
+    let wave = document.getElementById('flowWave');
+    if (!wave) { wave = document.createElement('div'); wave.id = 'flowWave'; wave.className = 'flow-wave'; wave.setAttribute('aria-hidden', 'true'); document.body.appendChild(wave); }
+    wave.style.transform = 'translate3d(' + (-(sell.cart.length % 7) * 1.2) + '%, 0, 0)';
   }
 
   async function totals() {

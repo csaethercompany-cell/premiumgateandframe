@@ -149,7 +149,7 @@
     </style></head><body>
       <svg width="0" height="0" style="position:absolute"><filter id="bw" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncR type="discrete" tableValues="0 0 0 0 1"/><feFuncG type="discrete" tableValues="0 0 0 0 1"/><feFuncB type="discrete" tableValues="0 0 0 0 1"/></feComponentTransfer></filter></svg>
       ${body}
-      <div class="c" style="margin-top:3mm;font-size:${fs - 2}px">Powered by Liquid</div>
+      <div class="c" style="margin-top:3mm;font-size:${fs - 2}px"><svg viewBox="0 0 100 100" width="${fs}" height="${fs}" style="vertical-align:-2px;margin-right:1.2mm"><rect x="12" y="12" width="76" height="76" fill="none" stroke="#000" stroke-width="9"/><rect x="12" y="54" width="76" height="34" fill="#000"/><path d="M50 22 C50 22 56.4 30 56.4 34.6 A6.4 6.4 0 0 1 43.6 34.6 C43.6 30 50 22 50 22 Z" fill="#000"/></svg>Powered by Liquid</div>
       ${opts && opts.copy ? '<div class="c b">COPY</div>' : ''}
     </body></html>`;
   }

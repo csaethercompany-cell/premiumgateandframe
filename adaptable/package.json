@@ -1,7 +1,7 @@
 {
   "name": "adaptable",
   "productName": "Liquid",
-  "version": "0.30.0",
+  "version": "0.31.0",
   "description": "Liquid point of sale by Csaether Vision",
   "author": "Csaether Vision",
   "license": "UNLICENSED",
@@ -32,7 +32,7 @@
     ],
     "win": {
       "target": "nsis",
-      "icon": "ui/brand/liquid-app-icon.png"
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": true,

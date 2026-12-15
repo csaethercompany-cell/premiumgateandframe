@@ -872,62 +872,7 @@ select.dd-open { box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 45%, tr
 /* ---------- 0.18 looks ---------- */
 .modes { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
 
-/* Executive: what a CEO of a serious company expects. Builds on Professional: still, flat and exact.
-   Fine hairlines, generous white space, light large figures, small uppercase labels, one ink colour. */
-html[data-mode="executive"] {
-  --f-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; --f-body: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --r-card: 4px; --r-in: 3px; --r-ctl: 3px;
-  --bg: #F6F6F7; --panel: #FFFFFF; --panel-2: #F9F9FA; --plate: #F1F1F3;
-  --line: rgba(17,18,20,.07); --line-2: rgba(17,18,20,.13); --muted: #6B6F76;
-  --shadow: 0 0 0 1px var(--line); --lift: 0 0 0 1px var(--line-2), 0 8px 24px -16px rgba(0,0,0,.25);
-}
-html[data-mode="executive"][data-theme="dark"] { --bg: #0C0C0D; --panel: #141415; --panel-2: #19191B; --plate: #1E1E20; --line: rgba(255,255,255,.07); --line-2: rgba(255,255,255,.13); --muted: #8E9198; }
-html[data-mode="executive"] body { font-size: 14px; letter-spacing: .005em; }
-html[data-mode="executive"] h1, html[data-mode="executive"] h2, html[data-mode="executive"] h3 { font-weight: 600; letter-spacing: -.005em; }
-html[data-mode="executive"] h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .12em; color: var(--muted); }
-html[data-mode="executive"] .topbar { padding: 14px 28px; box-shadow: 0 1px 0 var(--line); }
-html[data-mode="executive"] .topbar .title { font-size: 20px; font-weight: 600; }
-html[data-mode="executive"] .card { padding: 22px 24px; }
-html[data-mode="executive"] .card.cart { padding: 0; }
-html[data-mode="executive"] .kpi { border-radius: 4px; padding: 16px 18px; box-shadow: 0 0 0 1px var(--line); }
-html[data-mode="executive"] .kpi .l { text-transform: uppercase; letter-spacing: .12em; font-size: 10.5px; font-weight: 600; }
-html[data-mode="executive"] .kpi .v { font-size: 30px; font-weight: 300; letter-spacing: -.02em; margin-top: 6px; }
-html[data-mode="executive"] table.t th { font-size: 10.5px; font-weight: 600; letter-spacing: .1em; padding: 10px 12px; }
-html[data-mode="executive"] table.t td { border-bottom: 1px solid var(--line); }
-html[data-mode="executive"] table.t tr:nth-child(odd) td { background: transparent; }
-html[data-mode="executive"] .btn, html[data-mode="executive"] .chip, html[data-mode="executive"] .seg, html[data-mode="executive"] .seg button,
-html[data-mode="executive"] .guide-btn, html[data-mode="executive"] .search-btn, html[data-mode="executive"] .pill, html[data-mode="executive"] .tile,
-html[data-mode="executive"] .user-tile, html[data-mode="executive"] .mode-card, html[data-mode="executive"] .pays button { border-radius: 3px; }
-html[data-mode="executive"] .btn { font-weight: 600; letter-spacing: .01em; }
-html[data-mode="executive"] .side .nav { border-radius: 3px; font-weight: 600; font-size: 13.5px; }
-html[data-mode="executive"] .side .nav.on { color: var(--text); background: var(--soft); box-shadow: inset 2px 0 0 var(--text); }
-html[data-mode="executive"] .navs .ind { display: none; }
-html[data-mode="executive"] .plate-dark { border-radius: 4px; }
-html[data-mode="executive"] .eyebrow { letter-spacing: .16em; }
-
-/* Functional: nothing that is not needed. Larger, high-contrast text, big targets, plain surfaces. */
-html[data-mode="functional"] {
-  --f-display: "Segoe UI", system-ui, sans-serif; --f-body: "Segoe UI", system-ui, sans-serif;
-  --r-card: 10px; --r-in: 8px; --r-ctl: 8px;
-  --bg: #FFFFFF; --panel: #FFFFFF; --panel-2: #F3F4F6; --plate: #F3F4F6;
-  --text: #000000; --muted: #3F4349; --line: rgba(0,0,0,.14); --line-2: rgba(0,0,0,.28);
-  --shadow: 0 0 0 1px var(--line); --lift: 0 0 0 2px var(--line-2);
-}
-html[data-mode="functional"][data-theme="dark"] { --bg: #000; --panel: #0E0E0F; --panel-2: #1A1A1C; --plate: #1A1A1C; --text: #FFFFFF; --muted: #C9CCD1; --line: rgba(255,255,255,.2); --line-2: rgba(255,255,255,.38); }
-html[data-mode="functional"] body { font-size: 16.5px; }
-html[data-mode="functional"] .small { font-size: 14.5px; }
-html[data-mode="functional"] .btn { min-height: 46px; font-size: 16px; font-weight: 700; border-radius: 8px; }
-html[data-mode="functional"] .btn.small { min-height: 38px; font-size: 14.5px; }
-html[data-mode="functional"] input:not([type=checkbox]):not([type=color]), html[data-mode="functional"] select, html[data-mode="functional"] textarea { min-height: 46px; font-size: 16.5px; }
-html[data-mode="functional"] .side .nav { font-size: 16px; padding: 12px 12px; color: var(--text); }
-html[data-mode="functional"] .side .nav.on { color: var(--on-primary); }
-html[data-mode="functional"] table.t th { font-size: 12.5px; color: var(--text); }
-html[data-mode="functional"] table.t td { padding: 11px 12px; }
-html[data-mode="functional"] .topbar .title { font-size: 22px; font-weight: 700; }
-html[data-mode="functional"] .tile .nm, html[data-mode="functional"] .tile .pr { font-size: 16.5px; }
-html[data-mode="functional"] .kpi .v { font-weight: 700; }
-html[data-mode="functional"] .plate-dark::after, html[data-mode="functional"] .metal-text { animation: none; }
-html[data-mode="functional"] .eyebrow { color: var(--text); }
+/* Executive and Functional now live in ui/looks.css (Design Law, 0.31). */
 
 /* ---------- side menu: classic (light menu, dark plates), light, dark, or in the company colour ---------- */
 html[data-side="light"] .side .plate-dark { background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
@@ -1004,7 +949,6 @@ html[data-mode="executive"][data-side="dark"] .side .nav.on, html[data-mode="exe
 .kpi .v { white-space: nowrap; font-size: min(var(--kv, 28px), 12.5cqi); }
 [data-pro] .kpi .v { --kv: 24px; font-size: min(var(--kv), 12.5cqi); }
 [data-mode="liquid"] .kpi .v { --kv: 32px; font-size: min(var(--kv), 12.5cqi); }
-html[data-mode="executive"] .kpi .v { font-size: min(30px, 12.5cqi); }
 @media (max-width: 760px) { .kpis .kpi .v { font-size: min(22px, 12.5cqi); } }
 /* Liquid glass, fuller: every pane catches light along its top edge, and the main colour is a glossy pill. Painted, never blurred. */
 [data-mode="liquid"] .card, [data-mode="liquid"] .kpi, [data-mode="liquid"] .tile, [data-mode="liquid"] .cart, [data-mode="liquid"] .modal, [data-mode="liquid"] .drawer {
@@ -1145,124 +1089,4 @@ html[data-motion="off"] .login.depth .login-hero h1 .big { animation: none; }
   box-shadow: 0 8px 20px -12px rgba(10,12,20,.55), inset 0 1px 0 rgba(255,255,255,.16); }
 [data-mode="liquid"] .tile:hover { transform: translateY(-2px); }
 
-/* ======================================================================================================
-   Aesthetic: for fashion, beauty, boutiques and lounges. Ivory paper, a fine serif for names and figures,
-   hairlines instead of shadows, the company colour as one flat ink. Movement is slow fades only.
-   ====================================================================================================== */
-html[data-mode="aesthetic"] {
-  --f-display: "Cormorant Garamond", "Iowan Old Style", Georgia, serif;
-  --r-card: 6px; --r-in: 4px; --r-ctl: 4px;
-  --bg: #F5F2EC; --bg-2: #EFEBE4; --panel: #FCFBF8; --panel-2: #F4F0EA; --plate: #ECE7DF;
-  --line: rgba(40,32,24,.09); --line-2: rgba(40,32,24,.17); --text: #1D1A16; --muted: #7D756B;
-  --soft: color-mix(in srgb, var(--primary) 5%, var(--panel)); --soft-2: color-mix(in srgb, var(--primary) 9%, var(--panel));
-  --shadow: 0 0 0 1px var(--line); --ring: 0 0 0 1px var(--line);
-  --lift: 0 0 0 1px var(--line-2), 0 14px 30px -24px rgba(40,32,24,.35); --deep: 0 0 0 0 transparent;
-  --metal: var(--primary);
-}
-html[data-mode="aesthetic"][data-theme="dark"] {
-  --bg: #12100E; --bg-2: #171412; --panel: #1A1715; --panel-2: #211E1B; --plate: #24201C;
-  --line: rgba(255,245,230,.08); --line-2: rgba(255,245,230,.15); --text: #EEE8DF; --muted: #A39A8E;
-  --soft: rgba(255,245,230,.05); --soft-2: rgba(255,245,230,.09);
-  --lift: 0 0 0 1px var(--line-2), 0 14px 30px -24px #000; --metal: #E9E2D6; --on-primary: #12100E;
-}
-html[data-mode="aesthetic"] body { letter-spacing: .005em; }
-html[data-mode="aesthetic"] h1, html[data-mode="aesthetic"] h2 { font-weight: 500; letter-spacing: 0; }
-html[data-mode="aesthetic"] h1 { font-size: 2.3em; }
-html[data-mode="aesthetic"] h2 { font-size: 1.6em; }
-html[data-mode="aesthetic"] h3 { font-family: var(--f-body); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .18em; color: var(--muted); }
-html[data-mode="aesthetic"] .topbar .title { font-size: 31px; font-weight: 500; letter-spacing: 0; line-height: 1.05; }
-html[data-mode="aesthetic"] .eyebrow { letter-spacing: .26em; }
-html[data-mode="aesthetic"] .kpi { --kv: 34px; border-radius: var(--r-card); }
-html[data-mode="aesthetic"] .kpi .v, html[data-mode="aesthetic"] .cart .totals .grand { font-weight: 500; letter-spacing: 0; font-variant-numeric: lining-nums tabular-nums; }
-html[data-mode="aesthetic"] .kpi .l { text-transform: uppercase; letter-spacing: .14em; font-size: 10.5px; font-weight: 700; }
-html[data-mode="aesthetic"] .cart .totals .grand { font-size: 40px; }
-html[data-mode="aesthetic"] .cart .head h2 { font-size: 28px; }
-html[data-mode="aesthetic"] .btn, html[data-mode="aesthetic"] .btn.small, html[data-mode="aesthetic"] .btn.big, html[data-mode="aesthetic"] .chip, html[data-mode="aesthetic"] .seg,
-html[data-mode="aesthetic"] .seg button, html[data-mode="aesthetic"] .pays button, html[data-mode="aesthetic"] .search input, html[data-mode="aesthetic"] .cats button,
-html[data-mode="aesthetic"] .tile, html[data-mode="aesthetic"] .user-tile, html[data-mode="aesthetic"] .mode-card, html[data-mode="aesthetic"] .pill, html[data-mode="aesthetic"] .cart,
-html[data-mode="aesthetic"] .modal, html[data-mode="aesthetic"] .drawer, html[data-mode="aesthetic"] .palette, html[data-mode="aesthetic"] .navs .ind, html[data-mode="aesthetic"] .side .nav { border-radius: 4px; }
-html[data-mode="aesthetic"] .btn { font-weight: 600; letter-spacing: .02em; }
-html[data-mode="aesthetic"] .btn.primary, html[data-mode="aesthetic"] .btn.big { text-transform: uppercase; letter-spacing: .14em; font-size: 13px; font-family: var(--f-body); font-weight: 700; }
-html[data-mode="aesthetic"] .btn.primary, html[data-mode="aesthetic"] .pays button.on, html[data-mode="aesthetic"] .cats button.on, html[data-mode="aesthetic"] .avatar { box-shadow: none; }
-html[data-mode="aesthetic"] .card, html[data-mode="aesthetic"] .tile, html[data-mode="aesthetic"] .cart { box-shadow: 0 0 0 1px var(--line); }
-html[data-mode="aesthetic"] .tile:hover { transform: none; box-shadow: 0 0 0 1px var(--text); }
-html[data-mode="aesthetic"] .tile .nm { font-family: var(--f-body); font-weight: 600; font-size: 14px; }
-html[data-mode="aesthetic"] .tile .pr { font-weight: 700; }
-html[data-mode="aesthetic"] table.t th { font-size: 10.5px; letter-spacing: .16em; }
-html[data-mode="aesthetic"] table.t td { border-bottom: 1px solid var(--line); }
-html[data-mode="aesthetic"] table.t tr:nth-child(odd) td { background: transparent; }
-html[data-mode="aesthetic"] .side .nav { font-weight: 600; font-size: 13.5px; }
-html[data-mode="aesthetic"] .side .nav.on { color: var(--text); }
-html[data-mode="aesthetic"] .navs .ind { background: var(--plate); box-shadow: inset 2px 0 0 var(--text); }
-html[data-mode="aesthetic"][data-side="dark"] .side .nav.on, html[data-mode="aesthetic"][data-side="brand"] .side .nav.on { color: #fff; }
-html[data-mode="aesthetic"][data-side="dark"] .navs .ind, html[data-mode="aesthetic"][data-side="brand"] .navs .ind { background: rgba(255,255,255,.1); box-shadow: inset 2px 0 0 #fff; }
-html[data-mode="aesthetic"] .side .co .nm { font-size: 19px; font-weight: 500; line-height: 1.05; }
-html[data-mode="aesthetic"] .plate-dark { border-radius: 4px; }
-html[data-mode="aesthetic"] .bars .bar:not(.zero) { background: var(--text); opacity: .82; }
-/* The sign-in and the way in stay dark, like a boutique at night; the name is set in the serif. */
-html[data-mode="aesthetic"] .login.depth .login-hero h1 .big, html[data-mode="aesthetic"] .entry-name { font-weight: 500; letter-spacing: -.01em; }
-html[data-mode="aesthetic"] .login.depth .who h2, html[data-mode="aesthetic"] .login.depth .user-tile .nm { font-family: var(--f-display); font-weight: 500; letter-spacing: 0; }
-html[data-mode="aesthetic"] .login.depth .user-tile .nm { font-size: 24px; }
-/* Figures in reports: slow fades, nothing slides or bounces. */
-@keyframes aeFade { from { opacity: 0; } }
-[data-fx="aesthetic"] table.t tr.rv { animation: aeFade .5s ease both; animation-delay: calc(var(--i) * 10ms); }
-[data-fx="aesthetic"] .kpi.rv-kpi { animation: aeFade .7s ease both; animation-delay: calc(var(--i) * 60ms); }
-[data-fx="aesthetic"] .bars .bar.rv-bar { animation: aeFade .8s ease both; animation-delay: calc(var(--i) * 12ms); }
-[data-fx="aesthetic"] .chart-card.rv-chart .trend { animation: aeFade 1s .2s ease both; }
-html[data-mode="aesthetic"] .topbar .title.rise { animation: aeFade .4s ease both; }
-.mode-prev[data-prev="aesthetic"] { background: #F5F2EC; }
-/* ---------- first-run: choose the look (each preview is drawn in its own colours, not the page's) ---------- */
-.styles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.style-card { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; text-align: left; padding: 10px 10px 14px; border: 0; border-radius: 16px; cursor: pointer; color: inherit;
-  background: var(--panel); box-shadow: 0 0 0 1px var(--line); transition: box-shadow .2s ease, transform .2s ease; }
-.style-card:hover { box-shadow: 0 0 0 1px var(--line-2), var(--lift); }
-.style-card.on { box-shadow: 0 0 0 2px var(--text), var(--lift); }
-.style-card .st-top { display: flex; align-items: baseline; gap: 8px; margin-top: 4px; padding: 0 4px; }
-.style-card .st-top b { font-family: var(--f-display); font-weight: 500; font-size: 18px; }
-.style-card .st-kind { font-size: 10.5px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
-.style-card .st-sug { margin: 0 4px; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: var(--soft-2); color: var(--text); }
-.style-card > .small { padding: 0 4px; line-height: 1.4; }
-.lkp { position: relative; width: 100%; aspect-ratio: 16 / 10; display: grid; grid-template-columns: 18% 1fr 30%; gap: 5px; padding: 6px; overflow: hidden; font-size: 7px; line-height: 1.2; }
-.lkp-side { display: flex; flex-direction: column; gap: 4px; padding: 6px 4px; }
-.lkp-side i { display: block; height: 5px; border-radius: 3px; background: currentColor; opacity: .18; }
-.lkp-side i.on { opacity: 1; }
-.lkp-main { display: flex; flex-direction: column; gap: 4px; padding: 4px 2px; min-width: 0; }
-.lkp-title { font-size: 10px; }
-.lkp-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
-.lkp-tile { height: 22px; padding: 4px; display: flex; flex-direction: column; gap: 3px; }
-.lkp-tile b, .lkp-tile s { display: block; height: 3px; border-radius: 2px; background: currentColor; opacity: .55; text-decoration: none; }
-.lkp-tile s { width: 55%; opacity: .9; }
-.lkp-cart { display: flex; flex-direction: column; justify-content: flex-end; gap: 3px; padding: 6px; }
-.lkp-tl { opacity: .6; }
-.lkp-amt { font-size: 10.5px; white-space: nowrap; }
-.lkp-pay { text-align: center; padding: 4px 2px; font-size: 6.5px; }
-/* Liquid: soft glass on a lit grey room */
-.lkp-liquid { border-radius: 12px; color: #16171A; background: radial-gradient(120% 90% at 0% 0%, #D9DBE0, transparent 60%), radial-gradient(120% 90% at 100% 100%, #E3E5EA, transparent 60%), #F1F2F4; font-family: "Outfit", sans-serif; }
-.lkp-liquid .lkp-side, .lkp-liquid .lkp-cart, .lkp-liquid .lkp-tile { background: rgba(255,255,255,.72); box-shadow: 0 0 0 1px rgba(255,255,255,.9), 0 6px 12px -10px rgba(20,22,40,.5); border-radius: 7px; }
-.lkp-liquid .lkp-title { font-weight: 300; font-size: 11px; }
-.lkp-liquid .lkp-amt { font-weight: 400; }
-.lkp-liquid .lkp-pay { border-radius: 6px; color: #fff; background: linear-gradient(180deg, #3A3B3F, #1B1C1E); }
-/* Executive: white paper, hairlines, square */
-.lkp-executive { border-radius: 4px; color: #111214; background: #F6F6F7; font-family: "Segoe UI", system-ui, sans-serif; }
-.lkp-executive .lkp-side { background: #fff; box-shadow: 1px 0 0 rgba(17,18,20,.08); }
-.lkp-executive .lkp-side i.on { box-shadow: -3px 0 0 #111214; opacity: .9; }
-.lkp-executive .lkp-tile, .lkp-executive .lkp-cart { background: #fff; box-shadow: 0 0 0 1px rgba(17,18,20,.09); border-radius: 2px; }
-.lkp-executive .lkp-title { font-weight: 600; }
-.lkp-executive .lkp-amt { font-weight: 300; }
-.lkp-executive .lkp-pay { border-radius: 2px; color: #fff; background: #111214; font-weight: 600; }
-/* Aesthetic: ivory, serif, hairlines */
-.lkp-aesthetic { border-radius: 4px; color: #1D1A16; background: #F5F2EC; font-family: "Cormorant Garamond", Georgia, serif; }
-.lkp-aesthetic .lkp-side { box-shadow: 1px 0 0 rgba(40,32,24,.12); }
-.lkp-aesthetic .lkp-side i { height: 3px; }
-.lkp-aesthetic .lkp-tile, .lkp-aesthetic .lkp-cart { background: #FCFBF8; box-shadow: 0 0 0 1px rgba(40,32,24,.1); border-radius: 2px; }
-.lkp-aesthetic .lkp-tile b, .lkp-aesthetic .lkp-tile s { height: 2px; }
-.lkp-aesthetic .lkp-title { font-size: 13px; font-weight: 500; }
-.lkp-aesthetic .lkp-amt { font-size: 12.5px; font-weight: 500; }
-.lkp-aesthetic .lkp-pay { border-radius: 1px; color: #F5F2EC; background: #1D1A16; font-family: "Manrope", sans-serif; letter-spacing: .14em; text-transform: uppercase; font-size: 5.5px; font-weight: 700; }
-@media (max-width: 1180px) { .styles { grid-template-columns: 1fr; } .style-card { display: grid; grid-template-columns: 160px 1fr; column-gap: 14px; } .style-card .lkp { grid-row: span 3; } }
-html[data-mode="aesthetic"] body, html[data-mode="aesthetic"] .kpi-inline { font-variant-numeric: lining-nums tabular-nums; }
-html[data-mode="aesthetic"] .ind, html[data-mode="aesthetic"] .cats button.on { border-radius: 4px; }
-@media (min-width: 761px) {
-  html[data-mode="aesthetic"] .side, html[data-mode="aesthetic"] .main { border-radius: 8px; }
-  html[data-mode="aesthetic"] .topbar { border-radius: 6px; }
-}
+/* Aesthetic and the look previews now live in ui/looks.css (Design Law, 0.31). */

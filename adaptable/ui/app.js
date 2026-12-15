@@ -53,7 +53,8 @@
     const s = A.state.settings, users = await A.call('listUsersForLogin');
     A.applyLook(s.look);
     const words = String(s.company.name || 'Liquid').trim().split(/\s+/);
-    const depth = !A.isStill();
+    // The dark sign-in stage belongs to the dark looks and to Aesthetic (a boutique at night).
+    const depth = ['liquid', 'flow', 'executive', 'aesthetic'].indexOf(A.lookState.mode) >= 0;
     root.innerHTML = '<div class="login' + (depth ? ' depth' : '') + '">' + (depth ? '<div class="stage-light" aria-hidden="true"></div>' : '') + '<div class="box">' +
       '<div class="login-hero plate-dark enter">' + (s.company.logo && !A.hasBrandMark(s) ? '<img class="co-logo" src="' + A.esc(s.company.logo) + '" alt="">' : '') +
         '<div class="float' + (A.hasBrandMark(s) || (depth && !s.company.logo) ? ' co-float' : '') + '">' + (A.hasBrandMark(s) ? A.liquidCo(190, { onDark: true }) : depth && !s.company.logo ? A.liquidCo(190, { onDark: true, monogram: true }) : A.liquid(170, { onDark: true })) + '</div>' +
@@ -167,7 +168,7 @@
     const darkSide = ['dark', 'brand'].indexOf(document.documentElement.dataset.side) >= 0 || document.documentElement.dataset.theme === 'dark';
     const head = '<div class="co" data-tip="' + A.esc(s.company.name) + '. The water in the box lifts with each sale.">' + (A.hasBrandMark(s) ? A.liquidCo(42, { onDark: darkSide }) : s.company.logo ? '<img src="' + A.esc(s.company.logo) + '" alt="">' : A.liquidCo(42, { onDark: darkSide, monogram: true })) + '<div class="nm"><span class="nmt"' + nameFit(s.company.name) + '>' + A.esc(s.company.name) + '</span><span class="eb">' + A.esc(A.branchName()) + '</span></div></div>';
     root.innerHTML = '<div class="app"><nav class="side">' + head + '<div class="navs">' +
-      items.map(n => '<button class="nav" data-nav="' + n.id + '">' + A.icon(n.icon) + '<span>' + (n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '</span>' + (n.id === 'approvals' ? '<span class="badge hidden" id="pendingBadge"></span>' : '') + (n.id === 'expenses' ? '<span class="badge hidden" data-xbadge></span>' : '') + '</button>').join('') +
+      items.map(n => '<button class="nav" data-nav="' + n.id + '" title="' + A.esc(n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '">' + A.icon(n.icon) + '<span>' + (n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '</span>' + (n.id === 'approvals' ? '<span class="badge hidden" id="pendingBadge"></span>' : '') + (n.id === 'expenses' ? '<span class="badge hidden" data-xbadge></span>' : '') + '</button>').join('') +
       '</div><div class="grow"></div><div class="side-foot"><button class="side-help" id="brandBtn" data-tour="help" data-tip="Step-by-step help for this screen, the tour, and how to reach support. Shortcut: F1.">' + A.icon('help', 18) + '<span>Help</span></button>' +
       '<span class="runs" aria-label="Runs on Liquid">' + '<i class="lv" aria-hidden="true"></i><span>runs on <b>Liquid</b></span></span></div></nav>' +
       '<div class="main"><header class="topbar"><div class="levelbar" aria-hidden="true"></div><div class="ttl"><div class="title" id="title"></div><div class="subtitle" id="subtitle"></div></div><div class="sp"></div>' +
@@ -180,11 +181,17 @@
         : '<span class="chip">' + A.icon('box', 16) + A.esc(A.branchName()) + '</span>') +
       '<button class="btn guide-btn" id="guideBtn" data-tour="help" aria-label="Guide">' + A.icon('help', 18) + '<span>Guide</span></button>' +
       '<button class="chip me" id="meBtn" data-tip="Your look, animations and sign out."><span class="avatar">' + A.esc(A.initials(u.name)) + '</span><span class="me-nm">' + A.esc(u.name) + '</span><span class="muted small me-role" style="text-transform:capitalize">' + A.esc(u.role) + '</span></button>' +
-      '<button class="icon-btn" title="Sign out" id="signout">' + A.icon('out', 22) + '</button></header>' +
+      '<button class="icon-btn" title="Sign out" id="signout">' + A.icon('out', 22) + '</button>' +
+      '<button class="menu-btn" id="menuBtn" aria-label="Menu" aria-expanded="false"><i></i><i></i><i></i></button></header>' +
       '<section class="view" id="view"></section></div>' + tabbar(items, u) + '</div>';
     A.$$('[data-nav]').forEach(b => b.onclick = () => A.go(b.dataset.nav));
     A.$('#moreBtn').onclick = () => moreSheet(items, u);
     A.$('#signout').onclick = A.logout;
+    // Executive: the menu is a full screen of giant thin words, opened from the three lines at the top.
+    const mb = A.$('#menuBtn'), app = A.$('.app');
+    const menu = open => { app.classList.toggle('menu-open', open); mb.setAttribute('aria-expanded', open ? 'true' : 'false'); };
+    mb.onclick = () => menu(!app.classList.contains('menu-open'));
+    A.$$('.side [data-nav]').forEach(b => b.addEventListener('click', () => menu(false)));
     A.$('#meBtn').onclick = userMenu;
     A.$('#searchBtn').onclick = () => A.openSearch();
     A.$('#brandBtn').onclick = () => A.openGuide();
@@ -200,13 +207,15 @@
   }
 
   /* ---------- your look: mode and animations, per person ---------- */
+  // The seven looks of the Design Law. 'liquid' is Glass Effect (the look up to 0.30, kept as it was); 'flow' is the new Liquid.
   const MODE_INFO = [
-    ['liquid', 'Liquid', 'The signature look. Clear glass and calm light; it moves only when something happens. Suits most businesses.'],
-    ['executive', 'Executive', 'Boardroom calm: clean type, fine lines, figures first. Nothing moves. For wholesalers, hardware, offices and factories.'],
-    ['aesthetic', 'Aesthetic', 'Ivory paper, a fine serif and hairlines. For fashion, beauty, boutiques and lounges.'],
-    ['functional', 'Functional', 'Nothing to distract you. Large, clear text and big buttons. The easiest to read.'],
-    ['professional', 'Professional', 'Calm and sharp. Nothing moves. For factories, offices and wholesalers.'],
-    ['normal', 'Normal', 'Clean, with small quiet movement. For most shops.']
+    ['flow', 'Liquid', 'The full show: glass, light and a wave that reacts, in your company colours. Moves only when something happens.'],
+    ['normal', 'Normal', 'Friendly and clear: cream paper, rounded cards, one warm colour. For shops, hardware and pharmacies.'],
+    ['executive', 'Executive', 'Black, hairlines and one very large number. For banks, boardrooms, industry and large companies.'],
+    ['professional', 'Professional', 'Accountant grade: a dense table, the receipt and keypad on screen. Numbers change instantly.'],
+    ['functional', 'Functional', 'Twelve huge buttons and nothing small. For busy counters, a tired cashier and a dim screen.'],
+    ['aesthetic', 'Aesthetic', 'A menu in a good restaurant: a fine serif and dotted leaders. For cafes, fashion and salons.'],
+    ['liquid', 'Glass Effect', 'The glass box look from before, kept exactly as it was. For clubs, lounges and fashion.']
   ];
   A.MODE_INFO = MODE_INFO;
   async function savePrefs(patch) {
@@ -250,8 +259,8 @@
     const m = A.modal('<div class="mh"><h2>' + A.icon('user', 22) + ' ' + A.esc(u.name) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
       '<h3>My look</h3>' + (locked ? '<p class="muted small">Your admin has set one look for everyone.</p>' : '') +
       '<div class="modes">' + MODE_INFO.map(x => '<button class="mode-card' + (eff.mode === x[0] ? ' on' : '') + '" data-mode="' + x[0] + '"' + (locked ? ' disabled' : '') + '>' +
-        '<span class="mode-prev on-dark-' + (x[0] === 'liquid' ? 'yes' : 'no') + '" data-prev="' + x[0] + '"></span><b>' + x[1] + '</b><span class="small muted">' + x[2] + '</span></button>').join('') + '</div>' +
-      (u.prefs && u.prefs.mode && !locked ? '<p class="small"><button class="btn ghost small" data-mode="">Use the company look (' + A.esc((MODE_INFO.find(x => x[0] === (l.mode || 'normal')) || MODE_INFO[5])[1]) + ')</button></p>' : '') +
+        '<span class="mode-prev on-dark-' + (['liquid', 'flow', 'executive'].indexOf(x[0]) >= 0 ? 'yes' : 'no') + '" data-prev="' + x[0] + '"></span><b>' + x[1] + '</b><span class="small muted">' + x[2] + '</span></button>').join('') + '</div>' +
+      (u.prefs && u.prefs.mode && !locked ? '<p class="small"><button class="btn ghost small" data-mode="">Use the company look (' + A.esc((MODE_INFO.find(x => x[0] === (l.mode || 'normal')) || MODE_INFO[1])[1]) + ')</button></p>' : '') +
       '<div class="g-pref" style="border-top:1px solid var(--line);margin-top:10px"><div><b>Animations</b><div class="small muted">Off freezes everything at once. Colours and looks stay.' + '</div></div>' +
       '<div class="seg" id="motSeg"><button data-v="1" class="' + (eff.motion ? 'on' : '') + '">On</button><button data-v="0" class="' + (eff.motion ? '' : 'on') + '">Off</button></div></div>' +
       '<div class="row end" style="margin-top:16px"><button class="btn" id="mmGuide">' + A.icon('help', 18) + ' Guide</button><button class="btn danger" id="mmOut">' + A.icon('out', 18) + ' Sign out</button></div>');
@@ -265,7 +274,7 @@
   /* A small preview of any mode's logo, whatever mode is showing now. */
   function miniLogo(mode) {
     const saved = A.lookState.mode; A.lookState.mode = mode;
-    const h = A.liquid(44, { onDark: mode === 'liquid' }); A.lookState.mode = saved; return h;
+    const h = A.liquid(44, { onDark: ['liquid', 'flow', 'executive'].indexOf(mode) >= 0 }); A.lookState.mode = saved; return h;
   }
   A.miniLogo = miniLogo;
   A.userMenu = userMenu;
@@ -412,7 +421,9 @@
     if (A.motion && from >= 0 && to >= 0 && from !== to) A.motion.navigate(to > from ? 1 : -1);
     A.state.view = view;
     A.$$('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === view));
-    A.$('#title').textContent = TITLES[view] || '';
+    // Normal greets the person on the till ("Good afternoon, Charles"); every other screen keeps its name.
+    const hr = new Date().getHours(), first = String((A.state.user && A.state.user.name) || '').split(/\s+/)[0];
+    A.$('#title').textContent = view === 'sell' && A.lookState.mode === 'normal' && first ? (hr < 12 ? 'Good morning, ' : hr < 17 ? 'Good afternoon, ' : 'Good evening, ') + first : (TITLES[view] || '');
     if (A.depthNavigate && from !== to) A.depthNavigate();
     A.$('#subtitle').textContent = (A.SCREEN_HINTS || {})[view] || '';
     if (A.guideViewChanged) A.guideViewChanged();

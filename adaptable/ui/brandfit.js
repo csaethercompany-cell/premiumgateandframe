@@ -170,6 +170,13 @@
     // monogram, so every company still gets its own living mark in its own colours.
     const mono = !(co.logo && co.logoInfo);
     if (mono && (co.logo || !(opts && opts.monogram))) return '';
+    // Outside Glass Effect the company is shown as itself: its own logo, flat, or (with no logo) the Hairline.
+    // The client name is the hero; Liquid stays a small mark (Design Law, the logo system).
+    if (A.lookState && A.lookState.mode !== 'liquid' && !(opts && opts.glassBox)) {
+      const sz = 'style="width:' + (size || 24) + 'px;height:' + (size || 24) + 'px"';
+      return mono ? A.liquid(size, opts).replace('class="lq-logo lq-hl"', 'class="lq-logo lq-hl lq-co" data-co="mono"')
+        : '<span class="lq-logo lq-co lq-plain" data-co="1"' + (opts && opts.onDark ? ' data-dark="1"' : '') + ' ' + sz + '><img src="' + A.esc(co.logo) + '" alt="' + A.esc(co.name || 'Company logo') + '"></span>';
+    }
     const ini = mono ? A.initials(co.name || '?').slice(0, 2) : '';
     // On a dark stage the monogram is light letters in dark glass; elsewhere dark letters in clear glass.
     const info = mono ? { w: ini.length > 1 ? 520 : 330, h: 330, tone: opts && opts.onDark ? 'light' : 'dark' } : co.logoInfo;
@@ -249,7 +256,7 @@
         const glow = A.glowFor({ primary: theme.primary, accent: theme.accent, glow: 'match' }, true);
         const tmp = { company: { name: '', logo: res.logo, logoInfo: res.info } };
         const m = A.modal('<div class="mh"><h2>Your logo is ready</h2></div>' +
-          '<div class="lfit"><div class="lfit-stage plate-dark">' + A.liquidCo(200, { settings: tmp, primary: theme.primary, glow, onDark: true }) + '</div>' +
+          '<div class="lfit"><div class="lfit-stage plate-dark">' + A.liquidCo(200, { settings: tmp, primary: theme.primary, glow, onDark: true, glassBox: true }) + '</div>' +
           '<div class="stack" style="gap:10px"><p style="margin:0">Liquid has taken your logo into its glass box. The water takes your colours, and your logo shows through it.</p>' +
           list(res.passed, true) +
           '<div><div class="eyebrow" style="margin-bottom:6px">Colours from your logo</div><div class="row" style="gap:8px">' +

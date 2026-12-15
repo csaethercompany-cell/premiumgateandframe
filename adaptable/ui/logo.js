@@ -13,7 +13,8 @@
  * Every screen asks this one motion layer to move things ("nudge", "navigate", "success", "error", "pour"). */
 (function () {
   const A = window.A;
-  const MODES = ['professional', 'executive', 'functional', 'normal', 'liquid', 'aesthetic'];
+  // 'liquid' is Glass Effect (the look Liquid had up to 0.30, kept exactly); 'flow' is the new Liquid look (Design Law, 0.31).
+  const MODES = ['professional', 'executive', 'functional', 'normal', 'liquid', 'aesthetic', 'flow'];
   /* The still looks: nothing moves, flat and sharp. Executive and Functional build on Professional. */
   const STILL = ['professional', 'executive', 'functional'];
   A.isStill = m => STILL.indexOf(m || A.lookState.mode) >= 0;
@@ -95,54 +96,99 @@
   A.applyLook = function (look, user) {
     const l = look || {};
     const root = document.documentElement;
-    if (l.primary) root.style.setProperty('--primary', l.primary);
-    if (l.accent) root.style.setProperty('--accent', l.accent);
     const eff = A.effectiveLook(l, user === undefined ? A.state && A.state.user : user);
+    // The company colours always travel as --co-primary and --co-accent. Glass Effect paints the whole app with
+    // them (as before); the other looks set their own --primary and use the company colour only where the law says.
+    root.style.setProperty('--co-primary', /^#[0-9a-f]{6}$/i.test(l.primary || '') ? l.primary : '#1B1C1E');
+    root.style.setProperty('--co-accent', /^#[0-9a-f]{6}$/i.test(l.accent || '') ? l.accent : (/^#[0-9a-f]{6}$/i.test(l.primary || '') ? l.primary : '#A8A9AD'));
+    if (eff.mode === 'liquid') { if (l.primary) root.style.setProperty('--primary', l.primary); if (l.accent) root.style.setProperty('--accent', l.accent); }
+    else { root.style.removeProperty('--primary'); root.style.removeProperty('--accent'); }
     A.lookState.mode = eff.mode; A.lookState.motion = eff.motion;
     root.dataset.mode = eff.mode;
-    if (A.isStill(eff.mode)) root.dataset.pro = ''; else delete root.dataset.pro;
+    // Flat and square: Professional and Functional. (Executive is still in the water sense, but has its own Draw motion.)
+    if (eff.mode === 'professional' || eff.mode === 'functional') root.dataset.pro = ''; else root.removeAttribute('data-pro');
+    // Each look of the Design Law carries its own room (Liquid and Executive dark; the others on their own paper).
+    // Theme, Adaptable and the side-menu colour belong to Glass Effect, which is kept exactly as it was.
+    const room = { flow: 'dark', executive: 'dark', professional: 'light', functional: 'light', normal: 'light', aesthetic: 'light' }[eff.mode];
     // The side menu: classic (light menu, dark plates), light, dark, or in the company colour.
-    root.dataset.side = ['light', 'dark', 'brand'].indexOf(l.side) >= 0 ? l.side : 'classic';
-    root.dataset.motion = A.motionOn() ? 'on' : 'off';
+    root.dataset.side = !room && ['light', 'dark', 'brand'].indexOf(l.side) >= 0 ? l.side : 'classic';
+    // The person's Animations switch. Each look then moves only in its own way (ui/looks.css).
+    root.dataset.motion = eff.motion && eff.mode !== 'functional' ? 'on' : 'off';
     // How figures appear: each look has its own style; Adaptable lets the company pick Still, Normal or Liquid.
-    A.lookState.fx = !eff.motion ? 'still' : l.theme === 'adaptable' ? (['still', 'normal', 'liquid'].indexOf(l.adaptMotion) >= 0 ? l.adaptMotion : 'normal')
-      : A.isStill(eff.mode) ? 'pro' : eff.mode === 'liquid' ? 'liquid' : eff.mode === 'aesthetic' ? 'aesthetic' : 'normal';
+    A.lookState.fx = !eff.motion ? 'still' : l.theme === 'adaptable' && eff.mode === 'liquid' ? (['still', 'normal', 'liquid'].indexOf(l.adaptMotion) >= 0 ? l.adaptMotion : 'normal')
+      : eff.mode === 'functional' ? 'still' : eff.mode === 'executive' ? 'aesthetic' : A.isStill(eff.mode) ? 'pro' : eff.mode === 'liquid' || eff.mode === 'flow' ? 'liquid' : eff.mode === 'aesthetic' ? 'aesthetic' : 'normal';
     root.dataset.fx = A.lookState.fx;
     // Light (the default), Dark, or Adaptable: every surface tinted from the company colour.
-    const adapt = l.theme === 'adaptable' ? adaptable(l) : null;
+    const adapt = !room && l.theme === 'adaptable' ? adaptable(l) : null;
     ADAPT_VARS.forEach(k => root.style.removeProperty(k));
     root.style.removeProperty('--on-primary');
     if (adapt) { Object.keys(adapt.vars).forEach(k => root.style.setProperty(k, adapt.vars[k])); root.dataset.adapt = 'on'; } else delete root.dataset.adapt;
-    root.dataset.theme = adapt ? adapt.base : (l.theme === 'dark' ? 'dark' : 'light');
+    root.dataset.theme = room || (adapt ? adapt.base : (l.theme === 'dark' ? 'dark' : 'light'));
     const dark = root.dataset.theme === 'dark';
     const g = A.glowFor(l, dark);
     // Text on the company colour: dark on a light colour, light on a dark one. In Liquid the main colour is the edge-light pair.
-    if (eff.mode === 'liquid') root.style.setProperty('--on-primary', lumOf(mixHex(g[0], '#FFFFFF', 0.07)) > 0.6 ? '#0A0A0A' : '#FFFFFF');
+    if (room) { /* each look sets its own text-on-colour in looks.css */ }
+    else if (eff.mode === 'liquid') root.style.setProperty('--on-primary', lumOf(mixHex(g[0], '#FFFFFF', 0.07)) > 0.6 ? '#0A0A0A' : '#FFFFFF');
     else if (adapt && adapt.onPrimary) root.style.setProperty('--on-primary', adapt.onPrimary);
     else if (!dark) root.style.setProperty('--on-primary', lumOf(l.primary) > 0.62 ? '#0A0A0A' : '#F4F4F5');
     A.lookState.glowLeft = g[0]; A.lookState.glowRight = g[1]; A.lookState.primary = l.primary || '#1B1C1E';
     root.style.setProperty('--lq-left', g[0]);
     root.style.setProperty('--lq-right', g[1]);
+    // Liquid's wave takes the company colours; a grey or black brand gets the signature pink and blue.
+    const sig = hexToHsl(l.primary).s < 0.22;
+    root.style.setProperty('--wave-1', sig ? '#FF3D9A' : (l.primary || '#FF3D9A'));
+    root.style.setProperty('--wave-2', sig ? '#2F7BFF' : (l.accent && hexToHsl(l.accent).s >= 0.22 ? l.accent : mixHex(l.primary, '#2F7BFF', 0.5)));
     root.dataset.anim = 'liquid';
+    // Liquid's wave: one fixed element behind everything, made once (it is hidden in the other looks).
+    if (eff.mode === 'flow' && document.body && !document.getElementById('flowWave')) {
+      const wave = document.createElement('div'); wave.id = 'flowWave'; wave.className = 'flow-wave'; wave.setAttribute('aria-hidden', 'true'); document.body.appendChild(wave);
+    }
     refreshLogos();
     wire();
   };
 
   /* ---------- the logo ---------- */
   let seq = 0;
+  /* The Hairline mark (Design Law, the logo system): a thin square frame holding solid liquid in its lower part,
+   * the droplet in mid-air just after it leaves the water. Square corners, no glow, bevel or gradient. At 24 px
+   * and below the faint red and cyan edge is dropped. Ledger Block is its one-colour paper twin: a heavier frame,
+   * used on papers and in the Professional and Functional looks. */
+  const DROP = 'M50 21 C50 21 56.4 29 56.4 33.6 A6.4 6.4 0 0 1 43.6 33.6 C43.6 29 50 21 50 21 Z';
+  A.hairline = function (size, opts) {
+    const o = opts || {}, ink = o.ink || '#FFFFFF', edges = o.edges && (size || 24) > 24;
+    const lb = !!o.ledger, sw = lb ? 7 : 2.4, inset = lb ? 12 : 10, lw = 100 - inset * 2;
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="' + A.esc(o.label || 'Liquid') + '">' +
+      (edges ? '<rect x="9.4" y="10" width="80" height="80" fill="none" stroke="#FF285A" stroke-opacity=".7" stroke-width="1.1"/><rect x="10.6" y="10" width="80" height="80" fill="none" stroke="#1EDCFF" stroke-opacity=".7" stroke-width="1.1"/>' : '') +
+      '<rect x="' + inset + '" y="' + inset + '" width="' + lw + '" height="' + lw + '" fill="none" stroke="' + ink + '" stroke-width="' + sw + '"/>' +
+      '<g class="hl-water"><rect x="' + (inset + (lb ? 0 : 1.2)) + '" y="54" width="' + (lw - (lb ? 0 : 2.4)) + '" height="' + (100 - inset - 54 - (lb ? 0 : 1.2)) + '" fill="' + ink + '"/></g>' +
+      '<path class="hl-drop" d="' + DROP + '" fill="' + ink + '"/></svg>';
+  };
+  /* Which mark each look uses (Design Law, the seven looks). */
+  function markFor(mode, dark) {
+    const ink = dark ? '#FFFFFF' : '#121214';
+    if (mode === 'professional' || mode === 'functional') return { ledger: true, ink: mode === 'functional' && !dark ? '#000000' : ink };
+    if (mode === 'aesthetic') return { ink: dark ? '#EEE8DF' : '#26301F' };
+    if (mode === 'flow') return { ink: '#FFFFFF', edges: true };
+    return { ink, edges: mode === 'executive' || mode === 'normal' };
+  }
   /* A Liquid mark for the current mode. size in pixels. opts.label for screen readers, opts.onDark. */
   A.liquid = function (size, opts) {
     const M = window.LIQUID_MARKS || {};
     const mode = A.lookState.mode;
     const dark = opts && opts.onDark !== undefined ? !!opts.onDark : document.documentElement.dataset.theme === 'dark';
-    // The full Liquid mark carries soft-focus layers that are costly to redraw while the water moves; at small
-    // sizes (the sidebar) they cannot be seen anyway, so small logos use the lighter drawing of the same mark.
-    const src = mode === 'liquid' ? ((size || 24) < 64 ? M.normal : M.liquid) : mode === 'normal' || mode === 'aesthetic' ? M.normal : (dark ? M.proWhite : M.proBlack);  // still looks use the one-colour mark
+    const box = 'style="width:' + (size || 24) + 'px;height:' + (size || 24) + 'px"';
+    // Every look but Glass Effect carries the Hairline (or its Ledger Block twin). It is drawn, not simulated:
+    // nothing about it runs while it is on screen.
+    if (mode !== 'liquid') return '<span class="lq-logo lq-hl" data-hl="' + mode + '"' + (dark ? ' data-dark="1"' : '') + ' ' + box + '>' + A.hairline(size || 24, Object.assign({ label: opts && opts.label }, markFor(mode, dark))) + '</span>';
+    // Glass Effect keeps its glass box exactly as it was. The full mark carries soft-focus layers that are costly
+    // to redraw while the water moves; at small sizes (the sidebar) they cannot be seen anyway, so small logos
+    // use the lighter drawing of the same mark.
+    const src = (size || 24) < 64 ? M.normal : M.liquid;
     if (!src) return '';
     const p = 'lq' + (++seq) + '_';
     const svg = src.split('{{P}}').join(p).split('{{L}}').join(A.lookState.glowLeft || '#FF3D9A').split('{{R}}').join(A.lookState.glowRight || '#2F7BFF')
       .split('{{A}}').join('role="img" aria-label="' + A.esc((opts && opts.label) || 'Liquid') + '"');
-    return '<span class="lq-logo" data-p="' + p + '"' + (dark ? ' data-dark="1"' : '') + ' style="width:' + (size || 24) + 'px;height:' + (size || 24) + 'px">' + svg + '</span>';
+    return '<span class="lq-logo" data-p="' + p + '"' + (dark ? ' data-dark="1"' : '') + ' ' + box + '>' + svg + '</span>';
   };
   function refreshLogos() {
     // A mode change swaps every logo on screen for the right version.
@@ -193,7 +239,8 @@
     return Object.keys(S).every(k => Math.abs(S[k].x) < 0.3 && Math.abs(S[k].v) < 3 && Math.abs(S[k].target) < 0.02);
   }
   function kick() {
-    if (!A.motionOn() || document.hidden || raf) return;
+    // Only Glass Effect has water to move; the other looks carry the drawn Hairline, so nothing runs for them.
+    if (!A.motionOn() || A.lookState.mode !== 'liquid' || document.hidden || raf) return;
     last = performance.now();
     raf = requestAnimationFrame(frame);
   }
@@ -288,7 +335,7 @@
       kick();
     },
     /* The signature moment: a sale paid, stock saved, a day closed. The droplet falls in. */
-    success() { if (!A.motionOn()) return; fall = { start: performance.now(), splashed: false }; S.level.v -= 260; kick(); },
+    success() { A.moment('paid'); if (!A.motionOn()) return; fall = { start: performance.now(), splashed: false }; S.level.v -= 260; kick(); },
     /* Signing in: the box fills, the water settles, then the droplet lands. */
     pour() {
       if (!A.motionOn()) return;
@@ -305,6 +352,19 @@
     isIdle: () => raf === 0,
     debug: () => ({ h: Array.from(h).map(x => +x.toFixed(3)), v: Array.from(v).map(x => +x.toFixed(3)), S: JSON.parse(JSON.stringify(S)), fall, moving: pointer.moving }),
     feel: FEEL
+  };
+
+  /* A moment that means something (a paid sale): <html data-moment> is set for as long as the look's signature
+   * takes, and each look answers it in looks.css (Functional's header turns green with PAID, Professional's
+   * button turns green, Liquid's logo swells). It never holds anything up: the sale is saved before it starts. */
+  let momentTimer = 0;
+  A.moment = function (name) {
+    const root = document.documentElement;
+    clearTimeout(momentTimer);
+    root.removeAttribute('data-moment'); void root.offsetWidth;
+    root.dataset.moment = name;
+    const ms = { functional: 400, professional: 900, executive: 1400, flow: 1200, normal: 900, aesthetic: 1000 }[A.lookState.mode] || 900;
+    momentTimer = setTimeout(() => root.removeAttribute('data-moment'), ms);
   };
 
   /* ---------- listeners: attached only when they are needed, removed when they are not ---------- */
@@ -330,7 +390,7 @@
   function onVisible() { if (document.hidden && raf) { cancelAnimationFrame(raf); raf = 0; } }
   let wired = '';
   function wire() {
-    const want = A.motionOn() ? A.lookState.mode : '';
+    const want = A.motionOn() && A.lookState.mode === 'liquid' ? A.lookState.mode : '';
     if (want === wired) return;
     window.removeEventListener('pointermove', onPointer);
     document.removeEventListener('click', onClick, true);
