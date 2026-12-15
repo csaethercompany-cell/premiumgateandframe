@@ -13,7 +13,7 @@
       '<div class="kpi pop"><div class="l">Owed to you on credit</div><div class="v ' + (owed ? 'warn' : '') + '">' + A.money(owed) + '</div></div>' +
       '<div class="kpi pop"><div class="l">Wholesale customers</div><div class="v">' + list.filter(c => c.active && c.priceList === 'wholesale').length + '</div></div></div>' +
       '<div class="row" style="margin:14px 0"><div class="search grow">' + A.icon('search') + '<input id="cuq" type="search" placeholder="Search by name or phone" value="' + A.esc(custQ) + '"></div>' +
-      '<button class="btn primary" id="cadd" data-tip="Save a customer so you can sell on credit, give wholesale prices and print their statement.">' + A.icon('plus', 18) + ' New customer</button></div>' +
+      A.previewButton('customerBalances', 'Who owes') + '<button class="btn primary" id="cadd" data-tip="Save a customer so you can sell on credit, give wholesale prices and print their statement.">' + A.icon('plus', 18) + ' New customer</button></div>' +
       '<div class="card" style="padding:6px 8px"><table class="t" id="ctab"></table></div>';
     const draw = () => {
       const t = custQ.toLowerCase();
@@ -28,6 +28,7 @@
     };
     A.$('#cuq').oninput = e => { custQ = e.target.value; draw(); };
     A.$('#cadd').onclick = () => A.customerForm(null, () => A.go('customers'));
+    A.wirePreview(el);
     draw();
   };
 
@@ -67,7 +68,7 @@
       '<div class="row wrap" style="margin:12px 0">' + (c.balanceCents > 0 ? '<button class="btn primary" id="cpay">' + A.icon('cash', 18) + ' Receive payment</button>' : '') +
         '<button class="btn" id="cdep" data-tip="Money paid before buying, such as a deposit on a gate being made. It stays on their account until a sale uses it.">' + A.icon('wallet', 18) + ' Take a deposit</button>' +
         (c.balanceCents < 0 && A.isManager(A.state.user) ? '<button class="btn" id="cback">Give deposit back</button>' : '') +
-        '<button class="btn" id="cprint">' + A.icon('print', 18) + ' Print statement</button></div>' +
+        '<button class="btn" id="cprint">' + A.icon('print', 18) + ' Receipt printer</button>' + A.exportButtons('customerStatement') + '</div>' +
       '<table class="t"><tr><th>Date</th><th>What</th><th class="num">Amount</th><th class="num">Balance</th></tr>' +
       (st.rows.map(r => '<tr><td class="small">' + A.date(r.at) + '</td><td>' + A.esc(r.what) + '</td><td class="num">' + A.money(r.cents) + '</td><td class="num">' + A.money(r.balanceCents) + '</td></tr>').join('') || '<tr><td colspan="4" class="empty">Nothing on credit yet.</td></tr>') + '</table>');
     A.$$('[data-close]', d).forEach(b => b.onclick = A.closeDrawer);
@@ -75,6 +76,7 @@
     A.$('#cdep').onclick = () => receivePayment(c, 'deposit');
     const bk = A.$('#cback'); if (bk) bk.onclick = () => receivePayment(c, 'refund');
     A.$('#cprint').onclick = () => A.printHtml(statementHtml(st));
+    A.wireExport(d, { customerId: c.id });
   }
 
   /* kind: payment (paying what they owe), deposit (paying before buying) or refund (a deposit given back). */
@@ -232,7 +234,7 @@
       '<div class="kpi pop"><div class="l">Sold from a quotation</div><div class="v">' + list.filter(q => q.state === 'sold').length + '</div></div></div>' +
       '<div class="row" style="margin:14px 0"><div class="search grow">' + A.icon('search') + '<input id="qq" type="search" placeholder="Search by number, customer or phone" value="' + A.esc(quoteQ) + '"></div>' +
       '<div class="seg" id="qf">' + [['open', 'Open'], ['expired', 'Expired'], ['sold', 'Sold'], ['cancelled', 'Cancelled'], ['', 'All']].map(x => '<button data-f="' + x[0] + '" class="' + (x[0] === quoteF ? 'on' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
-      '<button class="btn primary" id="qnew" data-tip="Quotations are made on the till: add the products, then press Quote.">' + A.icon('plus', 18) + ' New quotation</button></div>' +
+      A.previewButton('quotes', 'Print') + '<button class="btn primary" id="qnew" data-tip="Quotations are made on the till: add the products, then press Quote.">' + A.icon('plus', 18) + ' New quotation</button></div>' +
       '<div class="card" style="padding:6px 8px"><table class="t" id="qtab"></table></div>';
     const draw = () => {
       const t = quoteQ.trim().toLowerCase();
@@ -245,6 +247,7 @@
     };
     A.$('#qq').oninput = e => { quoteQ = e.target.value; draw(); };
     A.$$('#qf [data-f]').forEach(b => b.onclick = () => { quoteF = b.dataset.f; A.$$('#qf [data-f]').forEach(x => x.classList.toggle('on', x === b)); draw(); if (A.reveal) A.reveal(A.$('#qtab')); });
+    A.wirePreview(el);
     A.$('#qnew').onclick = () => { A.go('sell'); A.toast('Add the products, then press Quote.', 'ok'); };
     draw();
   };

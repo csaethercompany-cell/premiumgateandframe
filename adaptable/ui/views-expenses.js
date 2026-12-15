@@ -57,12 +57,13 @@
     return '<div class="row wrap" style="margin:12px 0"><label class="field inline"><span>Month</span><input id="xm" type="month" value="' + ex.month + '"></label>' +
       '<label class="field inline"><span>Branch</span><select id="xb"><option value="">All</option>' + branchOpts(ex.branch) + '</select></label>' +
       '<label class="field inline"><span>Category</span><select id="xc"><option value="">All</option>' + cats().map(c => '<option' + (c === ex.category ? ' selected' : '') + '>' + A.esc(c) + '</option>').join('') + '</select></label>' +
-      '<span class="grow"></span><button class="btn" id="xcsv">' + A.icon('down', 18) + ' Download for the accountant</button></div>';
+      '<span class="grow"></span><button class="btn small ghost" id="xcsv">CSV</button>' + A.exportButtons('expenses') + '</div>';
   }
   function wireFilters(rows) {
     A.$('#xm').onchange = e => { ex.month = e.target.value || monthNow(); A.go('expenses'); };
     A.$('#xb').onchange = e => { ex.branch = e.target.value; A.go('expenses'); };
     A.$('#xc').onchange = e => { ex.category = e.target.value; A.go('expenses'); };
+    A.wireExport(A.$('#xcsv').parentNode, () => A.monthOver(ex.month, ex.branch));
     A.$('#xcsv').onclick = () => {
       const k = c => (c / 100).toFixed(2);
       const head = ['Date', 'Number', 'Category', 'Amount KSh', 'Paid by', 'Code', 'Branch', 'Site or job', 'Paid to', 'Note', 'Status', 'Recorded by', 'Asked by', 'Reason'];
@@ -219,7 +220,7 @@
     const text = txt.join('\n');
     const row = (l, v, cls) => '<tr><td>' + l + '</td><td class="num ' + (cls || '') + '">' + v + '</td></tr>';
     el.innerHTML = '<div class="row wrap" style="margin:12px 0"><label class="field inline"><span>Day</span><input id="dsd" type="date" value="' + d.date + '" max="' + todayLocal() + '"></label><span class="grow"></span>' +
-      '<button class="btn primary" id="dscopy">' + A.icon('check', 18) + ' Copy for WhatsApp</button></div>' +
+      A.exportButtons('daySheet') + '<button class="btn primary" id="dscopy">' + A.icon('check', 18) + ' Copy for WhatsApp</button></div>' +
       '<div class="cols-2">' + d.branches.map(b => '<div class="card"><h3>' + A.esc(b.branch) + (b.sales ? '' : ' <span class="pill">No sales</span>') + '</h3><table class="t">' +
         row('Sales (' + b.sales + ')', A.money(b.totalCents), 'b') + Object.keys(NAME).filter(k => b.byMethod[k]).map(k => row('&nbsp;&nbsp;' + NAME[k], A.money(b.byMethod[k]))).join('') +
         b.credit.map(c => row('Unpaid: ' + A.esc(c.who), A.money(c.cents), 'warn')).join('') +
@@ -237,6 +238,7 @@
       '<p class="small muted">Cash to take to the bank = cash sales + debts paid in cash − cash refunds − cash paid out of the drawer. The float is not included.</p>' +
       '<textarea id="dstext" readonly rows="8" style="width:100%;margin-top:8px;font-family:inherit" class="small">' + A.esc(text) + '</textarea>';
     A.$('#dsd').onchange = e => { ds.date = e.target.value || todayLocal(); A.daySheet(el); };
+    A.wireExport(el, () => ({ date: d.date, branchId: '' }));
     A.$('#dscopy').onclick = async () => {
       const ta = A.$('#dstext');
       try { await navigator.clipboard.writeText(text); } catch (e) { ta.select(); document.execCommand('copy'); }

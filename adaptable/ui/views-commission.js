@@ -15,7 +15,7 @@
     const r = monthRange(cm.month);
     const rep = await A.call('commissionReport', { from: r.from, to: r.to, branchId: cm.branch || undefined });
     el.innerHTML = '<div class="row" style="margin-bottom:14px"><p class="muted grow" style="margin:0">Commission is written down on the sale (on the till, press Commission). It is owed until you pay it here with the M-Pesa code; paying records one expense, so profit counts it once.</p>' +
-      '<button class="btn" id="cm-agent">' + A.icon('plus') + ' New agent</button></div>' +
+      A.exportButtons('commission') + '<button class="btn" id="cm-agent">' + A.icon('plus') + ' New agent</button></div>' +
       '<div class="kpis"><div class="kpi pop"><div class="l">Owed now</div><div class="v ' + (rep.owedAll.cents ? 'warn' : '') + '">' + A.money(rep.owedAll.cents) + '</div><div class="small muted">' + rep.owedAll.count + ' sale' + (rep.owedAll.count === 1 ? '' : 's') + '</div></div>' +
       '<div class="kpi pop"><div class="l">Earned in ' + A.esc(monthName(cm.month)) + '</div><div class="v">' + A.money(rep.totals.earnedCents) + '</div></div>' +
       '<div class="kpi pop"><div class="l">Of that, paid</div><div class="v good">' + A.money(rep.totals.paidCents) + '</div></div></div>' +
@@ -23,6 +23,7 @@
         rep.paidOnVoided.map(c => '<div class="small">' + A.esc(c.agent) + ' · ' + A.money(c.amount_cents) + ' on ' + A.esc(c.sale_number) + ' · paid ' + A.esc(c.expense_number || '') + '</div>').join('') + '</div>' : '') +
       '<div class="tabs" id="cmtabs" style="margin-top:16px"><button data-t="owed">Owed</button><button data-t="month">Month</button><button data-t="staff">Sales by staff</button><button data-t="agents">Agents</button></div><div id="cmbody"></div>';
     A.$('#cm-agent').onclick = () => agentForm(null);
+    A.wireExport(el, () => A.monthOver(cm.month, cm.branch));
     A.$$('#cmtabs button').forEach(b => { b.classList.toggle('on', b.dataset.t === cm.tab); b.onclick = () => { cm.tab = b.dataset.t; A.go('commission'); }; });
     const body = A.$('#cmbody');
     if (cm.tab === 'month') return month(body, rep);

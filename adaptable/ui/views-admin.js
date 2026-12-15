@@ -4,6 +4,7 @@
 
   /* ================= REPORTS ================= */
   const rep = { period: 'month', branch: '', showProfit: true, from: '', to: '' };
+  A.reportState = rep;   // the printed reports use the same period, branch and profit switch
   function range() {
     const d = new Date(); const day = new Date(d.getFullYear(), d.getMonth(), d.getDate());
     const iso = x => x.toISOString();
@@ -28,27 +29,29 @@
     el.innerHTML = '<div class="row" style="margin-bottom:16px"><div class="seg" id="per">' + [['today', 'Today'], ['week', 'Last 7 days'], ['month', 'This month'], ['lastmonth', 'Last month'], ['custom', 'Dates']].map(p => '<button data-v="' + p[0] + '" class="' + (p[0] === rep.period ? 'on' : '') + '">' + p[1] + '</button>').join('') + '</div>' +
       (rep.period === 'custom' ? '<input type="date" id="rf" value="' + rep.from + '" style="width:auto"><span>to</span><input type="date" id="rt" value="' + rep.to + '" style="width:auto">' : '') +
       '<select id="rb" style="width:auto"><option value="">All branches</option>' + A.state.branches.map(b => '<option value="' + b.id + '"' + (b.id === rep.branch ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('') + '</select>' +
-      '<span class="grow"></span><label class="switch"><input type="checkbox" id="sp"' + (P ? ' checked' : '') + '><i></i> Show profit</label></div>' +
+      '<span class="grow"></span><label class="switch"><input type="checkbox" id="sp"' + (P ? ' checked' : '') + '><i></i> Show profit</label>' + A.exportButtons('summary') + '</div>' +
       '<div class="kpis">' + kpi('Sales', pl.sales) + kpi('Money taken', A.money(pl.revenueCents)) + (pl.returnsCents ? kpi('Refunded on returns', A.money(pl.returnsCents), 'warn') : '') + (vatOn ? kpi('VAT in sales', A.money(pl.vatCents)) + kpi('Sales before VAT', A.money(pl.netSalesCents)) : '') +
       (P ? kpi('Cost of goods sold', A.money(pl.costCents)) + kpi('Gross profit', A.money(pl.grossProfitCents), pl.grossProfitCents < 0 ? 'bad' : 'good') + kpi('Expenses', A.money(pl.expensesCents)) + (pl.stockLostCents || pl.stockFoundCents ? kpi('Stock counts: lost / found', A.money(pl.stockLostCents) + ' / ' + A.money(pl.stockFoundCents), pl.stockLostCents > pl.stockFoundCents ? 'warn' : '') : '') + (pl.jobMaterialsCents ? kpi('Materials used on jobs', A.money(pl.jobMaterialsCents)) : '') + kpi('Net profit', A.money(pl.netProfitCents), pl.netProfitCents < 0 ? 'bad' : 'good') : '') +
       (P ? kpi('Stock value at buying price', A.money(valTotal)) : '') + '</div>' +
       '<p class="small muted">' + (P ? 'Cost of goods uses the real buying price of each delivery the stock came from. Net profit also takes off stock found missing at counts or lost on the way between branches, and adds stock that turned up, at buying price. Materials used on jobs are taken off too.' : 'Profit and buying prices are hidden, so this view can be shared.') + '</p>' +
       salesChart(sales, r) +
-      '<div class="tabs" id="rtabs"><button data-t="sales" class="on">Sales</button><button data-t="stock">Stock value</button><button data-t="transit">On the way</button><button data-t="day">Day sheet</button><button data-t="shifts">Shifts (Z reports)</button><button data-t="check">Number check</button>' + (A.usesExpiry() || expiring.length ? '<button data-t="expiry">Expiring' + (expiring.length ? ' (' + expiring.length + ')' : '') + '</button>' : '') + '</div><div id="rbody"></div>';
+      '<div class="tabs" id="rtabs"><button data-t="sales" class="on">Sales</button><button data-t="stock">Stock value</button><button data-t="transit">On the way</button><button data-t="day">Day sheet</button><button data-t="shifts">Shifts (Z reports)</button><button data-t="check">Number check</button>' + (A.usesExpiry() || expiring.length ? '<button data-t="expiry">Expiring' + (expiring.length ? ' (' + expiring.length + ')' : '') + '</button>' : '') + '<button data-t="all">' + A.icon('print', 16) + ' All reports</button></div><div id="rbody"></div>';
+    const bar = id => '<div class="row end" style="margin-bottom:8px">' + A.exportButtons(id) + '</div>';
     const bodies = {
-      check: () => '<div id="chk"><div class="spinner"></div></div>',
-      shifts: () => '<p class="small muted">Every shift, newest first. Click a closed shift to see or print its Z report again.</p><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Shift</th><th>Opened</th><th>Closed</th><th class="num">Sales</th><th class="num">Cash expected</th><th class="num">Counted</th><th class="num">Difference</th></tr>' +
+      all: () => '<div id="rxall"></div>',
+      check: () => bar('numberCheck') + '<div id="chk"><div class="spinner"></div></div>',
+      shifts: () => bar('shifts') + '<p class="small muted">Every shift, newest first. Click a closed shift to see or print its Z report again.</p><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Shift</th><th>Opened</th><th>Closed</th><th class="num">Sales</th><th class="num">Cash expected</th><th class="num">Counted</th><th class="num">Difference</th></tr>' +
         (shifts.map(s => '<tr' + (s.report ? ' class="click" data-z="' + s.id + '"' : '') + '><td>' + A.esc(s.number) + '</td><td class="small">' + A.time(s.openedAt) + '</td><td class="small">' + (s.closedAt ? A.time(s.closedAt) : '<span class="pill ok">Open</span>') + '</td>' +
           (s.report ? '<td class="num">' + A.money(s.report.totalCents) + '</td><td class="num">' + A.money(s.report.expectedCashCents) + '</td><td class="num">' + A.money(s.report.countedCashCents) + '</td><td class="num ' + (s.report.varianceCents ? 'bad' : 'good') + '">' + A.money(s.report.varianceCents) + '</td>' : '<td colspan="4"></td>') + '</tr>').join('') ||
           '<tr><td colspan="7" class="empty">No shifts yet. Open one from the Shift button at the top.</td></tr>') + '</table></div>',
-      expiry: () => '<p class="small muted">Stock that has expired or expires in the next 90 days, soonest first. Expired stock cannot be sold; remove it with a stock count.</p><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Expires</th><th>Product</th><th>Branch</th><th class="num">Quantity</th>' + (P ? '<th class="num">Value at buying price</th>' : '') + '</tr>' +
+      expiry: () => bar('expiry') + '<p class="small muted">Stock that has expired or expires in the next 90 days, soonest first. Expired stock cannot be sold; remove it with a stock count.</p><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Expires</th><th>Product</th><th>Branch</th><th class="num">Quantity</th>' + (P ? '<th class="num">Value at buying price</th>' : '') + '</tr>' +
         (expiring.map(v => '<tr><td>' + A.esc(v.expires_on) + (v.expired ? ' <span class="pill out">Expired</span>' : '') + '</td><td>' + A.esc(v.name) + '</td><td>' + A.esc(v.branch) + '</td><td class="num">' + A.qty(v.qty) + ' ' + A.esc(v.unit) + '</td>' + (P ? '<td class="num">' + A.money(v.value_cents) + '</td>' : '') + '</tr>').join('') || '<tr><td colspan="5" class="empty">Nothing expires in the next 90 days.</td></tr>') + '</table></div>',
-      sales: () => '<div class="row end" style="margin-bottom:8px"><button class="btn small" id="xs">Download CSV</button></div><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Receipt</th><th>Time</th><th>Branch</th><th>Cashier</th><th>Paid</th><th class="num">Total</th></tr>' +
+      sales: () => '<div class="row end" style="margin-bottom:8px">' + (sales.length >= 2000 ? '<span class="small muted grow">Only the newest 2,000 sales are listed here; the sales book has them all.</span>' : '') + '<button class="btn small ghost" id="xs">CSV</button>' + A.exportButtons('salesBook') + '</div><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Receipt</th><th>Time</th><th>Branch</th><th>Cashier</th><th>Paid</th><th class="num">Total</th></tr>' +
         (sales.map(s => '<tr class="click" data-sale="' + s.id + '"><td>' + A.esc(s.number) + (s.status === 'voided' ? ' <span class="pill out">Voided</span>' : '') + '</td><td class="small">' + A.time(s.at) + '</td><td>' + A.esc(s.branch) + '</td><td>' + A.esc(s.cashier || '') + '</td><td>' + A.esc(s.payment) + '</td><td class="num">' + A.money(s.total_cents) + '</td></tr>').join('') || '<tr><td colspan="6" class="empty">No sales in this period.</td></tr>') + '</table></div>',
-      stock: () => '<div class="row end" style="margin-bottom:8px"><button class="btn small" id="xv">Download CSV</button></div><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Product</th><th>Branch</th><th class="num">Quantity</th>' + (P ? '<th class="num">Value at buying price</th>' : '') + '</tr>' +
+      stock: () => '<div class="row end" style="margin-bottom:8px"><button class="btn small ghost" id="xv">CSV</button>' + (P ? A.exportButtons('stockValue') : '') + '</div><div class="card" style="padding:6px 8px"><table class="t"><tr><th>Product</th><th>Branch</th><th class="num">Quantity</th>' + (P ? '<th class="num">Value at buying price</th>' : '') + '</tr>' +
         (valRows.map(v => '<tr><td>' + A.esc(v.name) + '</td><td>' + A.esc(v.branch) + '</td><td class="num">' + A.qty(v.qty) + '</td>' + (P ? '<td class="num">' + A.money(v.value_cents) + '</td>' : '') + '</tr>').join('') || '<tr><td colspan="4" class="empty">No stock.</td></tr>') +
         (P && valRows.length ? '<tr><td colspan="3"><b>Total</b></td><td class="num"><b>' + A.money(valTotal) + '</b></td></tr>' : '') + '</table></div>',
-      transit: () => '<div class="card" style="padding:6px 8px"><table class="t"><tr><th>Transfer</th><th>From</th><th>To</th><th>Sent</th><th>Product</th><th class="num">Qty</th>' + (P ? '<th class="num">Value</th>' : '') + '</tr>' +
+      transit: () => bar('transit') + '<div class="card" style="padding:6px 8px"><table class="t"><tr><th>Transfer</th><th>From</th><th>To</th><th>Sent</th><th>Product</th><th class="num">Qty</th>' + (P ? '<th class="num">Value</th>' : '') + '</tr>' +
         (transit.map(t => '<tr><td>' + A.esc(t.number) + '</td><td>' + A.esc(t.from_name) + '</td><td>' + A.esc(t.to_name) + '</td><td class="small">' + A.time(t.sent_at) + '</td><td>' + A.esc(t.name) + '</td><td class="num">' + A.qty(t.qty_sent) + '</td>' + (P ? '<td class="num">' + A.money(t.qty_sent * t.unit_cost_cents) + '</td>' : '') + '</tr>').join('') || '<tr><td colspan="7" class="empty">Nothing on the way.</td></tr>') + '</table></div>',
       day: () => '<div id="dsheet"><p class="muted">Loading the day…</p></div>' + (A.state.settings.expenses && A.state.settings.expenses.on === false ? '' : '<p class="small muted">Expenses are on their own screen: <a href="#" id="toexp">Expenses</a>.</p>')
     };
@@ -71,18 +74,22 @@
       const xv = A.$('#xv'); if (xv) xv.onclick = () => download('stock-value.csv', csv([['Product', 'Branch', 'Quantity'].concat(P ? ['Value KSh'] : [])].concat(valRows.map(v => [v.name, v.branch, v.qty].concat(P ? [(v.value_cents / 100).toFixed(2)] : [])))));
       A.$$('[data-sale]').forEach(r => r.onclick = async () => { const s = await A.try('getSale', { id: r.dataset.sale }); if (s) A.showReceipt(s, false); });
       A.$$('[data-z]').forEach(r => r.onclick = () => A.showZ(shifts.find(s => s.id === r.dataset.z).report, false));
+      A.wireExport(A.$('#rbody'));
+      if (t === 'all') A.allReports(A.$('#rxall'));
       if (t === 'check') numberCheck(A.$('#chk'));
       if (t === 'day') { A.daySheet(A.$('#dsheet')); const te = A.$('#toexp'); if (te) te.onclick = e => { e.preventDefault(); A.go('expenses'); }; }
     }
     let fresh = true;   // the first tab is revealed with the whole screen
-    A.$$('#rtabs button').forEach(b => b.onclick = () => tab(b.dataset.t));
+    A.$$('#rtabs button').forEach(b => b.onclick = () => { rtab = b.dataset.t; tab(b.dataset.t); });
+    A.wireExport(el.querySelector('.row'));
     A.$$('#per button').forEach(b => b.onclick = () => { rep.period = b.dataset.v; A.go('reports'); });
     A.$('#rb').onchange = e => { rep.branch = e.target.value; A.go('reports'); };
     A.$('#sp').onchange = e => { rep.showProfit = e.target.checked; A.go('reports'); };
     const rf = A.$('#rf'), rt = A.$('#rt');
     if (rf) { rf.onchange = () => { rep.from = rf.value; A.go('reports'); }; rt.onchange = () => { rep.to = rt.value; A.go('reports'); }; }
-    tab('sales');
+    tab(A.$('#rtabs [data-t="' + rtab + '"]') ? rtab : 'sales');
   };
+  let rtab = 'sales';   // the tab stays open when the period or branch changes
 
   /* Every stored figure compared with the records behind it: stock with its deliveries and sales,
    * sale totals with their lines and payments, returns and transfers with the stock they moved. */
@@ -765,8 +772,10 @@
     },
     async log(el) {
       const rows = await A.call('auditLog', { limit: 400 });
-      el.innerHTML = '<div class="card" style="padding:6px 8px"><table class="t small"><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr>' +
+      el.innerHTML = '<div class="row end" style="margin-bottom:8px"><span class="small muted grow">The newest 400 changes. Print or export any period, up to 5,000 changes.</span>' + A.previewButton('activity', 'Print or export') + '</div>' +
+        '<div class="card" style="padding:6px 8px"><table class="t small"><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr>' +
         rows.map(r => '<tr><td class="nowrap">' + A.time(r.at) + '</td><td>' + A.esc(r.user || '') + '</td><td>' + A.esc(r.action) + '</td><td class="muted">' + A.esc(r.detail || '') + '</td></tr>').join('') + '</table></div>';
+      A.wirePreview(el);
     }
   };
 })();
