@@ -266,3 +266,9 @@ QR codes use qrcode-generator by Kazuhiko Arase (MIT), in ui/vendor/qrcode.js.
 - **Deliveries, What to order** lists, for one branch, what to buy. It is worked out from what the branch really used (sales less voided sales, plus materials sent to jobs) over the last 2 weeks, month or 3 months. It orders enough for 1 week, 2 weeks or a month, never goes below a product's reorder level, and counts what is on hand and what is already on order.
 - Products are grouped by supplier (the product's supplier, or the newest delivery's). Each group becomes a purchase order in one tap, or a message copied for WhatsApp. It only reads: nothing changes until an order is made.
 - Liquid HQ updates now keep running stock totals (movements are append-only) and are only rebuilt when something was recorded. On a year of data that is about 50 ms a minute while selling, and 3 ms when nothing changed.
+
+## One brand 0.23
+
+- **The level.** In Liquid, money and stock are a straight line of liquid. The company's mark shows it: water in the box lies flat and only moves when something happens (sign-in fills it, a sale lifts it, a tap ripples it), then settles still.
+- The side menu carries one brand: the company at the top (its logo in the Liquid box, or with no logo its first word filled with liquid in the company colour, and the branch under it). At the bottom only Help and a small "runs on Liquid" line. The Guide button left the top bar on computers (it stays on phones).
+- Adaptable uses one colour: main buttons are the company colour itself, not silver or a second colour. Liquid panes catch light on their top edge and the main colour is a glossy pill (painted, never blurred). Big figures shrink to fit their card instead of breaking onto two lines.

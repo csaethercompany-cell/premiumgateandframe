@@ -159,8 +159,9 @@
   };
 
   /* ---------- the company logo inside the Liquid box ---------- */
-  // The resting water surface, drawn for a level of 632; each logo moves it to its own level.
-  const surf = dy => 'C 290 ' + (612 + dy) + ' 420 ' + (668 + dy) + ' 560 ' + (646 + dy) + ' C 700 ' + (624 + dy) + ' 790 ' + (606 + dy) + ' 880 ' + (634 + dy);
+  // Water in a box lies flat. The surface is a straight line of points at the level; the water physics
+  // (ui/logo.js) moves those points, so it only ripples or tilts when something happens, then settles flat.
+  const surf = y => { let d = ''; for (let i = 1; i <= 14; i++) d += ' L ' + (150 + 730 * i / 14).toFixed(1) + ' ' + y; return d; };
   let seq = 0;
   A.hasBrandMark = s => !!(s && s.company && s.company.logo && s.company.logoInfo);
   A.liquidCo = function (size, opts) {
@@ -178,7 +179,7 @@
     // its level rises or falls so the lower fifth of every logo, wide or tall, is under the surface.
     const maxW = 500, maxH = 400, sc = Math.min(maxW / info.w, maxH / info.h), lw = info.w * sc, lh = info.h * sc;
     const ly = 500 - lh / 2, lx = 512 - lw / 2;
-    const level = Math.max(520, Math.min(720, ly + lh * 0.8)), dy = Math.round(level - 632), SURF = surf(dy), top = 640 + dy;
+    const level = Math.round(Math.max(520, Math.min(720, ly + lh * 0.8))), SURF = surf(level), top = level;
     // The water takes the company colour; the glass inside is light behind a dark logo and dark behind a light one.
     const wTop = A.mixHex(prim, '#FFFFFF', 0.55), wMid = A.mixHex(prim, '#FFFFFF', 0.18), wBot = A.mixHex(prim, '#000000', 0.3);
     const glass = info.tone === 'light' ? ['#2A2C31', '#121316'] : ['#FFFFFF', '#E4E6EB'];
@@ -212,6 +213,46 @@
       '</svg>';
     return '<span class="lq-logo lq-co" data-co="' + (mono ? 'mono' : '1') + '" data-p="' + p + '"' + (opts && opts.onDark ? ' data-dark="1"' : '') + ' style="width:' + (size || 24) + 'px;height:' + (size || 24) + 'px">' + svg + '</span>';
   };
+  /* ---------- no logo: the company's first word, filled with liquid ----------
+   * The word is set in the company's type; below a perfectly straight level it is solid company colour,
+   * above it the letters are pale, like an empty glass. The level is moved by the same water as the box
+   * (ui/logo.js): it fills when someone signs in, lifts with each sale and ripples when touched, then lies
+   * flat and still. The water is drawn in the box's own units (x 150..880, level 632) and mapped onto the word. */
+  A.firstWord = name => String(name || '').trim().split(/\s+/)[0] || '?';
+  const WORD = { base: 100, top: 18, h: 128, level: 56, sy: 0.16 };
+  let wseq = 0;
+  A.wordmark = function (name, opts) {
+    const o = opts || {}, word = A.firstWord(name), p = 'wm' + (++wseq) + '_';
+    const est = Math.max(60, word.length * 56);
+    const water = 'M 150 1300 L 150 632' + surf(632) + ' L 880 1300 Z';
+    const txt = '<text x="0" y="' + WORD.base + '" font-size="100" class="wm-t">' + A.esc(word) + '</text>';
+    return '<span class="lq-logo lq-word" data-word="1" data-p="' + p + '" data-name="' + A.esc(name || '') + '"' + (o.height ? ' style="height:' + o.height + 'px"' : '') + '>' +
+      '<svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMinYMid meet" viewBox="0 ' + WORD.top + ' ' + est + ' ' + (WORD.h - WORD.top) + '" role="img" aria-label="' + A.esc(name || word) + '">' +
+      '<defs><clipPath id="' + p + 'clip">' + txt + '</clipPath></defs>' +
+      '<g class="wm-empty">' + txt + '</g>' +
+      '<g clip-path="url(#' + p + 'clip)"><g id="' + p + 'liquid" data-map="1"><path class="wm-water" d="' + water + '"/>' +
+      '<path class="wm-line" d="M 150 632' + surf(632) + '" vector-effect="non-scaling-stroke"/></g></g></svg></span>';
+  };
+  /* Fits each wordmark's drawing to its word once the font has drawn it, and maps the water onto it. */
+  A.fitWords = function (scope) {
+    (scope || document).querySelectorAll('.lq-word').forEach(el => {
+      const svg = el.querySelector('svg'), t = svg && svg.querySelector('.wm-empty text');
+      if (!t) return;
+      let b; try { b = t.getBBox(); } catch (e) { return; }
+      if (!b || !b.width) return;
+      el.dataset.fit = '1';
+      const x0 = b.x - 3, w = b.width + 6, sx = w / 730;
+      svg.setAttribute('viewBox', x0.toFixed(1) + ' ' + WORD.top + ' ' + w.toFixed(1) + ' ' + (WORD.h - WORD.top));
+      const g = svg.querySelector('[data-map]');
+      g.setAttribute('transform', 'matrix(' + sx.toFixed(5) + ' 0 0 ' + WORD.sy + ' ' + (x0 - 150 * sx).toFixed(2) + ' ' + (WORD.level - 632 * WORD.sy).toFixed(2) + ')');
+      el.style.setProperty('--wm-ratio', (w / (WORD.h - WORD.top)).toFixed(3));
+    });
+  };
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => A.fitWords());
+  // A wordmark drawn while hidden (the side menu on a phone) is fitted once it can be seen.
+  let fitT = 0;
+  window.addEventListener('resize', () => { clearTimeout(fitT); fitT = setTimeout(() => { if (document.querySelector('.lq-word:not([data-fit])')) A.fitWords(); }, 200); });
+
   /* Picks a logo file, checks it, and shows the result. Resolves with { logo, info, theme } when the person
    * chooses to use it, or null. A refused logo is explained in plain words with what to ask the designer for. */
   A.uploadLogo = function () {

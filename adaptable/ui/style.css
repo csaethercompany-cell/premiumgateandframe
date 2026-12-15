@@ -967,3 +967,70 @@ html[data-mode="executive"][data-side="dark"] .side .nav.on, html[data-mode="exe
 .job-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .job-sum { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
 .job-sum > span { display: flex; flex-direction: column; gap: 2px; }
+
+/* ---------- 0.23 one brand: the company at the top, a quiet Liquid credit at the bottom ---------- */
+@media (min-width: 1241px) { .app { grid-template-columns: 236px 1fr; } }
+.side { padding: 16px 12px 12px; }
+.side .co, html[data-side] .side .co { display: flex; align-items: center; gap: 10px; padding: 4px 8px 4px 10px; margin: 0 0 18px; background: none; border-radius: 0; box-shadow: none; color: var(--text); overflow: visible; }
+.side .co::after { display: none; }
+.side .co .nm, html[data-side] .side .co .nm { background: none; color: var(--text); -webkit-text-fill-color: currentColor; animation: none; font-size: 15px; font-weight: 600; line-height: 1.2;
+  white-space: normal; overflow: visible; }
+.side .co .nmt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.side .co .eb, html[data-side] .side .co .eb { display: block; margin-top: 3px; font-family: var(--f-body); font-size: 10px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); -webkit-text-fill-color: var(--muted); }
+.side .co img { box-shadow: inset 0 0 0 1px var(--line); }
+.side .co-word, html[data-side] .side .co-word { flex-direction: column; align-items: flex-start; gap: 6px; padding-top: 6px; }
+.side .co-word .eb { margin-top: 0; }
+/* The wordmark: the first word of the company name, solid company colour under a straight level. */
+.lq-word { display: block; height: 34px; width: min(100%, calc(34px * var(--wm-ratio, 4))); color: inherit; contain: layout paint; }
+.lq-word .wm-t { font-family: var(--f-display); font-weight: 600; letter-spacing: -3px; }
+.lq-word .wm-empty { fill: currentColor; opacity: .2; }
+.lq-word .wm-water { fill: var(--wm-fill, currentColor); }
+.lq-word .wm-line { fill: none; stroke: #FFFFFF; stroke-width: 1.2; opacity: .55; }
+html[data-theme="dark"] .lq-word .wm-empty, html[data-side="dark"] .side .lq-word .wm-empty, html[data-side="brand"] .side .lq-word .wm-empty { opacity: .26; }
+html[data-theme="dark"] .lq-word .wm-line, html[data-side="dark"] .side .lq-word .wm-line, html[data-side="brand"] .side .lq-word .wm-line { stroke: #000; opacity: .35; }
+[data-pro] .lq-word .wm-line { display: none; }
+html[data-mode="functional"] .lq-word .wm-empty { opacity: .32; }
+/* Bottom of the menu: Help, and a small line saying the till runs on Liquid. */
+.side-foot { display: flex; flex-direction: column; gap: 8px; padding: 10px 2px 2px; margin-top: 10px; box-shadow: 0 -1px 0 var(--line); }
+.side-help { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; border: 0; border-radius: 12px; background: transparent; color: var(--muted); font: inherit; font-weight: 700; font-size: 14px; cursor: pointer; text-align: left; transition: background var(--dur), color var(--dur); }
+.side-help:hover { background: var(--soft); color: var(--text); }
+.side-help:active { transform: scale(.98); }
+.side .runs { display: flex; align-items: center; gap: 7px; padding: 0 12px 2px; font-size: 11px; color: var(--muted); letter-spacing: .02em; }
+.side .runs b { font-family: var(--f-display); font-weight: 500; font-size: 12px; color: var(--text); letter-spacing: .01em; }
+[data-pro] .side-help { border-radius: 6px; }
+/* The guide lives in the menu on a computer; the top bar keeps it only on a phone, where the menu is hidden. */
+@media (min-width: 761px) { .topbar .guide-btn { display: none; } }
+@media (max-width: 1060px) and (min-width: 761px) {
+  .side .co, html[data-side] .side .co, html[data-side] .side .co-word { justify-content: center; align-items: center; padding: 6px 0; }
+  .side .co-word .eb, .side .runs > span { display: none; }
+  .side .lq-word { height: 22px; }
+  .side-help { justify-content: center; padding: 10px 0; } .side-help > span { display: none; }
+  .side .runs { justify-content: center; padding: 0; }
+}
+/* Big figures never break onto two lines: they shrink to fit their card instead. */
+.kpi { container-type: inline-size; }
+.kpi .v { white-space: nowrap; font-size: min(var(--kv, 28px), 12.5cqi); }
+[data-pro] .kpi .v { --kv: 24px; font-size: min(var(--kv), 12.5cqi); }
+[data-mode="liquid"] .kpi .v { --kv: 32px; font-size: min(var(--kv), 12.5cqi); }
+html[data-mode="executive"] .kpi .v { font-size: min(30px, 12.5cqi); }
+@media (max-width: 760px) { .kpis .kpi .v { font-size: min(22px, 12.5cqi); } }
+/* Liquid glass, fuller: every pane catches light along its top edge, and the main colour is a glossy pill. Painted, never blurred. */
+[data-mode="liquid"] .card, [data-mode="liquid"] .kpi, [data-mode="liquid"] .tile, [data-mode="liquid"] .cart, [data-mode="liquid"] .modal, [data-mode="liquid"] .drawer {
+  background-image: linear-gradient(180deg, rgba(255,255,255,.7), rgba(255,255,255,0) 46%); }
+[data-mode="liquid"] .card, [data-mode="liquid"] .kpi, [data-mode="liquid"] .tile, [data-mode="liquid"] .cart { box-shadow: inset 0 1px 0 #FFFFFF, var(--shadow); }
+[data-mode="liquid"][data-theme="dark"] .card, [data-mode="liquid"][data-theme="dark"] .kpi, [data-mode="liquid"][data-theme="dark"] .tile, [data-mode="liquid"][data-theme="dark"] .cart,
+[data-mode="liquid"][data-theme="dark"] .modal, [data-mode="liquid"][data-theme="dark"] .drawer { background-image: linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,0) 46%); }
+[data-mode="liquid"][data-theme="dark"] .card, [data-mode="liquid"][data-theme="dark"] .kpi, [data-mode="liquid"][data-theme="dark"] .tile, [data-mode="liquid"][data-theme="dark"] .cart { box-shadow: inset 0 1px 0 rgba(255,255,255,.14), var(--shadow); }
+[data-mode="liquid"] .btn.primary, [data-mode="liquid"] .navs .ind, [data-mode="liquid"] .pays button.on {
+  background: linear-gradient(180deg, rgba(255,255,255,.34), rgba(255,255,255,0) 52%), var(--metal); }
+/* The Liquid sign in the credit: a tiny box holding a straight level. */
+.side .runs .lv { position: relative; flex: none; width: 13px; height: 13px; border-radius: 3.5px; box-shadow: inset 0 0 0 1.5px currentColor; overflow: hidden; color: var(--text); }
+.side .runs .lv::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 46%; background: currentColor; }
+[data-pro] .side .runs .lv { border-radius: 2px; }
+/* On a narrow laptop the menu shows icons only: the wordmark becomes its first letter, filled the same way. */
+.side .co-ini { display: none; }
+@media (max-width: 1060px) and (min-width: 761px) {
+  .side .co-word > .lq-word, html[data-side] .side .co-word .eb { display: none; }
+  .side .co-ini { display: block; }
+  .side .co-ini .lq-word { height: 34px; }
+}

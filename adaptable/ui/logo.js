@@ -67,11 +67,13 @@
    * a pale tinted room. Text stays near-white or near-black so it is always easy to read. */
   const ADAPT_VARS = ['--bg', '--bg-2', '--panel', '--panel-2', '--plate', '--line', '--line-2', '--text', '--muted', '--soft', '--soft-2', '--metal', '--side-bg', '--side-text'];
   function adaptable(l) {
-    const p = /^#[0-9a-f]{6}$/i.test(l.primary || '') ? l.primary : '#1B1C1E', a = /^#[0-9a-f]{6}$/i.test(l.accent || '') ? l.accent : '#A8A9AD';
+    const p = /^#[0-9a-f]{6}$/i.test(l.primary || '') ? l.primary : '#1B1C1E';
     const ink = '#0E0F11';
     if (lumOf(p) < 0.5) {
-      const useAccent = lumOf(a) > 0.42 && hexToHsl(a).s > 0.12;
-      const m0 = useAccent ? mixHex(a, '#000000', 0.18) : '#8E9197', m1 = useAccent ? mixHex(a, '#FFFFFF', 0.35) : '#ECEDEE';
+      // One colour: the main buttons are the company colour itself, lifted so it reads on the deep room.
+      // (Silver or a second colour on top of a tinted room was confusing.) A grey brand keeps brushed silver.
+      const coloured = hexToHsl(p).s >= 0.22;
+      const m0 = coloured ? mixHex(p, '#FFFFFF', 0.38) : '#8E9197', m1 = coloured ? mixHex(p, '#FFFFFF', 0.56) : '#ECEDEE';
       return { base: 'dark', onPrimary: '#0A0A0A', vars: {
         '--bg': mixHex(p, ink, 0.8), '--bg-2': mixHex(p, ink, 0.72), '--panel': mixHex(p, ink, 0.68), '--panel-2': mixHex(p, ink, 0.6), '--plate': mixHex(p, ink, 0.62),
         '--line': 'rgba(255,255,255,.09)', '--line-2': 'rgba(255,255,255,.17)', '--text': '#F3F3F4', '--muted': mixHex(p, '#FFFFFF', 0.62),
@@ -119,6 +121,10 @@
     A.lookState.glowLeft = g[0]; A.lookState.glowRight = g[1]; A.lookState.primary = l.primary || '#1B1C1E';
     root.style.setProperty('--lq-left', g[0]);
     root.style.setProperty('--lq-right', g[1]);
+    // The liquid in a company wordmark: the company colour when it has one, otherwise the text colour itself.
+    // On a dark menu it is lifted so it still reads; on a menu in the company colour it is the menu's text.
+    const darkSide = dark || root.dataset.side === 'dark', sat = hexToHsl(l.primary).s >= 0.22;
+    root.style.setProperty('--wm-fill', root.dataset.side === 'brand' || !sat ? 'currentColor' : darkSide ? mixHex(l.primary, '#FFFFFF', 0.35) : l.primary);
     root.dataset.anim = 'liquid';
     refreshLogos();
     wire();
@@ -143,6 +149,7 @@
   function refreshLogos() {
     // A mode change swaps every logo on screen for the right version.
     A.$$('.lq-logo').forEach(el => {
+      if (el.dataset.word) return;      // a company wordmark is coloured by the look itself (--wm-fill)
       const w = parseInt(el.style.width, 10) || 24, o = el.dataset.dark || el.closest('.on-dark') ? { onDark: true } : {};
       const tmp = document.createElement('div'); tmp.innerHTML = el.dataset.co && A.liquidCo ? A.liquidCo(w, Object.assign(o, { monogram: el.dataset.co === 'mono' })) : A.liquid(w, o);
       if (tmp.firstChild) el.replaceWith(tmp.firstChild);
@@ -286,7 +293,7 @@
       kick();
     },
     /* The signature moment: a sale paid, stock saved, a day closed. The droplet falls in. */
-    success() { if (!A.motionOn()) return; fall = { start: performance.now(), splashed: false }; kick(); },
+    success() { if (!A.motionOn()) return; fall = { start: performance.now(), splashed: false }; S.level.v -= 260; kick(); },
     /* Signing in: the box fills, the water settles, then the droplet lands. */
     pour() {
       if (!A.motionOn()) return;
@@ -306,12 +313,14 @@
   };
 
   /* ---------- listeners: attached only when they are needed, removed when they are not ---------- */
+  // Where a hand is over a logo, in the water's own units: the box spans 120..904, a wordmark's water 150..880.
+  const logoX = (el, cx, r) => el.dataset.word ? X0 + (cx - r.left) / r.width * (X1 - X0) : 120 + (cx - r.left) / r.width * 784;
   function onPointer(e) {
     const t = performance.now();
     const logo = e.target.closest && e.target.closest('.lq-logo');
     if (logo && pointer.x != null && t > pointer.t) {
       // A hand moving over the logo stirs the water under it.
-      const r = logo.getBoundingClientRect(), x = 120 + (e.clientX - r.left) / r.width * 784;
+      const r = logo.getBoundingClientRect(), x = logoX(logo, e.clientX, r);
       const speed = Math.hypot(e.clientX - pointer.x, e.clientY - (pointer.y || e.clientY)) / (t - pointer.t);
       ripple(x, Math.min(140, speed * 70), 1.2); kick();
     }
@@ -325,7 +334,7 @@
   }
   function onClick(e) {
     const b = e.target.closest && e.target.closest('button');
-    if (e.target.closest && e.target.closest('.lq-logo')) { const r = e.target.closest('.lq-logo').getBoundingClientRect(); ripple(120 + (e.clientX - r.left) / r.width * 784, 420, 1.4); kick(); return; }
+    if (e.target.closest && e.target.closest('.lq-logo')) { const lg = e.target.closest('.lq-logo'); ripple(logoX(lg, e.clientX, lg.getBoundingClientRect()), 420, 1.4); kick(); return; }
     if (!b || b.disabled) return;
     if (b.classList.contains('primary')) A.motion.nudge(1, e.clientX);
     // Everyday presses (adding items, ordinary buttons) only stir the water in Liquid mode, so a busy till does no extra work.

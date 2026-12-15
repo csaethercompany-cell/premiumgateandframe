@@ -156,10 +156,17 @@
     const s = A.state.settings, u = A.state.user;
     // Expenses can be switched off by the business (Settings > Expenses).
     const items = NAV.filter(n => n.roles.indexOf(u.role) >= 0 && !(n.id === 'expenses' && s.expenses && s.expenses.on === false));
-    root.innerHTML = '<div class="app"><nav class="side">' +
-      '<div class="co plate-dark">' + (A.hasBrandMark(s) ? A.liquidCo(44, { onDark: true }) : s.company.logo ? '<img src="' + A.esc(s.company.logo) + '" alt="">' : A.liquidCo(44, { onDark: true, monogram: true })) + '<div class="nm">' + A.esc(s.company.name) + '<span class="eb">Point of sale</span></div></div><div class="navs">' +
+    // One brand: the company at the top (its logo in the Liquid box, or its first word filled with liquid),
+    // and at the bottom only a Help button and a quiet "runs on Liquid" line.
+    const darkSide = ['dark', 'brand'].indexOf(document.documentElement.dataset.side) >= 0 || document.documentElement.dataset.theme === 'dark';
+    const word = !s.company.logo;
+    const head = word
+      ? '<div class="co co-word" data-tip="' + A.esc(s.company.name) + '. The liquid lifts with each sale.">' + A.wordmark(s.company.name) + '<span class="co-ini">' + A.wordmark(A.firstWord(s.company.name).slice(0, 1)) + '</span><span class="eb">' + A.esc(A.branchName()) + '</span></div>'
+      : '<div class="co">' + (A.hasBrandMark(s) ? A.liquidCo(40, { onDark: darkSide }) : '<img src="' + A.esc(s.company.logo) + '" alt="">') + '<div class="nm"><span class="nmt">' + A.esc(s.company.name) + '</span><span class="eb">' + A.esc(A.branchName()) + '</span></div></div>';
+    root.innerHTML = '<div class="app"><nav class="side">' + head + '<div class="navs">' +
       items.map(n => '<button class="nav" data-nav="' + n.id + '">' + A.icon(n.icon) + '<span>' + (n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '</span>' + (n.id === 'approvals' ? '<span class="badge hidden" id="pendingBadge"></span>' : '') + (n.id === 'expenses' ? '<span class="badge hidden" data-xbadge></span>' : '') + '</button>').join('') +
-      '</div><div class="grow"></div><button class="brand plate-dark" id="brandBtn" data-tip="Liquid, your point of sale. Click for the guide.">' + A.liquid(44, { onDark: true }) + '<span><span class="wm">Liquid</span><span class="eb">Guide and help</span></span></button></nav>' +
+      '</div><div class="grow"></div><div class="side-foot"><button class="side-help" id="brandBtn" data-tour="help" data-tip="Step-by-step help for this screen, the tour, and how to reach support. Shortcut: F1.">' + A.icon('help', 18) + '<span>Help</span></button>' +
+      '<span class="runs" aria-label="Runs on Liquid">' + '<i class="lv" aria-hidden="true"></i><span>runs on <b>Liquid</b></span></span></div></nav>' +
       '<div class="main"><header class="topbar"><div class="ttl"><div class="title" id="title"></div><div class="subtitle" id="subtitle"></div></div><div class="sp"></div>' +
       '<button class="btn search-btn" id="searchBtn" data-tip="Search products, screens and actions from anywhere. Shortcut: Ctrl+K.">' + A.icon('search', 18) + '<span>Search</span><kbd>Ctrl K</kbd></button>' +
       '<button class="chip hidden" id="licChip"></button>' +
@@ -179,13 +186,14 @@
     A.$('#searchBtn').onclick = () => A.openSearch();
     A.$('#brandBtn').onclick = () => A.openGuide();
     A.$('#guideBtn').onclick = () => A.openGuide();
+    if (A.fitWords) A.fitWords(root);
     A.licenceChip();
     if (A.shiftChip) A.shiftChip(!shellAsked);
     shellAsked = true;
     const chip = A.$('#cloudChip');
     chip.onclick = async () => { chip.classList.add('busy'); await A.try('syncNow'); chip.classList.remove('busy'); if (A.cloudTick) A.cloudTick(); };
     const bs = A.$('#branchSel');
-    if (bs) bs.onchange = () => { localStorage.setItem('adaptable.branch', bs.value); if (A.motion) A.motion.navigate(1, true); A.go(A.state.view); };
+    if (bs) bs.onchange = () => { localStorage.setItem('adaptable.branch', bs.value); const eb = A.$('.side .co .eb'); if (eb) eb.textContent = A.branchName(); if (A.motion) A.motion.navigate(1, true); A.go(A.state.view); };
     A.go(A.state.view);
   }
 
