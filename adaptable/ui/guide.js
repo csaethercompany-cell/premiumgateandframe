@@ -61,7 +61,8 @@
     stock: 'What your stock is worth at the price you bought it.',
     transit: 'Stock that has left one branch and not yet been confirmed by the other.',
     exp: 'Costs like rent and transport. They come off profit.',
-    expiry: 'Stock that has expired or will expire soon, so you can sell it first or return it.'
+    expiry: 'Stock that has expired or will expire soon, so you can sell it first or return it.',
+    all: 'Every report in Liquid, ready to print on A4, save as a PDF or open in Excel, with your company name on it.'
   };
   const PERIOD_TIPS = { today: 'Only today.', week: 'Today and the 6 days before.', month: 'From the 1st of this month to today.', lastmonth: 'The whole of last month.', custom: 'Pick your own start and end dates.' };
   /* Matched on the start of a button's words, ignoring case. */

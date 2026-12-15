@@ -135,6 +135,8 @@ function printOnce(html, o, withSize) {
       // A4 papers (invoices, quotations, delivery notes) use the printer's normal margins; receipts use none.
       // Label sheets (exact) and label rolls (pageMm) are laid out to the millimetre, so they print with no margins.
       const opt = { silent: !!o.printer, deviceName: o.printer || undefined, printBackground: true, margins: { marginType: o.a4 && !o.exact ? 'default' : 'none' } };
+      // Wide reports (the sales book, transfers) are laid out across the page.
+      if (o.a4 && o.landscape) opt.landscape = true;
       const mm = o.pageMm && +o.pageMm.w > 0 && +o.pageMm.h > 0 ? { width: Math.round(o.pageMm.w * 1000), height: Math.round(o.pageMm.h * 1000) } : null;
       if (withSize) opt.pageSize = mm || (o.a4 ? 'A4' : { width: (o.widthMm || 80) * 1000, height: 297000 });
       pw.webContents.print(opt, (ok, reason) => finish({ ok, reason: ok ? null : String(reason || 'failed').toLowerCase().indexOf('cancel') >= 0 ? 'cancelled' : reason }));
@@ -357,16 +359,20 @@ ipcMain.handle('open-file', async (e, kind) => {
   return { name: path.basename(file), text: fs.readFileSync(file, 'utf8') };
 });
 
-/* Saves an A4 paper (invoice, quotation, delivery note) as a PDF to send by WhatsApp or email.
- * The page is drawn with scripts off, exactly as it prints; the person picks where it goes. */
-ipcMain.handle('save-pdf', async (e, html, name) => {
+/* Saves an A4 paper (invoice, quotation, delivery note, any report) as a PDF to send by WhatsApp or email.
+ * The page is drawn with scripts off, exactly as it prints; the person picks where it goes.
+ * Reports (opts.report) bring their own page size, margins, page numbers and footer. */
+ipcMain.handle('save-pdf', async (e, html, name, opts) => {
+  const o = opts || {};
   const safe = path.basename(String(name || 'document.pdf')).replace(/[^A-Za-z0-9._ -]/g, '_').replace(/(\.pdf)?$/i, '.pdf');
   const r = await dialog.showSaveDialog(win, { title: 'Save as PDF', defaultPath: path.join(app.getPath('documents'), safe), filters: [{ name: 'PDF', extensions: ['pdf'] }] });
   if (r.canceled || !r.filePath) return { ok: false, reason: 'cancelled' };
   const pw = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, javascript: false } });
   try {
     await pw.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(String(html)));
-    const pdf = await pw.webContents.printToPDF({ pageSize: 'A4', printBackground: true, margins: { top: 0.4, bottom: 0.4, left: 0.4, right: 0.4 } });
+    const pdf = await pw.webContents.printToPDF(o.report
+      ? { pageSize: 'A4', landscape: !!o.landscape, printBackground: true, preferCSSPageSize: true }
+      : { pageSize: 'A4', printBackground: true, margins: { top: 0.4, bottom: 0.4, left: 0.4, right: 0.4 } });
     fs.writeFileSync(r.filePath, pdf);
     return { ok: true, path: r.filePath };
   } catch (err) {
@@ -374,13 +380,16 @@ ipcMain.handle('save-pdf', async (e, html, name) => {
   } finally { if (!pw.isDestroyed()) pw.destroy(); }
 });
 
-/* Saves a file the screen made (a catalogue zip). Only zip files, and the person picks where. */
-ipcMain.handle('save-file', async (e, name, base64) => {
+/* Saves a file the screen made: a catalogue zip or an Excel report. Only those two kinds, and the person picks where. */
+ipcMain.handle('save-file', async (e, name, base64, opts) => {
   const safe = path.basename(String(name || 'adaptable.zip')).replace(/[^A-Za-z0-9._ -]/g, '_');
-  if (!/\.zip$/i.test(safe)) return { ok: false };
-  const r = await dialog.showSaveDialog(win, { title: 'Save', defaultPath: safe, filters: [{ name: 'Zip', extensions: ['zip'] }] });
+  const excel = /\.xlsx$/i.test(safe);
+  if (!excel && !/\.zip$/i.test(safe)) return { ok: false };
+  const r = await dialog.showSaveDialog(win, { title: 'Save', defaultPath: excel ? path.join(app.getPath('documents'), safe) : safe, filters: [excel ? { name: 'Excel workbook', extensions: ['xlsx'] } : { name: 'Zip', extensions: ['zip'] }] });
   if (r.canceled || !r.filePath) return { ok: false };
   fs.writeFileSync(r.filePath, Buffer.from(String(base64), 'base64'));
+  // An Excel report opens straight away in Excel (or whatever opens .xlsx files on this computer) when asked.
+  if (excel && opts && opts.open) shell.openPath(r.filePath).catch(() => {});
   return { ok: true, path: r.filePath };
 });
 

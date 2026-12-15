@@ -113,6 +113,8 @@ The product is now shown as **Liquid** (data still lives in the `Adaptable` fold
 | `cloud/server.js` | Adaptable Cloud: sync API, owner website, email approval links, seller page |
 | `main.js`, `preload.js` | Desktop app: window, printing, backups, file picking |
 | `ui/` | Screens: setup wizard, sign-in, sell, stock, deliveries, transfers, approvals, reports, settings |
+| `ui/report.js`, `ui/xlsx.js` | Printed reports: one description becomes the A4 paper (print or PDF) and the Excel workbook; totals checked to the cent |
+| `ui/report-list.js`, `ui/views-print.js` | Every printable report (what it reads and shows), and the Print / PDF / Excel buttons and preview |
 | `test/` | Tests (`npm test`) |
 
 ## Standard till functions (0.7)
@@ -325,3 +327,33 @@ Built to pass a demanding buyer, in Nairobi or New York: nothing that reads as a
 - **Fixed:** with more products than fit on screen, tiles collapsed to thin lines (grid rows shrank to zero).
   Executive's sale panel no longer pushes "Recent sales" onto a second line. Screen hints wrap instead of being
   cut mid-sentence; the "01 / 14" screen counter is gone. Zero stock is a quiet red figure, not a red alarm.
+
+## Every report on paper, PDF and Excel (0.29)
+
+- **Any report, any time.** Reports has a new tab, All reports, listing 24 reports in four groups (Money, Stock,
+  People, Checks), each with Print, PDF and Excel. Press a report's name to pick the period, branch and options and
+  see the paper before printing. The same buttons sit on the screen each report belongs to: Stock (stock on hand,
+  stock count sheet), Products (price list), Deliveries (orders, what to order, owed to suppliers, supplier
+  statement), Transfers, Jobs, Customers (who owes, each customer's statement), Quotations, Commission, Expenses,
+  the day sheet, shifts, the number check, a product's full history and Settings, Activity.
+- **The papers.** A4, upright or across (wide reports such as the sales book). The company's logo, name, address,
+  phone, email and KRA PIN on top, in the company colour when it is dark enough to read; the report's name, period
+  and branch; who printed it and when; key figures in small boxes; tables whose headings repeat on every page, with
+  a double-ruled total line. Each page is numbered ("Page 2 of 5") with the company and report at its foot. Every
+  paper ends with the black and white Liquid logo and "Powered by Liquid, made by C'saether Vision".
+- **Excel.** Real .xlsx workbooks: numbers stay numbers (money with two decimals, dates as real dates), the company
+  name on top, bold coloured headings, frozen heading row and filters, totals as SUBTOTAL formulas (they follow
+  Excel's filters), printing set to fit the page width with page numbers. On the computer the file opens in Excel
+  as soon as it is saved. "Everything for the accountant" puts profit and loss, sales book, expenses, stock value,
+  suppliers, customers, shifts, commission and sales by staff into one workbook, one sheet each.
+- **Exact numbers.** A report is made only from the shop's own records, through the same calls the screens use.
+  Before any paper or file is made, every total column is added up again from its lines and compared with the
+  total the records give, every profit and loss line is checked to add up, and every statement's running balance
+  must step line by line to the balance on record. If anything differs by one cent, the report is refused with the
+  reason instead of being printed. Profit and buying prices follow the Show profit switch.
+- New reports that were not on screen before: stock count sheet (with an optional blind count that hides what
+  Liquid says, space to write the count, and signatures), price list, profit and loss by branch (with a line for
+  money not tied to one branch so the totals equal the business), purchase orders, transfers, quotations, jobs,
+  customers who owe, and the activity record for any period.
+- `listShifts` takes a period and up to 2,000 shifts for printing (the screen still shows the newest 100).
+

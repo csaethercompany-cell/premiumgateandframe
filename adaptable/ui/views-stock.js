@@ -50,7 +50,9 @@
     const [products, branches] = [await A.call('listProducts', {}), A.state.branches];
     const manager = A.isManager(A.state.user);
     el.innerHTML = '<div class="row" style="margin-bottom:14px"><div class="search grow">' + A.icon('search') + '<input id="stq" type="search" placeholder="Search products" value="' + A.esc(stockQ) + '"></div>' +
+      A.previewButton('stockOnHand', 'Print stock') + A.previewButton('countSheet', 'Count sheet') +
       '<button class="btn primary" id="count">' + A.icon('check') + ' Count stock</button></div><div class="card" style="padding:6px 8px"><table class="t" id="stt"></table></div>';
+    A.wirePreview(el);
     function draw() {
       const q = stockQ.trim().toLowerCase();
       const list = products.filter(p => !q || (p.name + ' ' + p.code + ' ' + (p.category || '')).toLowerCase().indexOf(q) >= 0);
@@ -108,11 +110,12 @@
       '<p class="small muted">Every delivery, sale, return, count, transfer and change to this product, newest first, with the count before and after at that branch. Stock is only ever changed by one of these records; nothing changes on its own.</p>' +
       '<div class="row" style="margin-bottom:10px"><select id="hb" style="width:auto"><option value="">All branches</option>' + A.state.branches.map(b => '<option value="' + A.esc(b.name) + '">' + A.esc(b.name) + '</option>').join('') + '</select>' +
       '<span class="grow small muted">' + A.state.branches.map(b => A.esc(b.name) + ': <b>' + A.qty(h.onHand[b.id] || 0) + ' ' + A.esc(h.unit) + '</b>').join(' · ') + '</span>' +
-      '<button class="btn small" id="hcsv">Download for Excel</button></div><div id="hbody" style="max-height:62vh;overflow:auto"></div>', { wide: true });
+      '<span id="hx"></span><button class="btn small ghost" id="hcsv">CSV</button></div><div id="hbody" style="max-height:62vh;overflow:auto"></div>', { wide: true });
     A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
     const rows = () => h.events.filter(e => !br || e.kind === 'change' || e.branch === br);
     const draw = () => { A.$('#hbody').innerHTML = histTable(rows(), h.unit, false); if (A.reveal) A.reveal(A.$('#hbody')); };
     A.$('#hb').onchange = e => { br = e.target.value; draw(); };
+    const hx = A.$('#hx'); if (hx) { hx.innerHTML = A.exportButtons('productHistory'); A.wireExport(hx, () => ({ code: h.code, branchId: (A.state.branches.find(b => b.name === br) || {}).id || '', from: undefined, to: undefined, period: 'All time' })); }
     A.$('#hcsv').onclick = () => {
       const esc = c => { let v = String(c == null ? '' : c); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
       const text = [['Date and time', 'What', 'Branch', 'Change', 'Before', 'After', 'By', 'Shift', 'Record', 'Details']].concat(rows().slice().reverse().map(e =>
@@ -145,9 +148,10 @@
     const products = await A.call('listProducts', { includeInactive: true });
     const admin = A.isApprover(A.state.user);
     el.innerHTML = '<div class="row" style="margin-bottom:14px"><div class="search grow">' + A.icon('search') + '<input id="pq" type="search" placeholder="Search products" value="' + A.esc(prodQ) + '"></div>' +
-      '<button class="btn" id="labelsBtn" data-tip="Print barcode labels for shelves and products. Scanning one on the till adds the product.">' + A.icon('print') + ' Labels</button><button class="btn" id="imp">' + A.icon('upload') + ' Import</button><button class="btn" id="expzip">Export catalogue</button>' +
+      '<button class="btn" id="labelsBtn" data-tip="Print barcode labels for shelves and products. Scanning one on the till adds the product.">' + A.icon('print') + ' Labels</button><button class="btn" id="imp">' + A.icon('upload') + ' Import</button><button class="btn" id="expzip">Export catalogue</button>' + A.previewButton('priceList', 'Price list') +
       (admin ? '<button class="btn" id="opening">Opening stock</button>' : '') + '<button class="btn primary" id="addp">' + A.icon('plus') + ' New product</button></div>' +
       '<div class="card" style="padding:6px 8px"><table class="t" id="pt"></table></div>';
+    A.wirePreview(el);
     function draw() {
       const q = prodQ.trim().toLowerCase();
       const list = products.filter(p => !q || (p.name + ' ' + p.code + ' ' + (p.category || '')).toLowerCase().indexOf(q) >= 0);
@@ -328,6 +332,7 @@
     el.innerHTML = purTabs() + '<div class="kpis"><div class="kpi pop"><div class="l">Owed to suppliers</div><div class="v ' + (owed ? 'warn' : '') + '">' + A.money(owed) + '</div></div>' +
       '<div class="kpi pop"><div class="l">Suppliers owed</div><div class="v">' + list.filter(x => x.owedCents > 0).length + '</div></div>' +
       '<div class="kpi pop"><div class="l">Past their pay-by date</div><div class="v ' + (list.some(x => x.overdue) ? 'bad' : '') + '">' + list.filter(x => x.overdue).length + '</div></div></div>' +
+      '<div class="row end" style="margin-top:12px">' + A.exportButtons('supplierBalances') + '</div>' +
       '<p class="small muted" style="margin:12px 0">A delivery marked "On credit" adds its value here. Payments settle the oldest delivery first. Nothing here changes stock or profit; it is what you still have to pay.</p>' +
       '<div class="card" style="padding:6px 8px"><table class="t" id="sowe"><tr><th>Supplier</th><th class="num">Owed</th><th>Oldest unpaid</th><th>Pay by</th><th>Last paid</th><th></th></tr>' +
       (list.map(x => '<tr class="click" data-sst="' + A.esc(x.name) + '"><td><b>' + A.esc(x.name) + '</b></td><td class="num ' + (x.owedCents > 0 ? 'warn' : '') + '">' + A.money(x.owedCents) + '</td>' +
@@ -338,6 +343,7 @@
     wirePurTabs();
     A.$$('[data-spay]').forEach(b => b.onclick = e => { e.stopPropagation(); paySupplier(list.find(x => x.name === b.dataset.spay)); });
     A.$$('[data-sst]').forEach(r => r.onclick = () => supplierStatement(r.dataset.sst));
+    A.wireExport(el);
   }
   function paySupplier(x) {
     const m = A.modal('<div class="mh"><h2>Pay ' + A.esc(x.name) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
@@ -357,7 +363,9 @@
     const m = A.modal('<div class="mh"><h2>' + A.esc(st.name) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
       '<p class="muted">Every delivery on credit and every payment, oldest first. Owed now: <b>' + A.money(st.owedCents) + '</b></p>' +
       '<div style="max-height:60vh;overflow:auto"><table class="t small"><tr><th>Date</th><th>What</th><th class="num">Amount</th><th class="num">Owed after</th></tr>' +
+      '<div class="row end" id="ssx" style="margin:-4px 0 8px">' + A.exportButtons('supplierStatement') + '</div>' +
       st.rows.map(r => '<tr><td>' + A.date(r.at) + '</td><td>' + A.esc(r.what).replace(/due (\d{4}-\d{2}-\d{2})/, (x, d) => 'pay by ' + A.dayText(d)) + '</td><td class="num ' + (r.cents < 0 ? 'change-pos' : '') + '">' + A.money(r.cents) + '</td><td class="num"><b>' + A.money(r.balanceCents) + '</b></td></tr>').join('') + '</table></div>', { wide: true });
+    A.wireExport(m, { supplier: st.name });
     A.reveal && A.reveal(m);
   }
 
@@ -379,7 +387,7 @@
     const [pos, products, suppliers] = [await A.call('listPOs'), await A.call('listProducts', {}), await A.call('listSuppliers')];
     const ST = { open: ['info', 'Waiting'], partial: ['low', 'Part delivered'], received: ['ok', 'Delivered'], cancelled: ['', 'Cancelled'] };
     el.innerHTML = purTabs() + '<div class="row" style="margin-bottom:14px"><p class="muted grow" style="margin:0">Every delivery becomes its own batch with its date and buying price, so profit is always worked out from what you really paid.</p>' +
-      '<button class="btn" id="newpo">' + A.icon('plus') + ' New order</button><button class="btn primary" id="direct">' + A.icon('box') + ' Receive a delivery</button></div>' +
+      A.previewButton('purchaseOrders', 'Print orders') + '<button class="btn" id="newpo">' + A.icon('plus') + ' New order</button><button class="btn primary" id="direct">' + A.icon('box') + ' Receive a delivery</button></div>' +
       '<div class="card" style="padding:6px 8px"><table class="t"><tr><th>Order</th><th>Date</th><th>Supplier</th><th>Branch</th><th>Status</th><th class="num">Lines</th><th></th></tr>' +
       (pos.map(po => '<tr><td><b>' + A.esc(po.number) + '</b></td><td>' + A.date(po.at) + '</td><td>' + A.esc(po.supplier || '') + '</td><td>' + A.esc(po.branch) + '</td>' +
         '<td><span class="pill ' + ST[po.status][0] + '">' + ST[po.status][1] + '</span></td><td class="num">' + po.lines.length + '</td>' +
@@ -387,6 +395,7 @@
         '<tr><td colspan="7" class="empty">No orders yet.</td></tr>') + '</table></div>';
     wirePurTabs();
     const supOpts = '<datalist id="sups">' + suppliers.map(s => '<option value="' + A.esc(s.name) + '">').join('') + '</datalist>';
+    A.wirePreview(el);
     A.$('#newpo').onclick = () => {
       const ed = lineEditor(products, [{ label: 'Quantity', key: 'qty' }, { label: 'Buying price KSh, each', key: 'unitCost' }], null, { packs: true });
       const m = A.modal('<div class="mh"><h2>New purchase order</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' + supOpts +
@@ -443,7 +452,7 @@
     const shortOpen = transfers.filter(t => t.lines.some(l => l.shortfall_status === 'open'));
     const STATUS = { in_transit: ['info', 'On the way'], received: ['ok', 'Received'], received_short: ['low', 'Received short'] };
     el.innerHTML = '<div class="row" style="margin-bottom:14px"><p class="muted grow" style="margin:0">Stock leaves a branch only after an admin approves, and arrives only when the receiving branch confirms what it counted.</p>' +
-      (A.state.branches.length > 1 ? '<button class="btn primary" id="newt">' + A.icon('transfers') + ' Move stock between branches</button>' : '') + '</div>' +
+      A.previewButton('transfers', 'Print') + (A.state.branches.length > 1 ? '<button class="btn primary" id="newt">' + A.icon('transfers') + ' Move stock between branches</button>' : '') + '</div>' +
       (incoming.length ? '<h3>Arriving at ' + A.esc(A.branchName()) + '</h3>' + incoming.map(t => '<div class="req"><div class="top"><span class="pill info">On the way</span><b>' + A.esc(t.number) + '</b><span class="muted">from ' + A.esc(t.from_name) + ', sent ' + A.time(t.sent_at) + ' by ' + A.esc(t.sent_by_name || '') + '</span><span class="grow"></span><button class="btn primary" data-recv="' + t.id + '">Confirm what arrived</button></div>' +
         '<div class="small">' + t.lines.map(l => A.qty(l.qty_sent) + ' ' + A.esc(l.unit) + ' ' + A.esc(l.name)).join(' · ') + '</div></div>').join('') : '') +
       (shortOpen.length ? '<h3 style="margin-top:18px">Missing stock to sort out</h3>' + shortOpen.map(t => t.lines.filter(l => l.shortfall_status === 'open').map(l =>
@@ -453,6 +462,7 @@
       (transfers.map(t => '<tr><td><b>' + A.esc(t.number) + '</b></td><td>' + A.esc(t.from_name) + '</td><td>' + A.esc(t.to_name) + '</td><td class="small">' + A.time(t.sent_at) + '</td><td><span class="pill ' + STATUS[t.status][0] + '">' + STATUS[t.status][1] + '</span></td>' +
         '<td class="small">' + t.lines.map(l => A.qty(l.qty_sent) + ' ' + A.esc(l.name) + (l.qty_received != null && l.qty_received !== l.qty_sent ? ' (got ' + A.qty(l.qty_received) + ')' : '')).join(', ') + '</td></tr>').join('') ||
         '<tr><td colspan="6" class="empty">No transfers yet.</td></tr>') + '</table></div>';
+    A.wirePreview(el);
     const nb = A.$('#newt');
     const opt = (list, sel) => list.map(b => '<option value="' + b.id + '"' + (b.id === sel ? ' selected' : '') + '>' + A.esc(b.name) + '</option>').join('');
     /* from: the branch the stock leaves. A branch can also ask another one to send stock to it. */
@@ -506,9 +516,10 @@
       '<div class="small muted">' + A.esc(j.number) + ' · from ' + A.esc(j.branch) + ' · opened ' + A.date(j.openedAt) + '</div>' +
       '<div class="job-sum"><span><span class="small muted">Materials</span><b>' + A.money(j.materialsCents) + '</b></span><span><span class="small muted">Other costs</span><b>' + A.money(j.expensesCents) + '</b></span><span><span class="small muted">Job cost</span><b>' + A.money(j.totalCents) + '</b></span></div></button>';
     el.innerHTML = '<div class="row" style="margin-bottom:14px"><p class="muted grow" style="margin:0">A job is work you do yourselves, such as fitting a gate at a site. Send it stock, bring back what is left, and add its labour, food and transport. Liquid shows what the job really cost.</p>' +
-      '<button class="btn primary" id="newjob">' + A.icon('plus') + ' New job</button></div>' +
+      A.previewButton('jobs', 'Print') + '<button class="btn primary" id="newjob">' + A.icon('plus') + ' New job</button></div>' +
       (open.length ? '<div class="job-grid">' + open.map(card).join('') + '</div>' : '<div class="card empty">No open jobs. Press New job when work starts at a site.</div>') +
       (closed.length ? '<h3 style="margin-top:20px">Closed jobs</h3><div class="job-grid">' + closed.map(card).join('') + '</div>' : '');
+    A.wirePreview(el);
     A.$('#newjob').onclick = () => {
       const m = A.modal('<div class="mh"><h2>New job</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
         '<label class="field"><span>Name of the job</span><input id="jname" type="text" placeholder="e.g. Mwihoko gate" autofocus></label>' +

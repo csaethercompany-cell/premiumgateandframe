@@ -343,6 +343,7 @@
       mgr && { label: 'Day sheet', hint: 'Each branch’s day, ready for WhatsApp', kw: 'daily report end of day whatsapp paybill cash deposit summary today', icon: 'reports', run: repTab('day') },
       mgr && { label: 'Profit and loss', hint: 'Reports', kw: 'profit loss p&l income money made margin', icon: 'reports', run: () => A.go('reports') },
       mgr && { label: 'Download the sales book', hint: 'For the accountant', kw: 'csv excel export accountant download sales', icon: 'down', run: () => A.go('reports') },
+      mgr && { label: 'Print or export a report', hint: 'A4 paper, PDF or Excel', kw: 'pdf excel print report export stock count sheet price list statement accountant workbook paper', icon: 'print', run: repTab('all') },
       mgr && { label: 'Number check', hint: 'Checks every count and total', kw: 'check numbers accuracy wrong stock audit verify', icon: 'check', run: repTab('check') },
       { label: 'Customers and who owes money', hint: 'Credit, statements', kw: 'debt debtors owes credit unpaid balance statement customer', icon: 'users', run: () => A.go('customers') },
       { label: 'Open the guide', hint: 'Help for this screen (F1)', kw: 'help how manual explain lost', icon: 'help', run: () => A.openGuide() },

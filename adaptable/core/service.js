@@ -2577,7 +2577,13 @@ function createService(db, opts) {
   }
   function listShifts(filter) {
     const f = filter || {};
-    return db.all('SELECT id, number, branch_id, opened_at, closed_at, report FROM shifts' + (f.branchId ? ' WHERE branch_id=?' : '') + ' ORDER BY opened_at DESC LIMIT 100', f.branchId ? [f.branchId] : [])
+    // The screen shows the newest 100; a printed report asks for a period and up to 2,000.
+    const w = [], a = [];
+    if (f.branchId) { w.push('branch_id=?'); a.push(f.branchId); }
+    if (f.from) { w.push('opened_at>=?'); a.push(f.from); }
+    if (f.to) { w.push('opened_at<?'); a.push(f.to); }
+    const lim = Math.min(Math.max(parseInt(f.limit, 10) || 100, 1), 2000);
+    return db.all('SELECT id, number, branch_id, opened_at, closed_at, report FROM shifts' + (w.length ? ' WHERE ' + w.join(' AND ') : '') + ' ORDER BY opened_at DESC LIMIT ' + lim, a)
       .map(s => Object.assign({ id: s.id, number: s.number, openedAt: s.opened_at, closedAt: s.closed_at }, s.report ? { report: JSON.parse(s.report) } : {}));
   }
 
