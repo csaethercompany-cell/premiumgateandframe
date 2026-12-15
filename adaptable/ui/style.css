@@ -986,7 +986,7 @@ html[data-mode="executive"][data-side="dark"] .side .nav.on, html[data-mode="exe
 .lq-word .wm-empty { fill: currentColor; opacity: .2; }
 .lq-word .wm-water { fill: var(--wm-fill, currentColor); }
 .lq-word .wm-line { fill: none; stroke: #FFFFFF; stroke-width: 1.2; opacity: .55; }
-html[data-theme="dark"] .lq-word .wm-empty, html[data-side="dark"] .side .lq-word .wm-empty, html[data-side="brand"] .side .lq-word .wm-empty { opacity: .26; }
+html[data-theme="dark"] .lq-word .wm-empty, html[data-side="dark"] .side .lq-word .wm-empty, html[data-side="brand"] .side .lq-word .wm-empty { opacity: .17; }
 html[data-theme="dark"] .lq-word .wm-line, html[data-side="dark"] .side .lq-word .wm-line, html[data-side="brand"] .side .lq-word .wm-line { stroke: #000; opacity: .35; }
 [data-pro] .lq-word .wm-line { display: none; }
 html[data-mode="functional"] .lq-word .wm-empty { opacity: .32; }

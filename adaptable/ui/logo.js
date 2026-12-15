@@ -124,7 +124,7 @@
     // The liquid in a company wordmark: the company colour when it has one, otherwise the text colour itself.
     // On a dark menu it is lifted so it still reads; on a menu in the company colour it is the menu's text.
     const darkSide = dark || root.dataset.side === 'dark', sat = hexToHsl(l.primary).s >= 0.22;
-    root.style.setProperty('--wm-fill', root.dataset.side === 'brand' || !sat ? 'currentColor' : darkSide ? mixHex(l.primary, '#FFFFFF', 0.35) : l.primary);
+    root.style.setProperty('--wm-fill', root.dataset.side === 'brand' || !sat ? 'currentColor' : darkSide ? mixHex(l.primary, '#FFFFFF', 0.6) : l.primary);
     root.dataset.anim = 'liquid';
     refreshLogos();
     wire();
