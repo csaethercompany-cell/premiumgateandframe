@@ -45,14 +45,16 @@ const TABLES = {
   supplier_payments: { pk: ['id'] },
   jobs: { pk: ['id'] },
   job_moves: { pk: ['id'] },
-  job_lines: { pk: ['move_id', 'line_no'] }
+  job_lines: { pk: ['move_id', 'line_no'] },
+  agents: { pk: ['id'] },
+  commissions: { pk: ['id'] }
 };
 /* Order used when copying everything up for the first time, parents before children. */
 const ORDER = Object.keys(TABLES);
 
 /* Names that must be unique. If two computers each add "Bamburi" while offline, the row with the
  * larger id gets a short tag added to its name, on every copy, so nothing is lost or refused. */
-const UNIQUE_NAMES = { branches: ['name', 'code'], users: ['name'], suppliers: ['name'], customers: ['name'] };
+const UNIQUE_NAMES = { branches: ['name', 'code'], users: ['name'], suppliers: ['name'], customers: ['name'], agents: ['name'] };
 
 const colCache = new WeakMap();
 function columns(db, tbl) {

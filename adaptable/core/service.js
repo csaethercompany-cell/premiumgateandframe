@@ -1159,6 +1159,7 @@ function createService(db, opts) {
         db.run('INSERT INTO sale_lines(sale_id, line_no, product_code, name, qty, price_cents, discount_cents, vat_rate, vat_cents, total_cents, cost_cents, batch_chosen_by, pack_name, pack_qty) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
           [id, i + 1, l.code, l.name, l.qty, l.priceCents, l.discountCents, l.vatRate, l.vatCents, l.totalCents, cost, l.batchId ? actor.id : null, l.packName, l.packQty]);
       });
+      if (input.commission && (input.commission.agentId || clean(input.commission.agentName))) addCommissionRow(actor, Object.assign({}, input.commission, { saleId: id }));
       if (fromQuote) {
         db.run("UPDATE quotes SET status='sold', sale_id=?, closed_at=?, closed_by=? WHERE id=?", [id, at, actor.id, fromQuote.id]);
         audit(actor, 'quote.sold', fromQuote.id, { number: fromQuote.number, sale: number });
@@ -1463,6 +1464,8 @@ function createService(db, opts) {
     db.all("SELECT * FROM movements WHERE ref_type='sale' AND ref_id=? AND kind='sale'", [saleId]).forEach(m =>
       addMovement({ at, branch_id: m.branch_id, product_code: m.product_code, batch_id: m.batch_id, qty: -m.qty, kind: 'void', ref_type: 'sale', ref_id: saleId, user_id: actor.id }));
     db.run("UPDATE sales SET status='voided', voided_at=?, voided_by=?, void_request_id=? WHERE id=?", [at, actor.id, r.id, saleId]);
+    // Commission not paid yet falls away with the sale. Paid commission stays and shows on the Commission screen.
+    db.run("UPDATE commissions SET status='cancelled', changed_by=?, changed_at=?, reason='Sale voided' WHERE sale_id=? AND status='owed'", [actor.id, at, saleId]);
     return saleId;
   }
 
@@ -1671,6 +1674,10 @@ function createService(db, opts) {
     return db.tx(() => {
       const at = now();
       db.run("UPDATE expenses SET status='cancelled', decided_by=?, decided_at=?, reason=? WHERE id=?", [actor.id, at, reason, e.id]);
+      // Commission this expense paid is owed again (unless its sale was voided meanwhile).
+      db.all("SELECT c.id, s.status AS sale_status FROM commissions c JOIN sales s ON s.id=c.sale_id WHERE c.expense_id=? AND c.status='paid'", [e.id]).forEach(c =>
+        db.run('UPDATE commissions SET status=?, expense_id=NULL, changed_by=?, changed_at=?, reason=? WHERE id=?',
+          [c.sale_status === 'voided' ? 'cancelled' : 'owed', actor.id, at, c.sale_status === 'voided' ? 'Payment cancelled and the sale was voided' : 'Payment ' + (e.number || '') + ' cancelled', c.id]));
       audit(actor, 'expense.cancel', e.id, { number: e.number, amount: e.amount_cents, reason });
       return e.id;
     });
@@ -1710,6 +1717,220 @@ function createService(db, opts) {
   /* Drawer cash paid out at a branch between two moments (for the shift's expected cash). */
   function drawerPayouts(branchId, from, to) {
     return db.get("SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents),0) AS c FROM expenses WHERE branch_id=? AND status='paid' AND method='till_cash' AND at>=? AND at<?", [branchId, from, to]);
+  }
+
+
+  /* ---------- commission: agents, fundis and staff who bring in a sale ----------
+   * An agent is anyone who earns commission: a fundi who brings a customer, a sales rep, or a member of staff.
+   * Commission is written against one sale: typed in, or worked out from the agent's rate (% of the sale
+   * before VAT). It is owed until a manager pays it; paying makes one expense (category Commission) with the
+   * M-Pesa code, so the profit report counts it once, on the day it is paid. Nothing is deleted. */
+  function agentRow(id) { const a = db.get('SELECT * FROM agents WHERE id=?', [id]); if (!a) fail('Unknown agent.'); return a; }
+  function publicAgent(a) {
+    const owed = db.get("SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents),0) AS c FROM commissions WHERE agent_id=? AND status='owed'", [a.id]);
+    const u = a.user_id ? userById(a.user_id) : null;
+    return { id: a.id, name: a.name, phone: a.phone || '', rate: a.rate, note: a.note || '', active: !!a.active, userId: a.user_id || '', userName: u ? u.name : '', owedCents: owed.c, owedCount: owed.n };
+  }
+  function listAgents(filter) {
+    const f = filter || {};
+    return db.all('SELECT * FROM agents' + (f.includeInactive ? '' : ' WHERE active=1') + ' ORDER BY name').map(publicAgent);
+  }
+  function agentRate(v) {
+    if (v === undefined || v === null || String(v).trim() === '') return 0;
+    const r = Number(String(v).replace('%', '').trim());
+    if (!(r >= 0 && r <= 100)) fail('The rate is a percentage from 0 to 100.');
+    return Math.round(r * 1000) / 1000;
+  }
+  function insertAgent(actor, name, phone) {
+    const n = clean(name, 80);
+    if (!n) fail('Type the agent\'s name.');
+    if (db.get('SELECT 1 AS x FROM agents WHERE name=?', [n])) fail('There is already an agent called ' + n + '.');
+    const id = uuid();
+    db.run('INSERT INTO agents(id, name, phone, rate, active, created_at) VALUES (?,?,?,0,1,?)', [id, n, clean(phone, 30) || null, now()]);
+    audit(actor, 'agent.add', id, { name: n });
+    return id;
+  }
+  function saveAgent(actor, input) {
+    need(actor, MANAGERS, 'manage agents');
+    const x = input || {};
+    const name = clean(x.name, 80);
+    if (!name) fail('Type the agent\'s name.');
+    const rate = agentRate(x.rate), userId = x.userId ? (userById(x.userId) || fail('Unknown staff member.')).id : null;
+    return db.tx(() => {
+      const clash = db.get('SELECT id FROM agents WHERE name=?', [name]);
+      if (clash && clash.id !== x.id) fail('There is already an agent called ' + name + '.');
+      if (x.id) {
+        const old = agentRow(x.id);
+        db.run('UPDATE agents SET name=?, phone=?, rate=?, note=?, user_id=?, active=? WHERE id=?', [name, clean(x.phone, 30) || null, rate, clean(x.note, 200) || null, userId, x.active === false ? 0 : 1, old.id]);
+        audit(actor, 'agent.update', old.id, { name, rate });
+        return publicAgent(agentRow(old.id));
+      }
+      const id = insertAgent(actor, name, x.phone);
+      db.run('UPDATE agents SET rate=?, note=?, user_id=? WHERE id=?', [rate, clean(x.note, 200) || null, userId, id]);
+      return publicAgent(agentRow(id));
+    });
+  }
+  /* What commission on a sale can still be at most: the sale total, less refunds, less commission already on it. */
+  function commissionRoom(sale, exceptId) {
+    const refunds = db.get('SELECT COALESCE(SUM(refund_cents),0) AS c FROM returns WHERE sale_id=?', [sale.id]).c;
+    const taken = db.get("SELECT COALESCE(SUM(amount_cents),0) AS c FROM commissions WHERE sale_id=? AND status<>'cancelled' AND id<>?", [sale.id, exceptId || '']).c;
+    return sale.total_cents - refunds - taken;
+  }
+  /* Commission worked out from a rate: % of the sale before VAT (after discounts, less refunds before VAT). */
+  function commissionFromRate(sale, rate) {
+    const vat = db.get('SELECT COALESCE(SUM(vat_cents),0) AS c FROM sale_lines WHERE sale_id=?', [sale.id]).c;
+    const r = db.get('SELECT COALESCE(SUM(refund_cents - vat_cents),0) AS c FROM returns WHERE sale_id=?', [sale.id]).c;
+    return M.half((sale.total_cents - vat - r) * rate / 100);
+  }
+  /* Inside a transaction. Cashiers may add commission only to their own sales of today; managers to any sale. */
+  function addCommissionRow(actor, x) {
+    const sale = db.get('SELECT * FROM sales WHERE id=? OR number=?', [x.saleId, x.saleId]);
+    if (!sale) fail('Unknown sale.');
+    if (sale.status !== 'complete') fail('Sale ' + sale.number + ' was voided, so it earns no commission.');
+    if (MANAGERS.indexOf(actor.role) < 0 && (sale.user_id !== actor.id || localDay(new Date(sale.at)) !== localDay(new Date(now())))) fail('Only a manager can add commission to an earlier sale or someone else\'s sale.');
+    let agentId = x.agentId;
+    if (agentId) { const a = agentRow(agentId); if (!a.active) fail(a.name + ' is switched off.'); }
+    else {
+      const ex = db.get('SELECT id, active FROM agents WHERE name=?', [clean(x.agentName, 80)]);
+      if (ex && !ex.active) fail(clean(x.agentName, 80) + ' is switched off.');
+      agentId = ex ? ex.id : insertAgent(actor, x.agentName, x.phone);
+    }
+    const a = agentRow(agentId);
+    const typed = !(x.amount === undefined || x.amount === null || String(x.amount).trim() === '');
+    if (!typed && !(a.rate > 0)) fail('Type the commission amount for ' + a.name + '.');
+    const amount = typed ? M.toCents(x.amount) : commissionFromRate(sale, a.rate);
+    if (amount <= 0) fail('The commission must be more than zero.');
+    const room = commissionRoom(sale);
+    if (amount > room) fail('Commission of ' + M.format(amount) + ' is more than ' + (room === sale.total_cents ? 'the sale total of ' : 'what is left on the sale, ') + M.format(Math.max(room, 0)) + '. Check the amount.');
+    const id = uuid(), number = nextNumber('commissions', devicePrefix() + 'COM-');
+    db.run("INSERT INTO commissions(id, number, at, sale_id, agent_id, amount_cents, note, user_id, status) VALUES (?,?,?,?,?,?,?,?,'owed')",
+      [id, number, now(), sale.id, a.id, amount, clean(x.note, 200) || (typed ? null : a.rate + '% of the sale before VAT'), actor.id]);
+    audit(actor, 'commission.add', id, { number, sale: sale.number, agent: a.name, amount });
+    return id;
+  }
+  function addCommission(actor, input) {
+    need(actor, ROLES, 'add commission');
+    return db.tx(() => getCommission(addCommissionRow(actor, input || {})));
+  }
+  function commissionSelect() {
+    return `SELECT c.*, a.name AS agent, a.phone AS agent_phone, s.number AS sale_number, s.at AS sale_at, s.status AS sale_status, s.total_cents AS sale_total_cents, s.customer,
+      s.branch_id, br.name AS branch, u.name AS added_by, e.number AS expense_number, e.method AS paid_method, e.ref AS paid_ref, e.at AS paid_at,
+      (SELECT COUNT(*) FROM returns r WHERE r.sale_id=c.sale_id) AS returns
+      FROM commissions c JOIN agents a ON a.id=c.agent_id JOIN sales s ON s.id=c.sale_id JOIN branches br ON br.id=s.branch_id
+      LEFT JOIN users u ON u.id=c.user_id LEFT JOIN expenses e ON e.id=c.expense_id`;
+  }
+  function getCommission(id) { const c = db.get(commissionSelect() + ' WHERE c.id=?', [id]); if (!c) fail('Unknown commission.'); return c; }
+  function listCommissions(actor, filter) {
+    const f = filter || {};
+    const w = [], a = [];
+    if (MANAGERS.indexOf(actor.role) < 0) { w.push('c.user_id=?'); a.push(actor.id); }
+    if (f.agentId) { w.push('c.agent_id=?'); a.push(f.agentId); }
+    if (f.saleId) { w.push('c.sale_id=?'); a.push(f.saleId); }
+    if (f.status) { w.push('c.status=?'); a.push(f.status); }
+    if (f.branchId) { w.push('s.branch_id=?'); a.push(f.branchId); }
+    if (f.from) { w.push('s.at>=?'); a.push(f.from); }
+    if (f.to) { w.push('s.at<?'); a.push(f.to); }
+    const lim = Math.min(Math.max(parseInt(f.limit, 10) || 500, 1), 5000);
+    return db.all(commissionSelect() + (w.length ? ' WHERE ' + w.join(' AND ') : '') + ' ORDER BY s.at DESC, c.number DESC LIMIT ' + lim, a);
+  }
+  /* A manager can correct commission that is still owed, with a reason. */
+  function changeCommission(actor, input) {
+    need(actor, MANAGERS, 'change commission');
+    const x = input || {};
+    const reason = clean(x.reason, 200);
+    if (!reason) fail('Say why it is changing.');
+    return db.tx(() => {
+      const c = db.get('SELECT * FROM commissions WHERE id=?', [x.id]);
+      if (!c) fail('Unknown commission.');
+      if (c.status !== 'owed') fail('This commission is already ' + c.status + '.');
+      const at = now();
+      if (x.cancel) {
+        db.run("UPDATE commissions SET status='cancelled', changed_by=?, changed_at=?, reason=? WHERE id=?", [actor.id, at, reason, c.id]);
+        audit(actor, 'commission.cancel', c.id, { number: c.number, amount: c.amount_cents, reason });
+      } else {
+        const amount = M.toCents(x.amount);
+        if (amount <= 0) fail('The commission must be more than zero.');
+        const room = commissionRoom(db.get('SELECT * FROM sales WHERE id=?', [c.sale_id]), c.id);
+        if (amount > room) fail('Commission of ' + M.format(amount) + ' is more than what is left on the sale, ' + M.format(Math.max(room, 0)) + '.');
+        db.run('UPDATE commissions SET amount_cents=?, changed_by=?, changed_at=?, reason=? WHERE id=?', [amount, actor.id, at, reason, c.id]);
+        audit(actor, 'commission.change', c.id, { number: c.number, from: c.amount_cents, to: amount, reason });
+      }
+      return getCommission(c.id);
+    });
+  }
+  /* Pays chosen owed commission of one agent as one expense, with the M-Pesa or bank code. */
+  function payCommission(actor, input) {
+    need(actor, MANAGERS, 'pay commission');
+    const x = input || {};
+    const a = agentRow(x.agentId);
+    const ids = Array.isArray(x.ids) ? x.ids.filter((v, i, l) => v && l.indexOf(v) === i) : [];
+    if (!ids.length) fail('Tick the commission to pay.');
+    const branchId = expenseBranch(x.branchId);
+    const how = paidHow(x, branchId);
+    return db.tx(() => {
+      const rows = ids.map(id => {
+        const c = db.get('SELECT c.*, s.number AS sale_number, s.status AS sale_status FROM commissions c JOIN sales s ON s.id=c.sale_id WHERE c.id=?', [id]);
+        if (!c || c.agent_id !== a.id) fail('That commission is not ' + a.name + '\'s.');
+        if (c.status !== 'owed') fail('Commission ' + c.number + ' is already ' + c.status + '.');
+        if (c.sale_status !== 'complete') fail('Sale ' + c.sale_number + ' was voided.');
+        return c;
+      });
+      const total = rows.reduce((t, c) => t + c.amount_cents, 0);
+      if (x.expectCents !== undefined && Number(x.expectCents) !== total) fail('The amount changed while you were paying. Open it again.');
+      refTaken(how.ref);
+      const id = uuid(), number = nextNumber('expenses', devicePrefix() + 'EXP-'), at = now();
+      const sales = rows.map(c => c.sale_number);
+      const note = ('Commission on ' + sales.join(', ')).slice(0, 200);
+      db.run(`INSERT INTO expenses(id, number, at, branch_id, category, amount_cents, note, user_id, status, method, ref, payee, decided_by, decided_at)
+        VALUES (?,?,?,?,?,?,?,?,'paid',?,?,?,?,?)`, [id, number, at, branchId, 'Commission', total, note, actor.id, how.method, how.ref, (a.name + (a.phone ? ' ' + a.phone : '')).slice(0, 80), actor.id, at]);
+      rows.forEach(c => db.run("UPDATE commissions SET status='paid', expense_id=?, changed_by=?, changed_at=? WHERE id=?", [id, actor.id, at, c.id]));
+      audit(actor, 'commission.pay', id, { number, agent: a.name, amount: total, commissions: rows.map(c => c.number), method: how.method, ref: how.ref });
+      return { expenseId: id, expenseNumber: number, totalCents: total, count: rows.length };
+    });
+  }
+  /* For a period (by sale date): each agent's sales, commission earned, paid and still owed (all time),
+   * and each member of staff's own selling (sales less returns, and profit for managers). */
+  function commissionReport(actor, filter) {
+    need(actor, MANAGERS, 'see commission');
+    const f = filter || {};
+    const sw = [], sa = [];
+    if (f.branchId) { sw.push('s.branch_id=?'); sa.push(f.branchId); }
+    if (f.from) { sw.push('s.at>=?'); sa.push(f.from); }
+    if (f.to) { sw.push('s.at<?'); sa.push(f.to); }
+    const W = sw.length ? ' AND ' + sw.join(' AND ') : '';
+    const agents = db.all(`SELECT a.id, a.name, a.phone, a.rate, a.active,
+        COUNT(DISTINCT CASE WHEN c.status<>'cancelled' THEN c.sale_id END) AS sales,
+        (SELECT COALESCE(SUM(x.total_cents),0) FROM sales x WHERE x.id IN (SELECT c2.sale_id FROM commissions c2 JOIN sales s ON s.id=c2.sale_id WHERE c2.agent_id=a.id AND c2.status<>'cancelled'${W})) AS sales_cents,
+        COALESCE(SUM(CASE WHEN c.status<>'cancelled' THEN c.amount_cents END),0) AS earned_cents,
+        COALESCE(SUM(CASE WHEN c.status='paid' THEN c.amount_cents END),0) AS paid_cents,
+        COALESCE(SUM(CASE WHEN c.status='owed' THEN c.amount_cents END),0) AS owed_cents
+      FROM agents a JOIN commissions c ON c.agent_id=a.id JOIN sales s ON s.id=c.sale_id WHERE 1=1` + W + ' GROUP BY a.id ORDER BY earned_cents DESC', sa.concat(sa));
+    const owedAll = db.get("SELECT COUNT(*) AS n, COALESCE(SUM(c.amount_cents),0) AS c FROM commissions c JOIN sales s ON s.id=c.sale_id WHERE c.status='owed'" + (f.branchId ? ' AND s.branch_id=?' : ''), f.branchId ? [f.branchId] : []);
+    // Commission paid on a sale that was voided afterwards: money to recover from the agent.
+    const paidOnVoided = db.all(commissionSelect() + " WHERE c.status='paid' AND s.status='voided'" + (f.branchId ? ' AND s.branch_id=?' : ''), f.branchId ? [f.branchId] : []);
+    const rw = [], ra = [];
+    if (f.branchId) { rw.push('r.branch_id=?'); ra.push(f.branchId); }
+    if (f.from) { rw.push('r.at>=?'); ra.push(f.from); }
+    if (f.to) { rw.push('r.at<?'); ra.push(f.to); }
+    const showProfit = APPROVERS.indexOf(actor.role) >= 0 || actor.role === 'accountant';
+    const staff = {};
+    db.all(`SELECT s.user_id, u.name, COUNT(DISTINCT s.id) AS sales, COALESCE(SUM(l.total_cents),0) AS total, COALESCE(SUM(l.vat_cents),0) AS vat, COALESCE(SUM(l.cost_cents),0) AS cost
+      FROM sales s JOIN sale_lines l ON l.sale_id=s.id LEFT JOIN users u ON u.id=s.user_id WHERE s.status='complete'` + W + ' GROUP BY s.user_id', sa)
+      .forEach(r => { staff[r.user_id || ''] = { userId: r.user_id, name: r.name || 'Unknown', sales: r.sales, totalCents: r.total, netCents: r.total - r.vat, costCents: r.cost, returnsCents: 0 }; });
+    // Returns count against whoever made the sale, on the day of the return (as in the profit report).
+    db.all('SELECT s.user_id, u.name, COALESCE(SUM(r.refund_cents),0) AS refund, COALESCE(SUM(r.vat_cents),0) AS vat, COALESCE(SUM(r.cost_cents),0) AS cost FROM returns r JOIN sales s ON s.id=r.sale_id LEFT JOIN users u ON u.id=s.user_id' +
+      (rw.length ? ' WHERE ' + rw.join(' AND ') : '') + ' GROUP BY s.user_id', ra).forEach(r => {
+      const k = r.user_id || '';
+      const x = staff[k] = staff[k] || { userId: r.user_id, name: r.name || 'Unknown', sales: 0, totalCents: 0, netCents: 0, costCents: 0, returnsCents: 0 };
+      x.returnsCents += r.refund; x.totalCents -= r.refund; x.netCents -= r.refund - r.vat; x.costCents -= r.cost;
+    });
+    const staffRows = Object.keys(staff).map(k => staff[k]).map(x => ({ userId: x.userId, name: x.name, sales: x.sales, totalCents: x.totalCents, returnsCents: x.returnsCents, netCents: x.netCents,
+      profitCents: showProfit ? x.netCents - x.costCents : null })).sort((a, b) => b.totalCents - a.totalCents);
+    return {
+      agents: agents.map(r => ({ id: r.id, name: r.name, phone: r.phone || '', rate: r.rate, active: !!r.active, sales: r.sales, salesCents: r.sales_cents, earnedCents: r.earned_cents, paidCents: r.paid_cents, owedCents: r.owed_cents })),
+      totals: { earnedCents: agents.reduce((t, r) => t + r.earned_cents, 0), paidCents: agents.reduce((t, r) => t + r.paid_cents, 0), owedCents: agents.reduce((t, r) => t + r.owed_cents, 0) },
+      owedAll: { count: owedAll.n, cents: owedAll.c }, paidOnVoided, staff: staffRows
+    };
   }
 
   /* ---------- reports ---------- */
@@ -1950,7 +2171,7 @@ function createService(db, opts) {
     return credit - returned - paid;
   }
   function publicCustomer(c) {
-    return { id: c.id, name: c.name, phone: c.phone, email: c.email, note: c.note, priceList: c.price_list, creditLimitCents: c.credit_limit_cents, active: !!c.active, balanceCents: customerBalance(c.id) };
+    return { id: c.id, name: c.name, phone: c.phone, email: c.email, note: c.note, kraPin: c.kra_pin || '', address: c.address || '', priceList: c.price_list, creditLimitCents: c.credit_limit_cents, active: !!c.active, balanceCents: customerBalance(c.id) };
   }
   function listCustomers(filter) {
     const f = filter || {};
@@ -1964,21 +2185,23 @@ function createService(db, opts) {
     if (['retail', 'wholesale'].indexOf(list) < 0) fail('Unknown price list.');
     const limit = input.creditLimit === undefined || input.creditLimit === '' ? 0 : M.toCents(input.creditLimit);
     if (limit < 0) fail('Credit limit cannot be negative.');
+    const kraPin = clean(input.kraPin, 20).toUpperCase() || null, address = clean(input.address, 200) || null;
+    if (kraPin && !/^[A-Z]\d{9}[A-Z]$/.test(kraPin)) fail('A KRA PIN is a letter, 9 digits and a letter, like P051234567X.');
     return db.tx(() => {
       const clash = db.get('SELECT id FROM customers WHERE name=?', [name]);
       if (clash && clash.id !== input.id) fail('There is already a customer called ' + name + '.');
       if (input.id) {
         const old = customerRow(input.id);
         if (APPROVERS.indexOf(actor.role) < 0 && (old.price_list !== list || old.credit_limit_cents !== limit)) fail('Only an admin can change price lists and credit limits.');
-        db.run('UPDATE customers SET name=?, phone=?, email=?, note=?, price_list=?, credit_limit_cents=?, active=? WHERE id=?',
-          [name, clean(input.phone, 30) || null, clean(input.email, 120) || null, clean(input.note, 300) || null, list, limit, input.active === false ? 0 : 1, old.id]);
+        db.run('UPDATE customers SET name=?, phone=?, email=?, note=?, price_list=?, credit_limit_cents=?, active=?, kra_pin=?, address=? WHERE id=?',
+          [name, clean(input.phone, 30) || null, clean(input.email, 120) || null, clean(input.note, 300) || null, list, limit, input.active === false ? 0 : 1, kraPin, address, old.id]);
         audit(actor, 'customer.update', old.id, { name });
         return publicCustomer(customerRow(old.id));
       }
       if (APPROVERS.indexOf(actor.role) < 0 && (list !== 'retail' || limit !== 0)) fail('Only an admin can give wholesale prices or a credit limit.');
       const id = uuid();
-      db.run('INSERT INTO customers(id, name, phone, email, note, price_list, credit_limit_cents, active, created_at) VALUES (?,?,?,?,?,?,?,1,?)',
-        [id, name, clean(input.phone, 30) || null, clean(input.email, 120) || null, clean(input.note, 300) || null, list, limit, now()]);
+      db.run('INSERT INTO customers(id, name, phone, email, note, price_list, credit_limit_cents, active, created_at, kra_pin, address) VALUES (?,?,?,?,?,?,?,1,?,?,?)',
+        [id, name, clean(input.phone, 30) || null, clean(input.email, 120) || null, clean(input.note, 300) || null, list, limit, now(), kraPin, address]);
       audit(actor, 'customer.add', id, { name });
       return publicCustomer(customerRow(id));
     });
@@ -2287,6 +2510,7 @@ function createService(db, opts) {
     requestAdjustment, requestTransfer, requestVoid, listRequests, getRequest, decide, cancelRequest,
     listTransfers, getTransfer, receiveTransfer, resolveShortfall, applyPending, ownsBranch, setWebPassword, webLogin,
     openJob, sendToJob, bringBackFromJob, closeJob, listJobs, getJob,
+    listAgents, saveAgent, addCommission, listCommissions, getCommission, changeCommission, payCommission, commissionReport,
     addExpense, askExpense, payExpense, declineExpense, cancelExpense, listExpenses, expenseSummary, expensesWaiting, daySheet, EXPENSE_METHODS, stockValuation, websiteFeed, getSettings, expiryReport,
     setLicence, licenceStatus,
     auditNote: (actor, action, ref, detail) => db.tx(() => audit(actor, action, ref, detail)), inTransit, profitAndLoss, auditLog

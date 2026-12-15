@@ -11,7 +11,7 @@
  *    the cloud sync arrives in Phase 2. Human numbers (receipt numbers) are separate.
  *  - Money is whole cents. Quantities are REAL rounded to 3 decimals.
  */
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 13;
 
 const SCHEMA = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -367,7 +367,35 @@ CREATE TRIGGER guard_job_line_delete BEFORE DELETE ON job_lines BEGIN SELECT RAI
 CREATE TRIGGER guard_job_delete BEFORE DELETE ON jobs BEGIN SELECT RAISE(ABORT, 'Refused: a job can never be deleted, only closed'); END;
 `);
 }
-const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 9: V9, 10: V10, 11: V11, 12: V12 };
+/* V13: commission (agents and fundis who bring customers, and staff on a rate), and customer details for A4 invoices.
+ * A commission is owed on one sale to one agent. It is paid through an expense (category Commission), so the
+ * profit report counts it once, on the day it is paid. Paid commission never changes; cancelling the paying
+ * expense puts it back to owed. Nothing is ever deleted. */
+const V13 = `
+ALTER TABLE customers ADD COLUMN kra_pin TEXT;
+ALTER TABLE customers ADD COLUMN address TEXT;
+CREATE TABLE agents (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, phone TEXT, user_id TEXT,
+  rate REAL NOT NULL DEFAULT 0 CHECK (rate >= 0 AND rate <= 100), note TEXT, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
+);
+CREATE TABLE commissions (
+  id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, at TEXT NOT NULL,
+  sale_id TEXT NOT NULL REFERENCES sales(id), agent_id TEXT NOT NULL REFERENCES agents(id),
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0), note TEXT, user_id TEXT,
+  status TEXT NOT NULL DEFAULT 'owed' CHECK (status IN ('owed','paid','cancelled')),
+  expense_id TEXT, changed_by TEXT, changed_at TEXT, reason TEXT
+);
+CREATE INDEX commissions_agent ON commissions(agent_id, status);
+CREATE INDEX commissions_sale ON commissions(sale_id);
+CREATE TRIGGER guard_commission_delete BEFORE DELETE ON commissions BEGIN SELECT RAISE(ABORT, 'Refused: a commission can never be deleted, only cancelled'); END;
+CREATE TRIGGER guard_commission_paid BEFORE UPDATE ON commissions
+WHEN NEW.sale_id IS NOT OLD.sale_id OR NEW.agent_id IS NOT OLD.agent_id
+  OR (OLD.status = 'paid' AND (NEW.amount_cents IS NOT OLD.amount_cents OR NEW.status NOT IN ('paid','owed')))
+  OR (OLD.status = 'cancelled' AND (NEW.status IS NOT OLD.status OR NEW.amount_cents IS NOT OLD.amount_cents))
+BEGIN SELECT RAISE(ABORT, 'Refused: paid or cancelled commission can never be changed'); END;
+CREATE TRIGGER guard_agent_delete BEFORE DELETE ON agents BEGIN SELECT RAISE(ABORT, 'Refused: an agent can never be deleted, only switched off'); END;
+`;
+const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 9: V9, 10: V10, 11: V11, 12: V12, 13: V13 };
 
 /* Runs after every open: (re)creates the triggers that record changes for the cloud. */
 function prepare(db) { require('./sync').installTriggers(db); }
