@@ -978,18 +978,6 @@ html[data-mode="executive"][data-side="dark"] .side .nav.on, html[data-mode="exe
 .side .co .nmt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .side .co .eb, html[data-side] .side .co .eb { display: block; margin-top: 3px; font-family: var(--f-body); font-size: 10px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); -webkit-text-fill-color: var(--muted); }
 .side .co img { box-shadow: inset 0 0 0 1px var(--line); }
-.side .co-word, html[data-side] .side .co-word { flex-direction: column; align-items: flex-start; gap: 6px; padding-top: 6px; }
-.side .co-word .eb { margin-top: 0; }
-/* The wordmark: the first word of the company name, solid company colour under a straight level. */
-.lq-word { display: block; height: 34px; width: min(100%, calc(34px * var(--wm-ratio, 4))); color: inherit; contain: layout paint; }
-.lq-word .wm-t { font-family: var(--f-display); font-weight: 600; letter-spacing: -3px; }
-.lq-word .wm-empty { fill: currentColor; opacity: .2; }
-.lq-word .wm-water { fill: var(--wm-fill, currentColor); }
-.lq-word .wm-line { fill: none; stroke: #FFFFFF; stroke-width: 1.2; opacity: .55; }
-html[data-theme="dark"] .lq-word .wm-empty, html[data-side="dark"] .side .lq-word .wm-empty, html[data-side="brand"] .side .lq-word .wm-empty { opacity: .17; }
-html[data-theme="dark"] .lq-word .wm-line, html[data-side="dark"] .side .lq-word .wm-line, html[data-side="brand"] .side .lq-word .wm-line { stroke: #000; opacity: .35; }
-[data-pro] .lq-word .wm-line { display: none; }
-html[data-mode="functional"] .lq-word .wm-empty { opacity: .32; }
 /* Bottom of the menu: Help, and a small line saying the till runs on Liquid. */
 .side-foot { display: flex; flex-direction: column; gap: 8px; padding: 10px 2px 2px; margin-top: 10px; box-shadow: 0 -1px 0 var(--line); }
 .side-help { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; border: 0; border-radius: 12px; background: transparent; color: var(--muted); font: inherit; font-weight: 700; font-size: 14px; cursor: pointer; text-align: left; transition: background var(--dur), color var(--dur); }
@@ -1001,9 +989,8 @@ html[data-mode="functional"] .lq-word .wm-empty { opacity: .32; }
 /* The guide lives in the menu on a computer; the top bar keeps it only on a phone, where the menu is hidden. */
 @media (min-width: 761px) { .topbar .guide-btn { display: none; } }
 @media (max-width: 1060px) and (min-width: 761px) {
-  .side .co, html[data-side] .side .co, html[data-side] .side .co-word { justify-content: center; align-items: center; padding: 6px 0; }
-  .side .co-word .eb, .side .runs > span { display: none; }
-  .side .lq-word { height: 22px; }
+  .side .co, html[data-side] .side .co { justify-content: center; align-items: center; padding: 6px 0; }
+  .side .runs > span { display: none; }
   .side-help { justify-content: center; padding: 10px 0; } .side-help > span { display: none; }
   .side .runs { justify-content: center; padding: 0; }
 }
@@ -1024,13 +1011,144 @@ html[data-mode="executive"] .kpi .v { font-size: min(30px, 12.5cqi); }
 [data-mode="liquid"] .btn.primary, [data-mode="liquid"] .navs .ind, [data-mode="liquid"] .pays button.on {
   background: linear-gradient(180deg, rgba(255,255,255,.34), rgba(255,255,255,0) 52%), var(--metal); }
 /* The Liquid sign in the credit: a tiny box holding a straight level. */
-.side .runs .lv { position: relative; flex: none; width: 13px; height: 13px; border-radius: 3.5px; box-shadow: inset 0 0 0 1.5px currentColor; overflow: hidden; color: var(--text); }
-.side .runs .lv::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 46%; background: currentColor; }
+.lv, .side .runs .lv { position: relative; flex: none; width: 13px; height: 13px; border-radius: 3.5px; box-shadow: inset 0 0 0 1.5px currentColor; overflow: hidden; color: var(--text); }
+.lv::after, .side .runs .lv::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 46%; background: currentColor; }
 [data-pro] .side .runs .lv { border-radius: 2px; }
-/* On a narrow laptop the menu shows icons only: the wordmark becomes its first letter, filled the same way. */
-.side .co-ini { display: none; }
-@media (max-width: 1060px) and (min-width: 761px) {
-  .side .co-word > .lq-word, html[data-side] .side .co-word .eb { display: none; }
-  .side .co-ini { display: block; }
-  .side .co-ini .lq-word { height: 34px; }
+
+/* ======================================================================================================
+   0.24 Depth. The way in (ui/depth.js), the sign-in stage, a floating shell and titles that rise out of
+   the level. Only transform and opacity move; every animation plays once; nothing runs while idle.
+   ====================================================================================================== */
+
+/* ---------- the entrance ---------- */
+.entry { position: fixed; inset: 0; z-index: 9999; cursor: pointer; }
+.entry-lift { position: absolute; inset: 0; display: grid; place-items: center; background: #0A0A0C; color: #F2F2F3; will-change: transform;
+  transition: transform .74s cubic-bezier(.76,0,.18,1); }
+.entry-lift::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent); }
+.entry.out .entry-lift { transform: translate3d(0, -101%, 0); }
+.entry-stage { display: grid; justify-items: center; gap: 18px; width: min(1180px, 92vw); transition: transform .5s cubic-bezier(.4,0,.2,1), opacity .4s ease; }
+.entry.out .entry-stage { transform: translate3d(0, -40px, 0); opacity: 0; }
+.entry-mark { opacity: 0; transform: translate3d(0, 18px, 0) scale(.9); transition: opacity .5s ease .15s, transform .8s cubic-bezier(.2,.8,.2,1) .15s; filter: drop-shadow(0 26px 30px rgba(0,0,0,.7)); }
+.entry.go .entry-mark { opacity: 1; transform: none; }
+.entry-name { max-width: 100%; overflow: hidden; padding: 0 .04em .1em; font-family: var(--f-display); font-weight: 300; letter-spacing: -.03em; line-height: 1.04;
+  font-size: clamp(38px, 6.6vw, 104px); text-align: center; color: #F4F4F5; }
+.entry-name .row { display: inline-block; white-space: nowrap; }
+.entry-name .ch { display: inline-block; transform: translate3d(0, 112%, 0); transition: transform .78s cubic-bezier(.2,.85,.2,1); transition-delay: calc(520ms + var(--i) * 24ms); }
+.entry.go .entry-name .ch { transform: none; }
+.entry-line { width: min(760px, 74vw); height: 1px; margin-top: -10px; transform: scaleX(0);
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.8) 18%, rgba(255,255,255,.8) 82%, transparent); transition: transform 1.05s cubic-bezier(.65,0,.2,1) .05s; }
+.entry.go .entry-line { transform: scaleX(1); }
+.entry-sub { font-size: 11px; font-weight: 700; letter-spacing: .34em; text-transform: uppercase; color: #8E9197; opacity: 0; transition: opacity .7s ease .95s; white-space: pre; }
+.entry.go .entry-sub { opacity: 1; }
+.entry-foot { position: absolute; left: 0; right: 0; bottom: 28px; display: flex; justify-content: center; align-items: center; gap: 7px; font-size: 11px; letter-spacing: .04em; color: #6F7278; opacity: 0; transition: opacity .7s ease 1.1s; }
+.entry-foot b { color: #C9CBD0; font-family: var(--f-display); font-weight: 500; font-size: 12px; }
+.entry-foot .lv { color: #C9CBD0; }
+.entry.go .entry-foot { opacity: 1; }
+
+/* ---------- the sign-in stage (every look except the still ones) ---------- */
+.login.depth { --text: #F2F2F3; --muted: #9A9DA3; --panel: #151618; --panel-2: #1D1E21; --line: rgba(255,255,255,.09); --line-2: rgba(255,255,255,.16); --soft: rgba(255,255,255,.06);
+  color: var(--text); color-scheme: dark; background: #0A0A0C; }
+.login.depth::before { display: none; }
+.login.depth .stage-light { position: absolute; left: 50%; top: 50%; width: 1300px; height: 1000px; margin: -500px 0 0 -650px; pointer-events: none;
+  background: radial-gradient(closest-side at 70% 30%, color-mix(in srgb, var(--primary) 38%, rgba(255,255,255,.07)), transparent 72%),
+              radial-gradient(closest-side at 22% 78%, color-mix(in srgb, var(--accent) 14%, rgba(255,255,255,.02)), transparent 70%);
+  transition: transform .9s cubic-bezier(.2,.8,.2,1); will-change: transform; }
+.login.depth .stage-line { position: absolute; left: 0; right: 0; top: 64%; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.13) 25%, rgba(255,255,255,.13) 75%, transparent); animation: lineIn 1.3s cubic-bezier(.65,0,.2,1) both .2s; }
+@keyframes lineIn { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.login.depth .box { width: min(1200px, 92vw); grid-template-columns: 1.25fr 1fr; gap: clamp(28px, 6vw, 96px); align-items: center; }
+.login.depth .login-hero { background: none; box-shadow: none; border-radius: 0; padding: 0; min-height: 0; justify-content: center; gap: 0; overflow: visible; }
+.login.depth .login-hero::after { display: none; }
+.login.depth .login-hero .float, .login.depth .login-hero .co-float { position: relative; top: auto; right: auto; transform: none; margin-bottom: 30px; filter: drop-shadow(0 24px 26px rgba(0,0,0,.65)); }
+.login.depth .login-hero .float .lq-logo { width: 92px !important; height: 92px !important; }
+.login.depth .login-hero .co-logo { position: relative; top: auto; left: auto; margin-bottom: 24px; }
+.login.depth .login-hero .eyebrow { color: #8E9197; letter-spacing: .34em; margin-bottom: 12px; }
+.login.depth .login-hero h1 { font-weight: 300; font-size: clamp(22px, 2.2vw, 32px); line-height: 1.1; color: #9A9DA3; }
+.login.depth .login-hero h1 .big { margin-bottom: 6px; font-weight: 300; font-size: clamp(40px, 6.2vw, 104px); letter-spacing: -.035em; line-height: .96; overflow-wrap: anywhere;
+  background: none; color: #F4F4F5; -webkit-text-fill-color: #F4F4F5; animation: heroRise .9s cubic-bezier(.2,.85,.2,1) both .1s; }
+@keyframes heroRise { from { transform: translate3d(0, 40px, 0); opacity: 0; } }
+.login.depth .login-hero .tagline { margin-top: 26px; padding-top: 16px; max-width: 440px; border-top: 1px solid rgba(255,255,255,.1); color: #8E9197; }
+.login.depth .who h2 { font-family: var(--f-display); font-weight: 300; font-size: clamp(28px, 2.6vw, 40px); letter-spacing: -.02em; color: #F4F4F5; }
+.login.depth .who .eyebrow { color: #8E9197; letter-spacing: .34em; }
+.login.depth .users { display: flex; flex-direction: column; gap: 0; margin: 22px 0 18px; border-top: 1px solid rgba(255,255,255,.1); }
+.login.depth .user-tile { display: grid; grid-template-columns: 44px 1fr auto; align-items: center; gap: 16px; padding: 15px 10px; border-radius: 0; background: transparent; text-align: left;
+  color: #F2F2F3; box-shadow: inset 0 -1px 0 rgba(255,255,255,.1); transition: color .3s ease; }
+.login.depth .user-tile::after { display: none; }
+/* The signature, on every name: a level of light rises behind it under the pointer. */
+.login.depth .user-tile::before { content: ""; position: absolute; inset: 0; z-index: 0; transform: scaleY(0); transform-origin: 50% 100%; transition: transform .5s cubic-bezier(.2,.85,.2,1);
+  background: linear-gradient(180deg, rgba(255,255,255,.02), color-mix(in srgb, var(--primary) 34%, rgba(255,255,255,.1))); box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
+.login.depth .user-tile:hover, .login.depth .user-tile:focus-visible { transform: none; box-shadow: inset 0 -1px 0 rgba(255,255,255,.1); }
+.login.depth .user-tile:hover::before, .login.depth .user-tile:focus-visible::before { transform: scaleY(1); }
+.login.depth .user-tile > * { position: relative; z-index: 1; }
+.login.depth .user-tile .avatar { width: 40px; height: 40px; margin: 0; font-size: 14px; background: rgba(255,255,255,.08); color: #F2F2F3; box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); }
+.login.depth .user-tile .nm { font-weight: 400; font-size: 21px; letter-spacing: -.01em; }
+.login.depth .user-tile .rl { font-size: 10.5px; font-weight: 700; letter-spacing: .26em; text-transform: uppercase; color: #8E9197; }
+.login.depth .btn.ghost { color: #C9CBD0; }
+.login.depth .powered-by { color: #6F7278; }
+@media (max-width: 1180px) { .login.depth .box { grid-template-columns: 1fr; gap: 26px; } }
+@media (max-width: 760px) {
+  .login.depth .login-hero .float, .login.depth .login-hero .co-float { transform: none; margin-bottom: 18px; }
+  .login.depth .login-hero .float .lq-logo { width: 64px !important; height: 64px !important; }
+  .login.depth .users { display: flex; }
 }
+
+/* ---------- the shell floats: menu and page are two panes on the stage ---------- */
+@media (min-width: 761px) {
+  html:not([data-pro]) .app { padding: 10px; gap: 10px; }
+  html:not([data-pro]) .side { height: calc(100vh - 20px); border-radius: 24px; box-shadow: 0 0 0 1px var(--line), 0 28px 50px -38px rgba(0,0,0,.45); }
+  html:not([data-pro]) .main { height: calc(100vh - 20px); border-radius: 24px; }
+  html:not([data-pro]) .topbar { border-radius: 20px; margin-bottom: 2px; box-shadow: 0 0 0 1px var(--line); background: var(--panel); }
+  html[data-mode="liquid"] .topbar { background: color-mix(in srgb, var(--panel) 92%, var(--bg)); }
+  html:not([data-pro]) .view { padding-top: 20px; }
+}
+/* The page title: its number in the menu, and the title rising out of the level as the screen changes. */
+.topbar { position: sticky; }
+.topbar .idx { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 10.5px; letter-spacing: .2em; line-height: 1; color: var(--muted); margin: 1px 0 4px; }
+.topbar .idx:empty { display: none; }
+.topbar .title.rise { animation: titleRise .6s cubic-bezier(.2,.85,.2,1) both; }
+@keyframes titleRise { from { transform: translate3d(0, 70%, 0); opacity: 0; } }
+.levelbar { position: absolute; left: 22px; right: 22px; bottom: 0; height: 2px; border-radius: 2px; pointer-events: none; opacity: 0; transform: scaleX(0); transform-origin: 0 50%;
+  background: linear-gradient(90deg, var(--lq-left), var(--lq-right)); }
+.levelbar.run { animation: levelRun .95s cubic-bezier(.65,0,.2,1); }
+@keyframes levelRun { 0% { opacity: 1; transform: scaleX(0); } 62% { opacity: 1; transform: scaleX(1); } 100% { opacity: 0; transform: scaleX(1); } }
+[data-pro] .levelbar { display: none; }
+[data-pro] .topbar .title.rise { animation: none; }
+html[data-motion="off"] .levelbar, html[data-motion="off"] .topbar .title.rise, html[data-motion="off"] .login.depth .stage-line,
+html[data-motion="off"] .login.depth .login-hero h1 .big { animation: none; }
+/* The company in the menu: its Liquid box and its full name, never cut mid-letter. */
+.side .co .lq-co { filter: drop-shadow(0 8px 10px rgba(0,0,0,.25)); }
+/* Floating glass boxes behind the sign-in: drawn once, moved only by the pointer. */
+.login.depth { --sb-water: color-mix(in srgb, var(--primary) 55%, #9FB4D9); }
+.stage-boxes { position: absolute; inset: 0; pointer-events: none; }
+.sbx { position: absolute; display: block; --px: 0px; --py: 0px; transition: transform 1.1s cubic-bezier(.2,.8,.2,1); animation: boxIn 1.4s cubic-bezier(.2,.85,.2,1) both; }
+.sbx svg { width: 100%; height: 100%; display: block; }
+.sb1 { width: 280px; height: 280px; left: 38%; top: -70px; transform: translate3d(var(--px), var(--py), 0) rotate(-9deg); animation-delay: .25s; }
+.sb2 { width: 170px; height: 170px; right: 4%; bottom: 6%; transform: translate3d(var(--px), var(--py), 0) rotate(7deg); opacity: .7; animation-delay: .4s; }
+.sb3 { width: 96px; height: 96px; left: 30%; bottom: 10%; transform: translate3d(var(--px), var(--py), 0) rotate(14deg); opacity: .45; animation-delay: .55s; }
+@keyframes boxIn { from { opacity: 0; translate: 0 50px; } }
+html[data-motion="off"] .sbx { animation: none; }
+@media (max-width: 1180px) { .sb1 { width: 200px; height: 200px; top: 4%; } .sb2 { display: none; } }
+@media (max-width: 760px) { .stage-boxes { display: none; } }
+/* Floating glass boxes behind the sign-in: drawn once, moved only by the pointer. */
+.login.depth { --sb-water: color-mix(in srgb, var(--primary) 55%, #9FB4D9); }
+.stage-boxes { position: absolute; inset: 0; pointer-events: none; }
+.sbx { position: absolute; display: block; --px: 0px; --py: 0px; transition: transform 1.1s cubic-bezier(.2,.8,.2,1); animation: boxIn 1.4s cubic-bezier(.2,.85,.2,1) both; }
+.sbx svg { width: 100%; height: 100%; display: block; }
+.sb1 { width: 280px; height: 280px; left: 38%; top: -70px; transform: translate3d(var(--px), var(--py), 0) rotate(-9deg); animation-delay: .25s; }
+.sb2 { width: 170px; height: 170px; right: 4%; bottom: 6%; transform: translate3d(var(--px), var(--py), 0) rotate(7deg); opacity: .7; animation-delay: .4s; }
+.sb3 { width: 96px; height: 96px; left: 30%; bottom: 10%; transform: translate3d(var(--px), var(--py), 0) rotate(14deg); opacity: .45; animation-delay: .55s; }
+@keyframes boxIn { from { opacity: 0; translate: 0 50px; } }
+html[data-motion="off"] .sbx { animation: none; }
+@media (max-width: 1180px) { .sb1 { width: 200px; height: 200px; top: 4%; } .sb2 { display: none; } }
+@media (max-width: 760px) { .stage-boxes { display: none; } }
+/* Product tiles: the liquid in each tile is its stock at this branch, level and still. */
+html:not([data-pro]) .tile .ph { isolation: isolate; font-family: var(--f-display); font-weight: 300; font-size: 30px; letter-spacing: .02em; color: color-mix(in srgb, var(--text) 55%, transparent);
+  background: linear-gradient(180deg, var(--panel-2), var(--plate)); }
+html:not([data-pro]) .tile .ph::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 100%; z-index: -1; transform-origin: 50% 100%; transform: scaleY(var(--lv, 0));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 26%, transparent), color-mix(in srgb, var(--primary) 12%, transparent)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--primary) 55%, transparent); }
+html[data-theme="dark"]:not([data-pro]) .tile .ph::after { background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 30%, rgba(255,255,255,.14)), color-mix(in srgb, var(--primary) 14%, rgba(255,255,255,.03))); box-shadow: inset 0 1px 0 rgba(255,255,255,.4); }
+html:not([data-pro]) .tile .ph.low::after { background: linear-gradient(180deg, color-mix(in srgb, var(--warn) 36%, transparent), color-mix(in srgb, var(--warn) 14%, transparent)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--warn) 70%, transparent); }
+html:not([data-pro]) .tile .ph img { position: relative; z-index: 1; }
+/* The company's first word on the sign-in is never broken: a long one is set smaller to fit its column. */
+.login.depth .login-hero h1 .big { font-size: min(clamp(40px, 6.2vw, 104px), calc(50vw / (var(--wl, 6) * .56))); overflow-wrap: normal; white-space: nowrap; }
+@media (max-width: 1180px) { .login.depth .login-hero h1 .big { font-size: min(clamp(34px, 8vw, 92px), calc(86vw / (var(--wl, 6) * .56))); } }

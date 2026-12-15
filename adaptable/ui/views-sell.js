@@ -181,8 +181,10 @@
     if (!sell.products.length) { el.innerHTML = '<div class="empty" style="grid-column:1/-1">' + A.icon('box', 40) + '<p>No products yet.' + (A.isManager(A.state.user) ? ' Add them on the Products screen.' : ' Ask an admin to add them.') + '</p></div>'; return; }
     el.innerHTML = list.map((p, i) => {
       const q = stockHere(p);
+      // The liquid in each tile is the stock: full at three times the reorder level, low when it is time to order.
+      const lv = q <= 0 ? 0 : p.reorderLevel > 0 ? Math.max(0.06, Math.min(0.9, q / (p.reorderLevel * 3))) : 0.5;
       return '<button class="tile' + (q <= 0 ? ' dim' : '') + '" data-add="' + A.esc(p.code) + '" ' + (i < 16 ? 'style="animation:enter var(--enter) var(--ease) both;animation-delay:' + i * 8 + 'ms"' : '') + '>' +
-        '<span class="flash"></span><div class="ph">' + (p.img && !/^\.\.\//.test(p.img) ? '<img src="' + A.esc(p.img) + '" alt="" loading="lazy">' : A.esc(A.initials(p.name))) + '</div>' +
+        '<span class="flash"></span><div class="ph' + (p.reorderLevel > 0 && q > 0 && q <= p.reorderLevel ? ' low' : '') + '" style="--lv:' + lv.toFixed(3) + '">' + (p.img && !/^\.\.\//.test(p.img) ? '<img src="' + A.esc(p.img) + '" alt="" loading="lazy">' : A.esc(A.initials(p.name))) + '</div>' +
         '<span class="nm">' + A.esc(p.name) + '</span><span class="pr">' + (p.priceCents > 0 ? A.money(p.priceCents) : '<span class="warn small">No price</span>') + '</span>' +
         '<span class="st">' + A.esc(p.code) + ' · ' + A.qty(q) + ' ' + A.esc(p.unit) + '</span></button>';
     }).join('') || '<div class="empty" style="grid-column:1/-1">Nothing matches “' + A.esc(sell.q) + '”.</div>';

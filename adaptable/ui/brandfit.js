@@ -171,7 +171,8 @@
     const mono = !(co.logo && co.logoInfo);
     if (mono && (co.logo || !(opts && opts.monogram))) return '';
     const ini = mono ? A.initials(co.name || '?').slice(0, 2) : '';
-    const info = mono ? { w: ini.length > 1 ? 520 : 330, h: 330, tone: 'dark' } : co.logoInfo;
+    // On a dark stage the monogram is light letters in dark glass; elsewhere dark letters in clear glass.
+    const info = mono ? { w: ini.length > 1 ? 520 : 330, h: 330, tone: opts && opts.onDark ? 'light' : 'dark' } : co.logoInfo;
     const p = 'lc' + (++seq) + '_';
     const prim = (opts && opts.primary) || A.lookState.primary || (s.look && s.look.primary) || '#1B1C1E';
     const L = (opts && opts.glow && opts.glow[0]) || A.lookState.glowLeft || prim, R = (opts && opts.glow && opts.glow[1]) || A.lookState.glowRight || prim;
@@ -184,7 +185,7 @@
     const wTop = A.mixHex(prim, '#FFFFFF', 0.55), wMid = A.mixHex(prim, '#FFFFFF', 0.18), wBot = A.mixHex(prim, '#000000', 0.3);
     const glass = info.tone === 'light' ? ['#2A2C31', '#121316'] : ['#FFFFFF', '#E4E6EB'];
     const img = mono
-      ? '<text x="512" y="' + (ly + lh * 0.86).toFixed(1) + '" text-anchor="middle" font-family="Inter, Segoe UI, Arial, sans-serif" font-weight="700" font-size="' + Math.round(lh * 1.05) + '" letter-spacing="-8" fill="' + A.mixHex(prim, '#000000', 0.45) + '">' + A.esc(ini) + '</text>'
+      ? '<text x="512" y="' + (ly + lh * 0.86).toFixed(1) + '" text-anchor="middle" font-family="Inter, Segoe UI, Arial, sans-serif" font-weight="700" font-size="' + Math.round(lh * 1.05) + '" letter-spacing="-8" fill="' + (info.tone === 'light' ? '#F2F2F3' : A.mixHex(prim, '#000000', 0.45)) + '">' + A.esc(ini) + '</text>'
       : '<image href="' + A.esc(co.logo) + '" x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) + '" width="' + lw.toFixed(1) + '" height="' + lh.toFixed(1) + '" preserveAspectRatio="xMidYMid meet"/>';
     const water = 'M 150 900 L 150 ' + top + ' ' + SURF + ' L 880 900 Z', air = 'M 150 -420 L 150 ' + top + ' ' + SURF + ' L 880 -420 Z';
     const label = A.esc((opts && opts.label) || co.name || 'Company logo');
@@ -213,46 +214,6 @@
       '</svg>';
     return '<span class="lq-logo lq-co" data-co="' + (mono ? 'mono' : '1') + '" data-p="' + p + '"' + (opts && opts.onDark ? ' data-dark="1"' : '') + ' style="width:' + (size || 24) + 'px;height:' + (size || 24) + 'px">' + svg + '</span>';
   };
-  /* ---------- no logo: the company's first word, filled with liquid ----------
-   * The word is set in the company's type; below a perfectly straight level it is solid company colour,
-   * above it the letters are pale, like an empty glass. The level is moved by the same water as the box
-   * (ui/logo.js): it fills when someone signs in, lifts with each sale and ripples when touched, then lies
-   * flat and still. The water is drawn in the box's own units (x 150..880, level 632) and mapped onto the word. */
-  A.firstWord = name => String(name || '').trim().split(/\s+/)[0] || '?';
-  const WORD = { base: 100, top: 18, h: 128, level: 56, sy: 0.16 };
-  let wseq = 0;
-  A.wordmark = function (name, opts) {
-    const o = opts || {}, word = A.firstWord(name), p = 'wm' + (++wseq) + '_';
-    const est = Math.max(60, word.length * 56);
-    const water = 'M 150 1300 L 150 632' + surf(632) + ' L 880 1300 Z';
-    const txt = '<text x="0" y="' + WORD.base + '" font-size="100" class="wm-t">' + A.esc(word) + '</text>';
-    return '<span class="lq-logo lq-word" data-word="1" data-p="' + p + '" data-name="' + A.esc(name || '') + '"' + (o.height ? ' style="height:' + o.height + 'px"' : '') + '>' +
-      '<svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMinYMid meet" viewBox="0 ' + WORD.top + ' ' + est + ' ' + (WORD.h - WORD.top) + '" role="img" aria-label="' + A.esc(name || word) + '">' +
-      '<defs><clipPath id="' + p + 'clip">' + txt + '</clipPath></defs>' +
-      '<g class="wm-empty">' + txt + '</g>' +
-      '<g clip-path="url(#' + p + 'clip)"><g id="' + p + 'liquid" data-map="1"><path class="wm-water" d="' + water + '"/>' +
-      '<path class="wm-line" d="M 150 632' + surf(632) + '" vector-effect="non-scaling-stroke"/></g></g></svg></span>';
-  };
-  /* Fits each wordmark's drawing to its word once the font has drawn it, and maps the water onto it. */
-  A.fitWords = function (scope) {
-    (scope || document).querySelectorAll('.lq-word').forEach(el => {
-      const svg = el.querySelector('svg'), t = svg && svg.querySelector('.wm-empty text');
-      if (!t) return;
-      let b; try { b = t.getBBox(); } catch (e) { return; }
-      if (!b || !b.width) return;
-      el.dataset.fit = '1';
-      const x0 = b.x - 3, w = b.width + 6, sx = w / 730;
-      svg.setAttribute('viewBox', x0.toFixed(1) + ' ' + WORD.top + ' ' + w.toFixed(1) + ' ' + (WORD.h - WORD.top));
-      const g = svg.querySelector('[data-map]');
-      g.setAttribute('transform', 'matrix(' + sx.toFixed(5) + ' 0 0 ' + WORD.sy + ' ' + (x0 - 150 * sx).toFixed(2) + ' ' + (WORD.level - 632 * WORD.sy).toFixed(2) + ')');
-      el.style.setProperty('--wm-ratio', (w / (WORD.h - WORD.top)).toFixed(3));
-    });
-  };
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => A.fitWords());
-  // A wordmark drawn while hidden (the side menu on a phone) is fitted once it can be seen.
-  let fitT = 0;
-  window.addEventListener('resize', () => { clearTimeout(fitT); fitT = setTimeout(() => { if (document.querySelector('.lq-word:not([data-fit])')) A.fitWords(); }, 200); });
-
   /* Picks a logo file, checks it, and shows the result. Resolves with { logo, info, theme } when the person
    * chooses to use it, or null. A refused logo is explained in plain words with what to ask the designer for. */
   A.uploadLogo = function () {
