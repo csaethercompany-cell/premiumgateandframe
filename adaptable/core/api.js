@@ -192,6 +192,9 @@ function createApi(db, opts) {
 
   /* Returns {ok:true, value} or {ok:false, error}, or a promise of that for actions that talk to
    * the cloud. Errors meant for people keep their message; anything unexpected is reported plainly and logged. */
+  // Told after every call that went through (Liquid HQ sends what changed within a moment; it skips reads cheaply).
+  let onChange = o.onChange || null;
+  function changed(method) { if (onChange) { try { onChange(method); } catch (e) { /* never in the way of the till */ } } }
   function failed(method, e) {
     if (e && e.userError) return { ok: false, error: e.message };
     console.error('[adaptable] ' + method + ' failed:', e);
@@ -211,8 +214,9 @@ function createApi(db, opts) {
       if (Object.prototype.hasOwnProperty.call(SIGNED_IN, method)) value = SIGNED_IN[method](service, actor(), args || {});
       else if (Object.prototype.hasOwnProperty.call(handlers, method)) value = handlers[method](service, args || {});
       else return { ok: false, error: 'Unknown action: ' + method };
-      if (value && typeof value.then === 'function') return value.then(v => ({ ok: true, value: v }), e => failed(method, e));
+      if (value && typeof value.then === 'function') return value.then(v => { changed(method); return { ok: true, value: v }; }, e => failed(method, e));
       syncSoon();
+      changed(method);
       return { ok: true, value };
     } catch (e) {
       return failed(method, e);
@@ -224,7 +228,7 @@ function createApi(db, opts) {
     const st = { userId: null, phone: String(label || 'phone') };
     return { call: (m, a) => callAs(st, m, a), userId: () => st.userId };
   }
-  return { call, phoneSession, service, importer, cloud, signedInUserId: () => main.userId };
+  return { call, phoneSession, service, importer, cloud, mpesa, signedInUserId: () => main.userId, setOnChange: fn => { onChange = fn; } };
 }
 
 module.exports = { createApi };

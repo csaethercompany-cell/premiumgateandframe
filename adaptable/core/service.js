@@ -967,6 +967,55 @@ function createService(db, opts) {
     const r = db.get("SELECT (SELECT COALESCE(MAX(seq),0) FROM movements) AS m, (SELECT COALESCE(MAX(seq),0) FROM audit) AS a, (SELECT COUNT(*) FROM sales) AS s, (SELECT COUNT(*) FROM sales WHERE status<>'complete') AS v");
     return [r.m, r.a, r.s, r.v, localDay(new Date(now()))].join('|');
   }
+  /* Liquid HQ's live feed: everything recorded after an activity number, with what the phone needs to say it
+   * in words (branch, amounts, names). Read-only, a page at a time. */
+  function activitySince(seq, limit) {
+    const from = Math.max(0, parseInt(seq, 10) || 0);
+    const maxSeq = db.get('SELECT COALESCE(MAX(seq),0) AS m FROM audit').m;
+    const rows = db.all('SELECT a.seq, a.at, a.action, a.ref, a.detail, a.user_id, u.name AS user FROM audit a LEFT JOIN users u ON u.id=a.user_id WHERE a.seq>? ORDER BY a.seq LIMIT ?', [from, Math.min(+limit || 200, 500)]);
+    const one = (sql, args) => db.get(sql, args) || null;
+    return { maxSeq, rows: rows.map(r => {
+      let d = null; try { d = r.detail ? JSON.parse(r.detail) : null; } catch (e) { d = null; }
+      const a = r.action, ref = r.ref || '';
+      let x = null;
+      if (a === 'sale') {
+        x = one("SELECT s.number, s.total_cents AS cents, s.payment, s.customer, s.status, br.name AS branch, br.id AS branchId FROM sales s JOIN branches br ON br.id=s.branch_id WHERE s.id=?", [ref]);
+        if (x) { x.items = db.all('SELECT name, qty, pack_name AS pack, pack_qty AS packQty FROM sale_lines WHERE sale_id=? ORDER BY line_no LIMIT 4', [ref]); x.lineCount = db.get('SELECT COUNT(*) AS n FROM sale_lines WHERE sale_id=?', [ref]).n; }
+      } else if (a.indexOf('request.') === 0) {
+        x = one('SELECT r.number, r.kind, r.status, r.reason, r.lines, b.name AS branch, b.id AS branchId, tb.name AS toBranch FROM requests r JOIN branches b ON b.id=r.branch_id LEFT JOIN branches tb ON tb.id=r.to_branch_id WHERE r.id=?', [ref]);
+        if (x) { let ls = []; try { ls = JSON.parse(x.lines) || []; } catch (e) { ls = []; } x.lines = ls.slice(0, 4); x.lineCount = ls.length; }
+      } else if (a.indexOf('transfer.') === 0) {
+        x = one('SELECT t.number, t.status, fb.name AS fromBranch, tb.name AS branch, tb.id AS branchId FROM transfers t JOIN branches fb ON fb.id=t.from_branch JOIN branches tb ON tb.id=t.to_branch WHERE t.id=?', [ref]);
+      } else if (a.indexOf('expense.') === 0) {
+        x = one('SELECT e.number, e.category, e.payee, e.site, e.amount_cents AS cents, e.method, e.status, b.name AS branch, b.id AS branchId FROM expenses e LEFT JOIN branches b ON b.id=e.branch_id WHERE e.id=?', [ref]);
+      } else if (a.indexOf('shift.') === 0) {
+        x = one('SELECT s.number, s.counted_cents AS counted, s.expected_cents AS expected, b.name AS branch, b.id AS branchId FROM shifts s JOIN branches b ON b.id=s.branch_id WHERE s.id=?', [ref]);
+      } else if (a === 'goods.receive') {
+        x = one('SELECT r.number, r.supplier, b.name AS branch, b.id AS branchId FROM receipts r JOIN branches b ON b.id=r.branch_id WHERE r.id=?', [ref]);
+      } else if (a.indexOf('product.') === 0) {
+        x = one('SELECT name, unit, price_cents AS priceCents FROM products WHERE code=?', [ref]);
+      } else if (a.indexOf('quote') === 0) {
+        x = one('SELECT q.number, q.customer, q.total_cents AS cents, b.name AS branch, b.id AS branchId FROM quotes q JOIN branches b ON b.id=q.branch_id WHERE q.id=?', [ref]);
+      } else if (/^customer\.(payment|deposit|refund)$/.test(a)) {
+        x = one('SELECT p.number, p.method, b.name AS branch, b.id AS branchId FROM customer_payments p JOIN branches b ON b.id=p.branch_id WHERE p.id=?', [ref]);
+      } else if (a === 'stock.opening' || a === 'branch.add') {
+        x = one('SELECT name AS branch, id AS branchId FROM branches WHERE id=?', [ref]);
+      }
+      return { seq: r.seq, at: r.at, action: a, ref, user: r.user || '', userId: r.user_id || null, d, x };
+    }) };
+  }
+  /* Liquid HQ's price list for selling from the phone: no stock figures here (those travel in the update), so
+   * it only changes when a product, pack or customer does. */
+  function hqCatalogue() {
+    const packs = {};
+    db.all('SELECT product_code, name, factor, price_cents, barcode FROM product_packs WHERE active=1 ORDER BY factor, name').forEach(k => { (packs[k.product_code] = packs[k.product_code] || []).push([k.name, k.factor, k.price_cents, k.barcode || '']); });
+    return {
+      products: db.all('SELECT code, name, variant, category, unit, barcode, price_cents, wholesale_price_cents, vat_class FROM products WHERE active=1 ORDER BY name')
+        .map(p => ({ c: p.code, n: p.name + (p.variant ? ' ' + p.variant : ''), u: p.unit, p: p.price_cents, w: p.wholesale_price_cents || 0, g: p.category || '', b: p.barcode || '', k: packs[p.code] || [] })),
+      customers: db.all('SELECT id, name, phone, price_list, credit_limit_cents FROM customers WHERE active=1 ORDER BY name')
+        .map(c => ({ id: c.id, n: c.name, ph: c.phone || '', w: c.price_list === 'wholesale' ? 1 : 0, l: c.credit_limit_cents || 0 }))
+    };
+  }
   function stockSince(seq) {
     const from = Math.max(0, parseInt(seq, 10) || 0);
     const maxSeq = db.get('SELECT COALESCE(MAX(seq),0) AS m FROM movements').m;
@@ -1098,14 +1147,17 @@ function createService(db, opts) {
     return { lines: out, subtotalCents: subtotal, discountCents: discount, vatCents: vat, totalCents: subtotal - discount, priceList: wholesale ? 'wholesale' : 'retail' };
   }
 
-  function completeSale(actor, input) {
+  function completeSale(actor, input, how) {
     need(actor, ROLES, 'sell');
     const branch = branchRow(input.branchId);
+    // how.hq: a sale made on the owner's Liquid HQ phone (never reachable from a screen). The owner is not
+    // at the till, so it does not need their own shift; it still counts in that branch's day and open shift.
+    const remote = !!(how && how.hq && APPROVERS.indexOf(actor.role) >= 0);
     if (!input.lines || !input.lines.length) fail('The sale is empty.');
     const METHODS = ['cash', 'mpesa', 'card', 'bank', 'credit'];
     const cust = input.customerId ? customerRow(input.customerId) : null;
     if (cust && !cust.active) fail(cust.name + ' is switched off.');
-    if (getSettings().sales.requireShift) {
+    if (getSettings().sales.requireShift && !remote) {
       // Every sale belongs to the person whose shift is open, so each person's takings are clear.
       const sh = currentShift(branch.id);
       if (!sh) fail('Start your shift first: press Start shift at the top.');
@@ -1179,7 +1231,7 @@ function createService(db, opts) {
         opts.useMpesa(input.mpesaCheckoutId, mp[0].amount, id);
         if (!clean(input.paymentRef)) db.run('UPDATE sales SET payment_ref=? WHERE id=?', ['STK ' + String(input.mpesaCheckoutId).slice(0, 56), id]);
       }
-      audit(actor, 'sale', id, { number, total: q.totalCents, payment });
+      audit(actor, 'sale', id, remote ? { number, total: q.totalCents, payment, via: clean(how.hq, 80) } : { number, total: q.totalCents, payment });
       return getSale(id);
     });
   }
@@ -2541,7 +2593,7 @@ function createService(db, opts) {
     listUsersForLogin, listUsers, addUser, updateUser, login, setMyPrefs, meInfo, requestAccount, listAccountRequests, decideAccount, approverByPin, userById, markTourDone, resetTour,
     upsertProduct, listProducts, productDetail, addSupplier, listSuppliers,
     openBatches, onHand, addOpeningStock,
-    createPO, listPOs, cancelPO, receiveGoods, whatToOrder, changeMark, stockSince,
+    createPO, listPOs, cancelPO, receiveGoods, whatToOrder, changeMark, stockSince, activitySince, hqCatalogue,
     productHistory, checkNumbers, supplierBalances, supplierStatement, paySupplier,
     quote, completeSale, getSale, listSales, salesBook, saveQuote, getQuote, listQuotes, cancelQuote, packsOf,
     takeOverShift, staffOverview,

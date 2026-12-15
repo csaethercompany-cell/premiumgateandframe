@@ -251,7 +251,15 @@ function hqStore() {
     }
   };
 }
-function startHq() { if (!hq && api) { hq = createHq(api.service, { store: hqStore(), appVersion: app.getVersion() }); hq.startLoop(); } return hq; }
+function startHq() {
+  if (!hq && api) {
+    hq = createHq(api.service, { store: hqStore(), appVersion: app.getVersion(), mpesa: api.mpesa });
+    // Every sale or change made here reaches the owner's phone within a moment.
+    api.setOnChange(() => hq.poke());
+    hq.startLoop();
+  }
+  return hq;
+}
 ipcMain.handle('hq', async (e, action, arg) => {
   if (['owner', 'admin'].indexOf(signedInRole()) < 0) return { ok: false, error: 'Only an owner or admin can use Liquid HQ settings.' };
   const who = api.service.userById(api.signedInUserId());
@@ -377,6 +385,7 @@ ipcMain.handle('save-file', async (e, name, base64) => {
 });
 
 function notify(events) {
+  if (hq) hq.poke(); // changes from the cloud (other branches' approvals) also reach HQ at once
   if (!Notification.isSupported()) return;
   events.slice(0, 3).forEach(e => new Notification({ title: e.title, body: e.body, icon: path.join(__dirname, 'ui', 'brand', 'liquid-app-icon.png') }).show());
 }
