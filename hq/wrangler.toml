@@ -1,0 +1,17 @@
+# Liquid HQ relay: keeps the locked (encrypted) updates that each shop computer sends, and serves the
+# Liquid HQ phone app. It cannot read the updates: the key never leaves the shop computers and the phone.
+name = "liquid-hq"
+main = "src/worker.js"
+compatibility_date = "2025-09-01"
+workers_dev = true
+
+[assets]
+directory = "./public"
+
+[[durable_objects.bindings]]
+name = "COMPANY"
+class_name = "Company"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Company"]

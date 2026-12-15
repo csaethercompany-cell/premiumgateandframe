@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Reports · Premium Gate &amp; Frame POS</title>
+<style>
+  :root {
+    --bg: #0A0A0A; --surface: #151618; --line: #26282B; --fg: #F2F2F3; --muted: #9A9DA3;
+    --silver: #A8A9AD; --hi: #E3E4E6; --good: #6FCF97; --bad: #F2994A; --warn: #F2C94C;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { position: sticky; top: 0; z-index: 2; background: rgba(10,10,10,.95); border-bottom: 1px solid var(--line); padding: 12px 20px; }
+  h1 { font-size: 18px; margin: 0 0 10px; letter-spacing: .02em; }
+  h1 small { color: var(--muted); font-weight: 400; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  select, input, button { font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+  input[type=date] { color-scheme: dark; }
+  button { cursor: pointer; }
+  button.primary { background: var(--hi); color: #0A0A0A; border-color: var(--hi); font-weight: 600; }
+  button:hover { border-color: var(--silver); }
+  .spacer { flex: 1; }
+  nav.tabs { display: flex; gap: 4px; margin-top: 12px; overflow-x: auto; }
+  nav.tabs button { border-radius: 8px 8px 0 0; border-bottom: 0; color: var(--muted); white-space: nowrap; }
+  nav.tabs button[aria-selected=true] { color: var(--fg); background: #202225; }
+  main { padding: 20px; max-width: 1200px; margin: 0 auto; }
+  .notice { border: 1px solid var(--line); background: var(--surface); padding: 10px 14px; border-radius: 10px; margin-bottom: 16px; color: var(--muted); }
+  .notice.sample { border-color: var(--warn); color: var(--warn); }
+  .notice b { color: var(--fg); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 18px; }
+  .tile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .tile .k { color: var(--muted); font-size: 13px; }
+  .tile .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .tile .s { color: var(--muted); font-size: 12px; }
+  h2 { font-size: 16px; margin: 22px 0 8px; }
+  .tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+  th { background: var(--surface); color: var(--muted); font-weight: 500; font-size: 13px; position: sticky; top: 0; }
+  td.n, th.n { text-align: right; }
+  tr.total td { font-weight: 600; border-top: 1px solid var(--silver); }
+  tr.sub td { color: var(--muted); }
+  .neg { color: var(--bad); }
+  .pos { color: var(--good); }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; border: 1px solid currentColor; }
+  .pill.out { color: var(--bad); } .pill.low { color: var(--warn); } .pill.soon { color: var(--silver); }
+  form.exp { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 16px; }
+  form.exp label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted); }
+  .row-actions { display: flex; gap: 8px; justify-content: flex-end; margin: 8px 0; }
+  .muted { color: var(--muted); }
+  .empty { padding: 30px; text-align: center; color: var(--muted); }
+  details.warn { margin-top: 18px; color: var(--muted); font-size: 13px; }
+  @media print {
+    :root { --bg: #fff; --surface: #f4f4f5; --line: #ddd; --fg: #000; --muted: #555; }
+    header { position: static; } .bar, nav.tabs, .row-actions, .notice:not(.sample) { display: none; }
+    section[hidden] { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Premium Gate &amp; Frame <small>· Reports</small></h1>
+  <div class="bar">
+    <label>Shop <select id="branch"></select></label>
+    <select id="preset" aria-label="Period">
+      <option value="today">Today</option>
+      <option value="week">This week</option>
+      <option value="month" selected>This month</option>
+      <option value="lastmonth">Last month</option>
+      <option value="quarter">This quarter</option>
+      <option value="year">This year</option>
+      <option value="custom">Custom dates</option>
+    </select>
+    <input type="date" id="from" aria-label="From"> <span class="muted">to</span> <input type="date" id="to" aria-label="To">
+    <span class="spacer"></span>
+    <button id="print">Print or save PDF</button>
+    <button id="export" class="primary">Export for accountant (Excel)</button>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="pnl" aria-selected="true">Profit and loss</button>
+    <button role="tab" data-tab="stock">Stock value</button>
+    <button role="tab" data-tab="reorder">Low stock and reorder</button>
+    <button role="tab" data-tab="products">Sales by product</button>
+    <button role="tab" data-tab="periods">Sales by period</button>
+    <button role="tab" data-tab="expenses">Expenses</button>
+  </nav>
+</header>
+<main>
+  <div id="source"></div>
+  <section id="tab-pnl"></section>
+  <section id="tab-stock" hidden></section>
+  <section id="tab-reorder" hidden></section>
+  <section id="tab-products" hidden></section>
+  <section id="tab-periods" hidden></section>
+  <section id="tab-expenses" hidden></section>
+  <details class="warn" id="warnings" hidden><summary></summary><ul></ul></details>
+</main>
+
+<script src="reports.js"></script>
+<script src="xlsx.js"></script>
+<script src="sample-data.js"></script>
+<!-- store.js comes from the POS stage. The page still works without it. -->
+<script src="store.js" onerror="void 0"></script>
+<script>
+(function () {
+  "use strict";
+  var R = window.PGFReports, STORE_KEY = "pgf-pos-v1";
+  var $ = function (id) { return document.getElementById(id); };
+  var data, usingSample = false;
+
+  /* ---------- data ---------- */
+  function loadData() {
+    try {
+      if (window.PGFStore && typeof window.PGFStore.load === "function") return window.PGFStore.load();
+      var raw = localStorage.getItem(STORE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { console.error(e); return null; }
+  }
+  function hasActivity(d) {
+    return d && ((d.sales || []).length || (d.purchases || []).length || (d.openingStock || []).length);
+  }
+
+  /* ---------- formatting ---------- */
+  var nf = new Intl.NumberFormat("en-KE", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+  var nf2 = new Intl.NumberFormat("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  function money(v, dp) { var s = (dp ? nf2 : nf).format(Math.abs(v)); return (v < 0 ? "-" : "") + "KES " + s; }
+  function pct(v) { return (v * 100).toFixed(1) + "%"; }
+  function qty(v) { return nf.format(v); }
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function prettyDate(d) { if (!d) return ""; var t = new Date(d.slice(0, 10) + "T00:00:00"); return t.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }); }
+
+  function table(cols, rows, foot) {
+    if (!rows.length) return '<div class="tablewrap"><div class="empty">Nothing in this period.</div></div>';
+    var h = "<tr>" + cols.map(function (c) { return '<th class="' + (c.n ? "n" : "") + '">' + esc(c.h) + "</th>"; }).join("") + "</tr>";
+    var line = function (r, cls) {
+      return '<tr class="' + (cls || "") + '">' + cols.map(function (c) {
+        var v = typeof c.k === "function" ? c.k(r) : r[c.k];
+        var html = c.f ? c.f(v, r) : esc(v);
+        var tone = c.tone && typeof v === "number" ? (v < 0 ? " neg" : "") : "";
+        return '<td class="' + (c.n ? "n" : "") + tone + '">' + html + "</td>";
+      }).join("") + "</tr>";
+    };
+    return '<div class="tablewrap"><table><thead>' + h + "</thead><tbody>" + rows.map(function (r) { return line(r, r._cls); }).join("") + (foot ? line(foot, "total") : "") + "</tbody></table></div>";
+  }
+  function tile(k, v, s) { return '<div class="tile"><div class="k">' + esc(k) + '</div><div class="v">' + v + '</div>' + (s ? '<div class="s">' + s + "</div>" : "") + "</div>"; }
+
+  function download(name, blob) {
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+  }
+  function csvButton(id) { return '<div class="row-actions"><button data-csv="' + id + '">Download CSV</button></div>'; }
+  var csvMakers = {};
+
+  /* ---------- period ---------- */
+  function todayStr() { var t = new Date(); t.setMinutes(t.getMinutes() - t.getTimezoneOffset()); return t.toISOString().slice(0, 10); }
+  function setPreset(p) {
+    var t = todayStr(), y = +t.slice(0, 4), m = +t.slice(5, 7), from = t, to = t;
+    var pad = function (n) { return String(n).padStart(2, "0"); };
+    var lastDay = function (yy, mm) { return new Date(Date.UTC(yy, mm, 0)).getUTCDate(); };
+    if (p === "week") { var d = new Date(t + "T00:00:00Z"); from = R.addDays(t, -((d.getUTCDay() + 6) % 7)); }
+    if (p === "month") from = t.slice(0, 8) + "01";
+    if (p === "lastmonth") { var ly = m === 1 ? y - 1 : y, lm = m === 1 ? 12 : m - 1; from = ly + "-" + pad(lm) + "-01"; to = ly + "-" + pad(lm) + "-" + lastDay(ly, lm); }
+    if (p === "quarter") from = y + "-" + pad(Math.floor((m - 1) / 3) * 3 + 1) + "-01";
+    if (p === "year") from = y + "-01-01";
+    if (p !== "custom") { $("from").value = from; $("to").value = to; }
+  }
+
+  function branchOpt() { var b = $("branch").value; return b ? { branch: b } : {}; }
+  function branchLabel() { return $("branch").value || "All shops"; }
+  function branches() {
+    var s = (data.settings && data.settings.branches) || [];
+    if (s.length) return s;
+    var seen = {};
+    ["sales", "purchases", "openingStock", "adjustments"].forEach(function (k) { (data[k] || []).forEach(function (x) { if (x.branch) seen[x.branch] = 1; }); });
+    return Object.keys(seen).sort();
+  }
+
+  /* ---------- reports ---------- */
+  function renderPnl(from, to) {
+    var p = R.profitAndLoss(data, from, to, branchOpt());
+    var pay = Object.keys(p.byPayment).sort().map(function (k) { return { method: { mpesa: "M-Pesa", cash: "Cash", card: "Card", credit: "Credit (on account)" }[k] || k, amount: p.byPayment[k] }; });
+    var lines = R.pnlRows(p).map(function (r) {
+      var bold = /^(Net sales|Gross profit|Net profit)/.test(r.line);
+      r._cls = bold ? "total" : r.line.indexOf("Expense:") === 0 ? "sub" : ""; return r;
+    });
+    csvMakers.pnl = function () { return R.toCSV(R.pnlRows(p), [["Line", "line"], ["Amount (KES)", "amount"]]); };
+    $("tab-pnl").innerHTML =
+      '<div class="tiles">' +
+      tile("Net sales", money(p.revenue), p.transactions + " sales" + (p.vat ? ", excl. VAT " + money(p.vat) : "")) +
+      tile("Cost of goods sold", money(p.cogs), "at weighted average cost") +
+      tile("Gross profit", '<span class="' + (p.grossProfit < 0 ? "neg" : "") + '">' + money(p.grossProfit) + "</span>", pct(p.grossMargin) + " margin") +
+      tile("Expenses", money(p.totalExpenses + p.stockLosses - p.stockGains), p.stockLosses ? "incl. " + money(p.stockLosses) + " stock losses" : "") +
+      tile("Net profit", '<span class="' + (p.netProfit < 0 ? "neg" : "pos") + '">' + money(p.netProfit) + "</span>", pct(p.netMargin) + " of sales") +
+      "</div>" +
+      "<h2>Statement, " + esc(prettyDate(from)) + " to " + esc(prettyDate(to)) + " · " + esc(branchLabel()) + "</h2>" + csvButton("pnl") +
+      table([{ h: "", k: "line" }, { h: "KES", k: "amount", n: 1, tone: 1, f: function (v) { return nf2.format(v); } }], lines) +
+      "<h2>Takings by payment method</h2>" +
+      table([{ h: "Method", k: "method" }, { h: "Amount incl. VAT", k: "amount", n: 1, f: function (v) { return money(v, 1); } }], pay,
+        pay.length ? { method: "Total", amount: p.salesInclVat } : null);
+    return p.warnings;
+  }
+
+  function renderStock(from, to) {
+    var v = R.stockValuation(data, to, branchOpt());
+    var rows = v.rows.filter(function (r) { return r.qty !== 0 || r.costValue; }).sort(function (a, b) { return b.costValue - a.costValue; });
+    rows.forEach(function (r) { r._cls = r.negative ? "neg" : ""; });
+    var cols = [
+      { h: "Code", k: "code" }, { h: "Product", k: function (r) { return r.name + (r.variant ? " " + r.variant : ""); } }, { h: "Category", k: "category" },
+      { h: "On hand", k: "qty", n: 1, f: qty }, { h: "Avg cost", k: "avgCost", n: 1, f: function (x) { return nf2.format(x); } },
+      { h: "Value at cost", k: "costValue", n: 1, f: function (x) { return nf.format(x); } },
+      { h: "Value at selling price", k: "retailValue", n: 1, f: function (x) { return nf.format(x); } }
+    ];
+    csvMakers.stock = function () { return R.toCSV(v.rows, [["Code", "code"], ["Product", "name"], ["Category", "category"], ["On hand", "qty"], ["Avg cost", "avgCost"], ["Value at cost", "costValue"], ["Selling price", "price"], ["Value at selling price", "retailValue"]]); };
+    $("tab-stock").innerHTML =
+      '<div class="tiles">' +
+      tile("Stock at cost", money(v.totalCost), "as at " + esc(prettyDate(to))) +
+      tile("Stock at selling price", money(v.totalRetail), "if all sold at list price") +
+      tile("Built-in profit", money(v.totalRetail - v.totalCost), v.totalRetail ? pct((v.totalRetail - v.totalCost) / v.totalRetail) + " of selling value" : "") +
+      tile("Product lines", nf.format(v.rows.filter(function (r) { return r.qty > 0; }).length), v.negativeLines ? '<span class="neg">' + v.negativeLines + " below zero, check counts</span>" : "in stock") +
+      "</div>" +
+      "<h2>By category</h2>" +
+      table([{ h: "Category", k: "category" }, { h: "Lines", k: "lines", n: 1 }, { h: "Units", k: "units", n: 1, f: qty }, { h: "Value at cost", k: "costValue", n: 1, f: function (x) { return nf.format(x); } }, { h: "Value at selling price", k: "retailValue", n: 1, f: function (x) { return nf.format(x); } }],
+        v.byCategory, { category: "Total", lines: v.rows.length, units: v.byCategory.reduce(function (s, c) { return s + c.units; }, 0), costValue: v.totalCost, retailValue: v.totalRetail }) +
+      "<h2>By product, highest value first</h2>" + csvButton("stock") + table(cols, rows);
+    return v.warnings;
+  }
+
+  function reorderTable(r) {
+    var pill = function (s) { return '<span class="pill ' + (s === "Out of stock" ? "out" : s === "Low" ? "low" : "soon") + '">' + esc(s) + "</span>"; };
+    var groups = {}, html = "";
+    r.rows.forEach(function (x) { (groups[x.supplier] = groups[x.supplier] || []).push(x); });
+    Object.keys(groups).forEach(function (s) {
+      var g = groups[s];
+      html += "<h2>" + esc(s) + ' <span class="muted">· order about ' + money(g.reduce(function (a, x) { return a + x.orderValue; }, 0)) + "</span></h2>" +
+        table([{ h: "Code", k: "code" }, { h: "Product", k: "name" }, { h: "Status", k: "status", f: pill }, { h: "On hand", k: "onHand", n: 1, f: qty }, { h: "Reorder at", k: "reorderLevel", n: 1 },
+          { h: "Sold, last " + r.lookbackDays + " days", k: "soldLastPeriod", n: 1, f: qty }, { h: "Days left", k: "daysLeft", n: 1, f: function (x) { return x == null ? "—" : x; } },
+          { h: "Suggested order", k: "suggestQty", n: 1, f: qty }, { h: "Est. cost", k: "orderValue", n: 1, f: function (x) { return nf.format(x); } }], g);
+    });
+    return html || '<div class="tablewrap"><div class="empty">Nothing needs reordering.</div></div>';
+  }
+  var reorderCols = [["Shop", "shop"], ["Supplier", "supplier"], ["Code", "code"], ["Product", "name"], ["Status", "status"], ["On hand", "onHand"], ["Reorder level", "reorderLevel"], ["Sold in lookback", "soldLastPeriod"], ["Days left", "daysLeft"], ["Suggested order", "suggestQty"], ["Unit cost", "unitCost"], ["Est. cost", "orderValue"]];
+  function reorderAll(to) {
+    // Each shop reorders for itself, so with "All shops" chosen show one list per shop.
+    var bs = $("branch").value ? [$("branch").value] : (branches().length ? branches() : [""]);
+    return bs.map(function (b) {
+      var r = R.reorderList(data, to, b ? { branch: b } : {});
+      r.rows.forEach(function (x) { x.shop = b || "All"; });
+      return { branch: b, r: r };
+    });
+  }
+  function renderReorder(from, to) {
+    var lists = reorderAll(to);
+    var all = [].concat.apply([], lists.map(function (l) { return l.r.rows; }));
+    csvMakers.reorder = function () { return R.toCSV(all, reorderCols); };
+    $("tab-reorder").innerHTML =
+      '<div class="tiles">' +
+      tile("Out of stock", nf.format(all.filter(function (x) { return x.status === "Out of stock"; }).length), "product lines") +
+      tile("Low", nf.format(all.filter(function (x) { return x.status === "Low"; }).length), "at or below reorder level") +
+      tile("Running out soon", nf.format(all.filter(function (x) { return x.status === "Running out soon"; }).length), "under 7 days of sales left") +
+      tile("Suggested orders", money(all.reduce(function (s, x) { return s + x.orderValue; }, 0)), "at current average cost") +
+      '</div><p class="muted">Stock as at ' + esc(prettyDate(to)) + ". Sales rate from the 30 days before that.</p>" + csvButton("reorder") +
+      lists.map(function (l) { return (lists.length > 1 ? '<h2 style="font-size:20px;margin-top:28px">' + esc(l.branch) + "</h2>" : "") + reorderTable(l.r); }).join("");
+    return [];
+  }
+
+  function renderProducts(from, to) {
+    var s = R.salesByProduct(data, from, to, branchOpt());
+    var pm = {}; (data.products || []).forEach(function (p) { pm[p.code] = p; });
+    s.rows.forEach(function (r) { var p = pm[r.code]; r.label = r.name + (p && p.variant ? " " + p.variant : ""); });
+    csvMakers.products = function () { return R.toCSV(s.rows, [["Code", "code"], ["Product", "label"], ["Category", "category"], ["Qty sold", "qty"], ["Net sales", "revenue"], ["Cost", "cost"], ["Gross profit", "profit"], ["Margin", "margin"], ["Share of sales", "share"]]); };
+    var top = s.rows[0];
+    $("tab-products").innerHTML =
+      '<div class="tiles">' +
+      tile("Net sales", money(s.totalRevenue), s.rows.length + " products sold") +
+      tile("Gross profit", money(s.totalProfit), s.totalRevenue ? pct(s.totalProfit / s.totalRevenue) + " margin" : "") +
+      (top ? tile("Best seller", esc(top.label), money(top.revenue) + ", " + pct(top.share) + " of sales") : "") +
+      "</div>" + csvButton("products") +
+      table([{ h: "Code", k: "code" }, { h: "Product", k: "label" }, { h: "Qty", k: "qty", n: 1, f: qty }, { h: "Net sales", k: "revenue", n: 1, f: function (x) { return nf.format(x); } },
+        { h: "Cost", k: "cost", n: 1, f: function (x) { return nf.format(x); } }, { h: "Gross profit", k: "profit", n: 1, tone: 1, f: function (x) { return nf.format(x); } },
+        { h: "Margin", k: "margin", n: 1, f: pct }, { h: "Share", k: "share", n: 1, f: pct }],
+        s.rows, s.rows.length ? { code: "", label: "Total", qty: s.rows.reduce(function (a, r) { return a + r.qty; }, 0), revenue: s.totalRevenue, cost: s.totalRevenue - s.totalProfit, profit: s.totalProfit, margin: s.totalRevenue ? s.totalProfit / s.totalRevenue : 0, share: 1 } : null);
+    return [];
+  }
+
+  var periodBy = "day";
+  function renderPeriods(from, to) {
+    var span = (new Date(to) - new Date(from)) / 864e5;
+    if (!renderPeriods.chosen) periodBy = span > 120 ? "month" : span > 31 ? "week" : "day";
+    var s = R.salesByPeriod(data, from, to, periodBy, branchOpt());
+    var label = function (k) { return periodBy === "month" ? new Date(k + "-01T00:00:00").toLocaleDateString("en-GB", { month: "long", year: "numeric" }) : periodBy === "week" ? "Week of " + prettyDate(k) : new Date(k + "T00:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }); };
+    s.rows.forEach(function (r) { r.label = label(r.period); });
+    csvMakers.periods = function () { return R.toCSV(s.rows, [["Period", "period"], ["Sales", "transactions"], ["Units", "units"], ["Net sales", "revenue"], ["Cost", "cost"], ["Gross profit", "profit"], ["Average sale", "avgSale"]]); };
+    var tot = s.rows.reduce(function (a, r) { a.transactions += r.transactions; a.units += r.units; a.revenue += r.revenue; a.cost += r.cost; a.profit += r.profit; return a; }, { label: "Total", transactions: 0, units: 0, revenue: 0, cost: 0, profit: 0 });
+    tot.avgSale = tot.transactions ? tot.revenue / tot.transactions : 0;
+    $("tab-periods").innerHTML =
+      '<div class="row-actions" style="justify-content:space-between"><span>Group by <select id="by"><option value="day">Day</option><option value="week">Week</option><option value="month">Month</option></select></span><button data-csv="periods">Download CSV</button></div>' +
+      table([{ h: "Period", k: "label" }, { h: "Sales", k: "transactions", n: 1 }, { h: "Units", k: "units", n: 1, f: qty }, { h: "Net sales", k: "revenue", n: 1, f: function (x) { return nf.format(x); } },
+        { h: "Cost", k: "cost", n: 1, f: function (x) { return nf.format(x); } }, { h: "Gross profit", k: "profit", n: 1, tone: 1, f: function (x) { return nf.format(x); } }, { h: "Average sale", k: "avgSale", n: 1, f: function (x) { return nf.format(x); } }],
+        s.rows, s.rows.length ? tot : null);
+    $("by").value = periodBy;
+    $("by").onchange = function () { periodBy = this.value; renderPeriods.chosen = true; renderPeriods(from, to); };
+    return [];
+  }
+
+  /* ---------- expenses ----------
+   * The till does not record running costs, so they are entered here and saved
+   * into the same POS data on this device (the "expenses" list). */
+  var EXP_CATS = ["Rent", "Salaries and wages", "Electricity", "Water", "Transport and delivery", "M-Pesa and bank charges", "Airtime and internet", "Repairs", "Licences and permits", "Security", "Cleaning", "Other"];
+  function saveExpenses(change) {
+    var raw = localStorage.getItem(STORE_KEY);
+    var d = raw ? JSON.parse(raw) : {};
+    d.expenses = change(d.expenses || []);
+    localStorage.setItem(STORE_KEY, JSON.stringify(d));
+    data.expenses = d.expenses;
+  }
+  function renderExpenses(from, to) {
+    var opt = branchOpt();
+    var rows = (data.expenses || []).filter(function (x) { var d = String(x.date).slice(0, 10); return d >= from && d <= to && (!opt.branch || x.branch === opt.branch); })
+      .sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+    csvMakers.expenses = function () { return R.toCSV(rows, [["Date", "date"], ["Shop", function (r) { return r.branch || "Shared"; }], ["Category", "category"], ["Amount", "amount"], ["Note", "note"]]); };
+    var total = rows.reduce(function (a, x) { return a + Number(x.amount); }, 0);
+    $("tab-expenses").innerHTML =
+      (usingSample ? '<p class="muted">Sample data is showing, so new expenses can\'t be saved.</p>' :
+      '<form class="exp" id="expForm">' +
+        '<label>Date<input type="date" name="date" required value="' + todayStr() + '"></label>' +
+        '<label>Shop<select name="branch"><option value="">Shared (both shops)</option>' + branches().map(function (b) { return "<option" + (b === opt.branch ? " selected" : "") + ">" + esc(b) + "</option>"; }).join("") + "</select></label>" +
+        '<label>Category<input name="category" list="expCats" required placeholder="Rent"></label><datalist id="expCats">' + EXP_CATS.map(function (c) { return '<option value="' + esc(c) + '">'; }).join("") + "</datalist>" +
+        '<label>Amount (KES)<input name="amount" type="number" min="1" step="any" required style="width:9em"></label>' +
+        '<label style="flex:1;min-width:12em">Note<input name="note" placeholder="Optional"></label>' +
+        '<button class="primary">Add expense</button></form>') +
+      '<div class="tiles">' + tile("Expenses in period", money(total), rows.length + " entries") + "</div>" + csvButton("expenses") +
+      table([{ h: "Date", k: "date", f: prettyDate }, { h: "Shop", k: function (r) { return r.branch || "Shared"; } }, { h: "Category", k: "category" }, { h: "Note", k: "note" },
+        { h: "Amount", k: "amount", n: 1, f: function (x) { return nf2.format(x); } },
+        { h: "", k: "id", f: function (id) { return usingSample || !id ? "" : '<button data-del-exp="' + esc(id) + '">Remove</button>'; } }],
+        rows, rows.length ? { date: "", category: "Total", amount: total } : null);
+    var f = $("expForm");
+    if (f) f.onsubmit = function (e) {
+      e.preventDefault();
+      var x = { id: "EXP-" + Date.now().toString(36), date: f.date.value, branch: f.branch.value || undefined, category: f.category.value.trim(), amount: Number(f.amount.value), note: f.note.value.trim(), createdAt: new Date().toISOString() };
+      if (!x.category || !(x.amount > 0)) return;
+      saveExpenses(function (list) { return list.concat([x]); });
+      render();
+    };
+    $("tab-expenses").querySelectorAll("button[data-del-exp]").forEach(function (b) {
+      b.onclick = function () {
+        if (!confirm("Remove this expense?")) return;
+        var id = b.dataset.delExp;
+        saveExpenses(function (list) { return list.filter(function (x) { return x.id !== id; }); });
+        render();
+      };
+    });
+    return [];
+  }
+
+  /* ---------- accountant workbook ---------- */
+  function exportWorkbook() {
+    var from = $("from").value, to = $("to").value, opt = branchOpt(), shop = branchLabel();
+    var p = R.profitAndLoss(data, from, to, opt);
+    var st = data.settings || {};
+    var head = [["Premium Gate & Frame"], ["Profit and loss, " + prettyDate(from) + " to " + prettyDate(to)], ["Shop: " + shop], usingSample ? ["SAMPLE DATA, NOT REAL FIGURES"] : [], []];
+    var sheets = [];
+    sheets.push({ name: "Profit and loss", widths: [38, 16], rows: head.concat([["Line", "KES"]], R.pnlRows(p).map(function (r) { return [r.line, r.amount]; }), [[], ["Takings by payment method", ""]],
+      Object.keys(p.byPayment).sort().map(function (k) { return [k, p.byPayment[k]]; })) });
+    var sp = R.salesByProduct(data, from, to, opt);
+    sheets.push({ name: "Sales by product", header: true, widths: [12, 30, 22, 8, 14, 14, 14, 8], rows: [["Code", "Product", "Category", "Qty", "Net sales", "Cost", "Gross profit", "Margin %"]].concat(sp.rows.map(function (r) { return [r.code, r.name, r.category, r.qty, r.revenue, r.cost, r.profit, Math.round(r.margin * 1000) / 10]; })) });
+    var sm = R.salesByPeriod(data, from, to, "month", opt);
+    sheets.push({ name: "Sales by month", header: true, widths: [10, 8, 8, 14, 14, 14], rows: [["Month", "Sales", "Units", "Net sales", "Cost", "Gross profit"]].concat(sm.rows.map(function (r) { return [r.period, r.transactions, r.units, r.revenue, r.cost, r.profit]; })) });
+    var sd = R.salesByPeriod(data, from, to, "day", opt);
+    sheets.push({ name: "Daily takings", header: true, widths: [12, 8, 14, 14, 14], rows: [["Date", "Sales", "Net sales", "Cost", "Gross profit"]].concat(sd.rows.map(function (r) { return [r.period, r.transactions, r.revenue, r.cost, r.profit]; })) });
+    var j = R.salesJournal(data, from, to, opt);
+    sheets.push({ name: "Sales journal", header: true, widths: [17, 11, 11, 11, 26, 6, 10, 10, 12, 10, 12, 12, 9], rows: [["Date", "Shop", "Receipt", "Code", "Product", "Qty", "Price", "Discount", "Net", "VAT", "Total", "Cost", "Paid by"]].concat(j.map(function (r) { return [r.date, r.branch, r.receipt, r.code, r.name, r.qty, r.price, r.discount, r.net, r.vat, r.total, r.cost, r.payment]; })) });
+    var v = R.stockValuation(data, to, opt);
+    sheets.push({ name: "Stock valuation", header: true, widths: [12, 30, 22, 9, 11, 14, 11, 14], rows: [["Code", "Product", "Category", "On hand", "Avg cost", "Value at cost", "Price", "Value at price"]].concat(v.rows.map(function (r) { return [r.code, r.name, r.category, r.qty, r.avgCost, r.costValue, r.price, r.retailValue]; }), [["", "Total", "", "", "", v.totalCost, "", v.totalRetail]]) });
+    var inR = function (x) { var d = String(x.date).slice(0, 10); return d >= from && d <= to && (!opt.branch || x.branch === opt.branch); };
+    sheets.push({ name: "Purchases", header: true, widths: [11, 10, 10, 24, 11, 12, 8, 10, 12], rows: [["Date", "GRN", "PO", "Supplier", "Shop", "Code", "Qty", "Unit cost", "Line total"]].concat([].concat.apply([], (data.purchases || []).filter(inR).map(function (pu) { return (pu.items || []).map(function (it) { return [pu.date, pu.id, pu.poId || "", pu.supplier, pu.branch || "", it.code, it.qty, it.unitCost, Math.round(it.qty * it.unitCost * 100) / 100]; }); }))) });
+    sheets.push({ name: "Expenses", header: true, widths: [11, 12, 18, 12, 30], rows: [["Date", "Shop", "Category", "Amount", "Note"]].concat((data.expenses || []).filter(function (x) { var d = String(x.date).slice(0, 10); return d >= from && d <= to && (!opt.branch || x.branch === opt.branch); }).map(function (x) { return [x.date, x.branch || "Shared", x.category, Number(x.amount), x.note || ""]; })) });
+    var L = R.buildLedger(data, to, opt.branch);
+    sheets.push({ name: "Stock adjustments", header: true, widths: [11, 11, 12, 8, 11, 12, 24], rows: [["Date", "Shop", "Code", "Qty", "Unit cost", "Value", "Reason"]].concat(L.events.filter(function (e) { return e.kind === "adj" && String(e.date).slice(0, 10) >= from; }).map(function (e) { return [e.date, e.branch || "", e.code, e.qty, Math.round(e.unitCost * 100) / 100, Math.round(e.value * 100) / 100, e.reason]; })) });
+    sheets.push({ name: "Notes", widths: [100], rows: [
+      ["How these figures are worked out"], [],
+      ["Generated " + new Date().toLocaleString("en-GB") + " from the PGF POS" + (usingSample ? " using SAMPLE data, not real figures." : ".")],
+      ["Period " + from + " to " + to + ", shop: " + shop + ". Amounts in KES."],
+      ["Cost of goods sold uses weighted average cost. Each delivery re-averages the cost of stock on hand; each sale is costed at the average when it was made."],
+      ["Each shop keeps its own average cost. Transfers between shops are recorded as stock adjustments."],
+      [st.vatRegistered ? "VAT at " + Math.round((st.vatRate == null ? 0.16 : st.vatRate) * 100) + "% is taken out of net sales (prices " + (st.pricesIncludeVat === false ? "exclude" : "include") + " VAT)." : "Not set up as VAT registered, so no VAT is separated out of sales."],
+      ["Credit sales are counted as sales on the day they are made."],
+      ["Stock losses are negative stock adjustments (damage, count differences) valued at average cost."],
+      ["Expenses with no shop are shared costs and appear only in the all-shops view."],
+      ["Stock valuation is as at " + to + "."]
+    ] });
+    var bytes = PGFXlsx.makeXlsx(sheets);
+    download("PGF-accounts-" + (opt.branch || "all-shops").replace(/\W+/g, "-") + "-" + from + "-to-" + to + (usingSample ? "-SAMPLE" : "") + ".xlsx", new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+  }
+
+  /* ---------- wiring ---------- */
+  var renderers = { pnl: renderPnl, stock: renderStock, reorder: renderReorder, products: renderProducts, periods: renderPeriods, expenses: renderExpenses };
+  var current = "pnl";
+  function render() {
+    var from = $("from").value, to = $("to").value;
+    if (!from || !to) return;
+    if (from > to) { var t = from; from = to; to = t; $("from").value = from; $("to").value = to; }
+    var warnings = renderers[current](from, to) || [];
+    var w = $("warnings");
+    w.hidden = !warnings.length;
+    if (warnings.length) {
+      w.querySelector("summary").textContent = warnings.length + " things to check in the stock records";
+      w.querySelector("ul").innerHTML = warnings.slice(0, 50).map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("");
+    }
+  }
+  function showSource() {
+    $("source").innerHTML = usingSample
+      ? '<div class="notice sample"><b>Sample data.</b> No sales are recorded on this device yet, so these reports use made-up figures to show how they work. Nothing is saved. <button id="clearSample">Hide sample</button></div>'
+      : '<div class="notice">Reading POS data saved on this device: <b>' + (data.sales || []).length + "</b> sales, <b>" + (data.products || []).length + "</b> products.</div>";
+    var c = $("clearSample"); if (c) c.onclick = function () { location.reload(); };
+  }
+
+  function init() {
+    data = loadData();
+    if (!hasActivity(data)) {
+      $("source").innerHTML = '<div class="notice"><b>No sales recorded on this device yet.</b> Once the till is in use these reports fill in by themselves. <button id="sample" class="primary">Show with sample data</button></div>';
+      $("sample").onclick = function () { data = PGFSample.make(todayStr()); usingSample = true; start(); };
+      document.querySelector("header .bar").style.visibility = "hidden";
+      return;
+    }
+    start();
+  }
+  function start() {
+    document.querySelector("header .bar").style.visibility = "";
+    showSource();
+    $("branch").innerHTML = '<option value="">All shops</option>' + branches().map(function (b) { return "<option>" + esc(b) + "</option>"; }).join("");
+    setPreset($("preset").value);
+    render();
+  }
+
+  $("preset").onchange = function () { setPreset(this.value); render(); };
+  $("from").onchange = $("to").onchange = function () { $("preset").value = "custom"; render(); };
+  $("branch").onchange = render;
+  $("print").onclick = function () { window.print(); };
+  $("export").onclick = exportWorkbook;
+  document.querySelector("nav.tabs").onclick = function (e) {
+    var b = e.target.closest("button[data-tab]"); if (!b) return;
+    current = b.dataset.tab;
+    document.querySelectorAll("nav.tabs button").forEach(function (x) { x.setAttribute("aria-selected", x === b); });
+    Object.keys(renderers).forEach(function (k) { $("tab-" + k).hidden = k !== current; });
+    render();
+  };
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-csv]"); if (!b || !csvMakers[b.dataset.csv]) return;
+    download("PGF-" + b.dataset.csv + "-" + branchLabel().replace(/\W+/g, "-") + "-" + $("from").value + "-to-" + $("to").value + (usingSample ? "-SAMPLE" : "") + ".csv",
+      new Blob(["﻿" + csvMakers[b.dataset.csv]()], { type: "text/csv;charset=utf-8" }));
+  });
+  window.addEventListener("storage", function (e) { if (e.key === STORE_KEY && !usingSample) init(); });
+  init();
+})();
+</script>
+</body>
+</html>

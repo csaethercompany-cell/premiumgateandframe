@@ -1,0 +1,19 @@
+'use strict';
+/* Gives the screens exactly three things: call the business rules, print, and use files.
+ * Nothing else from the computer is reachable from the screens. */
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('adaptable', {
+  call: (method, args) => ipcRenderer.invoke('api', method, args),
+  print: (html, opts) => ipcRenderer.invoke('print', html, opts),
+  printers: () => ipcRenderer.invoke('printers'),
+  backupNow: () => ipcRenderer.invoke('backup'),
+  restorePick: () => ipcRenderer.invoke('restore-pick'),
+  restoreApply: () => ipcRenderer.invoke('restore-apply'),
+  openFile: kind => ipcRenderer.invoke('open-file', kind),
+  saveFile: (name, base64) => ipcRenderer.invoke('save-file', name, base64),
+  phone: action => ipcRenderer.invoke('phone', action),
+  anywhere: (action, arg) => ipcRenderer.invoke('anywhere', action, arg),
+  hq: (action, arg) => ipcRenderer.invoke('hq', action, arg),
+  isDesktop: true
+});

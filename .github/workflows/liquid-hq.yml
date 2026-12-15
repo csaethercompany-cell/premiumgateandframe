@@ -1,0 +1,75 @@
+# Liquid HQ relay on Cloudflare (free plan).
+# Pull requests that change hq/ check that it builds. A push that changes hq/ (or "Run workflow", or
+# "Re-run all jobs" on an earlier run) puts it online, but only once the owner has added these three
+# repository secrets himself; until then the deploy job stops with a note and changes nothing:
+#   CLOUDFLARE_API_TOKEN   (Cloudflare: My Profile, API Tokens, template "Edit Cloudflare Workers")
+#   CLOUDFLARE_ACCOUNT_ID  (Cloudflare: Workers & Pages, Account details)
+#   HQ_SETUP_KEY           (a long password he makes up; Liquid asks for it once, in Settings, HQ)
+name: Liquid HQ relay
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - claude/project-thread-bwhnyg
+    paths:
+      - 'hq/**'
+      - '.github/workflows/liquid-hq.yml'
+  pull_request:
+    paths:
+      - 'hq/**'
+      - '.github/workflows/liquid-hq.yml'
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hq
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npx --yes wrangler@4 deploy --dry-run --outdir dist
+  deploy:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hq
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      HQ_SETUP_KEY: ${{ secrets.HQ_SETUP_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check the three secrets are there
+        id: secrets
+        run: |
+          missing=""
+          [ -z "$CLOUDFLARE_API_TOKEN" ] && missing="$missing CLOUDFLARE_API_TOKEN"
+          [ -z "$CLOUDFLARE_ACCOUNT_ID" ] && missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          [ -z "$HQ_SETUP_KEY" ] && missing="$missing HQ_SETUP_KEY"
+          if [ -n "$missing" ]; then
+            echo "::notice::Liquid HQ is not online yet. Add these repository secrets (Settings, Secrets and variables, Actions), then re-run this job:$missing"
+            echo "ready=no" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ ${#HQ_SETUP_KEY} -lt 16 ]; then echo "::error::HQ_SETUP_KEY must be at least 16 characters."; exit 1; fi
+          echo "ready=yes" >> "$GITHUB_OUTPUT"
+      - name: Put Liquid HQ online
+        if: steps.secrets.outputs.ready == 'yes'
+        run: npx --yes wrangler@4 deploy 2>&1 | tee deploy.log
+      - name: Set the setup key
+        if: steps.secrets.outputs.ready == 'yes'
+        run: printf '%s' "$HQ_SETUP_KEY" | npx --yes wrangler@4 secret put HQ_SETUP_KEY
+      - name: Show the HQ address
+        if: steps.secrets.outputs.ready == 'yes'
+        run: |
+          url=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' deploy.log | head -1)
+          echo "Liquid HQ address: $url"
+          echo "### Liquid HQ is online at $url" >> "$GITHUB_STEP_SUMMARY"
+          echo "Type this address and your setup key in Liquid on the computer: Settings, HQ, Start HQ." >> "$GITHUB_STEP_SUMMARY"
