@@ -36,7 +36,8 @@ function vatInclusive(amountCents, ratePct) {
 }
 
 function format(cents, currency) {
-  const v = (cents / 100).toLocaleString('en-KE', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  // Cents, when there are any, always print as two digits (KSh 410.50).
+  const v = (cents / 100).toLocaleString('en-KE', { minimumFractionDigits: Math.round(cents) % 100 ? 2 : 0, maximumFractionDigits: 2 });
   return (currency || 'KSh') + ' ' + v;
 }
 

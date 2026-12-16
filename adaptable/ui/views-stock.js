@@ -284,7 +284,7 @@
   /* ================= DELIVERIES (purchase orders and goods received) ================= */
   function purTabs() {
     const t = (k, label) => '<button data-pt="' + k + '" class="' + (purTab === k ? 'on' : '') + '">' + label + '</button>';
-    return '<div class="tabs" id="ptabs" style="margin-bottom:14px">' + t('orders', 'Orders and deliveries') + t('toorder', 'What to order') + t('owed', 'Owed to suppliers') + '</div>';
+    return '<div class="tabs" id="ptabs" style="margin-bottom:14px">' + t('orders', 'Orders') + t('received', 'Deliveries received') + t('toorder', 'What to order') + t('owed', 'Owed to suppliers') + '</div>';
   }
 
   /* What to order: from what this branch really sold and used, what it has and what is already on order.
@@ -354,6 +354,70 @@
   }
   function wirePurTabs() { A.$$('#ptabs [data-pt]').forEach(b => b.onclick = () => { purTab = b.dataset.pt; A.go('purchases'); }); }
 
+  /* Every delivery received (with or without an order), what is left on the shelf from each line, and sending
+   * goods back to the supplier from the delivery they came in on. */
+  let recvQ = '';
+  async function received(el) {
+    const list = await A.call('listReceipts', { q: recvQ.trim() || undefined });
+    const admin = A.isApprover(A.state.user);
+    el.innerHTML = purTabs() + '<div class="row" style="margin-bottom:14px"><div class="search grow">' + A.icon('search') + '<input id="rq" type="search" placeholder="Search by delivery number, supplier or invoice number" value="' + A.esc(recvQ) + '"></div></div>' +
+      '<div class="card" style="padding:6px 8px"><table class="t"><tr><th>Delivery</th><th>Date</th><th>Supplier</th><th>Branch</th><th>Invoice</th><th class="num">Value</th><th>Paid</th><th class="num">Sent back</th><th></th></tr>' +
+      (list.map(d => '<tr class="click" data-rv="' + d.id + '"><td><b>' + A.esc(d.number) + '</b></td><td>' + A.date(d.at) + '</td><td>' + A.esc(d.supplier || '') + '</td><td>' + A.esc(d.branch) + '</td>' +
+        '<td class="small">' + A.esc(d.invoiceNo || '') + '</td><td class="num">' + A.money(d.totalCents || 0) + '</td><td>' + (d.onCredit ? '<span class="pill low">On credit</span>' : '<span class="pill ok">Paid</span>') + '</td>' +
+        '<td class="num">' + (d.sentBackCents ? A.money(d.sentBackCents) : '') + '</td>' +
+        '<td class="right">' + (admin && d.supplier && d.lines.some(l => l.left > 0) ? '<button class="btn small" data-back="' + d.id + '" data-tip="Send some of these goods back to ' + A.esc(d.supplier) + ' (damaged, wrong size, not ordered).">Send back</button>' : '') + '</td></tr>').join('') ||
+        '<tr><td colspan="9" class="empty">' + (recvQ ? 'No delivery matches “' + A.esc(recvQ) + '”.' : 'No deliveries yet. Use Orders > Receive a delivery.') + '</td></tr>') + '</table></div>';
+    wirePurTabs();
+    const q = A.$('#rq'); let t = 0;
+    q.oninput = () => { clearTimeout(t); t = setTimeout(async () => { recvQ = q.value; await received(el); const n = A.$('#rq'); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 250); };
+    A.$$('[data-rv]', el).forEach(r => r.onclick = e => { if (e.target.closest('[data-back]')) return; showDelivery(list.find(d => d.id === r.dataset.rv)); });
+    A.$$('[data-back]', el).forEach(b => b.onclick = () => sendBack(list.find(d => d.id === b.dataset.back), () => received(el)));
+  }
+  const SETTLE_HOW = { cash: 'cash', mpesa: 'M-Pesa', bank: 'bank', cheque: 'cheque' };
+  function showDelivery(d) {
+    if (!d) return;
+    const m = A.modal('<div class="mh"><h2>Delivery ' + A.esc(d.number) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="muted" style="margin-top:0">' + A.esc([d.supplier, d.branch, A.date(d.at), d.user ? 'received by ' + d.user : '', d.invoiceNo ? 'invoice ' + d.invoiceNo : ''].filter(Boolean).join(' · ')) + '</p>' +
+      '<table class="t"><tr><th>Product</th><th class="num">Buying price</th><th class="num">Received</th><th class="num">Sent back</th><th class="num">Still here</th></tr>' +
+      d.lines.map(l => '<tr><td><b>' + A.esc(l.name) + '</b> <span class="small muted">' + A.esc(l.code) + '</span></td><td class="num">' + A.money(l.unitCostCents) + '</td><td class="num">' + A.qty(l.received) + ' ' + A.esc(l.unit) + '</td>' +
+        '<td class="num">' + (l.sentBack ? A.qty(l.sentBack) : '') + '</td><td class="num">' + A.qty(l.left) + '</td></tr>').join('') + '</table>' +
+      (d.returns.length ? '<h3 style="margin:16px 0 6px">Sent back</h3><table class="t">' + d.returns.map(r => '<tr><td><b>' + A.esc(r.number) + '</b></td><td>' + A.date(r.at) + '</td><td>' + A.esc(r.reason) + '</td><td class="small">' +
+        (r.settle === 'credit' ? 'Taken off the bill' : 'Paid back by ' + (SETTLE_HOW[r.method] || r.method) + (r.ref ? ' ' + A.esc(r.ref) : '')) + (r.user ? ' · ' + A.esc(r.user) : '') + '</td><td class="num">' + A.money(r.totalCents) + '</td></tr>').join('') + '</table>' : '') +
+      '<p class="small muted" style="margin-bottom:0">"Still here" counts only what is still at ' + A.esc(d.branch) + ' from this delivery; goods already sold, moved or sent back are not counted.</p>', { wide: true });
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+  }
+  function sendBack(d, done) {
+    if (!d) return;
+    const lines = d.lines.filter(l => l.left > 0), qty = {};
+    let settle = 'credit', method = 'mpesa';
+    const m = A.modal('<div class="mh"><h2>Send goods back to ' + A.esc(d.supplier) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="muted" style="margin-top:0">From delivery <b>' + A.esc(d.number) + '</b> at ' + A.esc(d.branch) + ', ' + A.date(d.at) + '. The goods leave at the price you bought them for, so your stock value and profit stay exact.</p>' +
+      '<table class="t"><tr><th>Product</th><th class="num">Buying price</th><th class="num">Still here</th><th class="num">Send back</th></tr>' +
+      lines.map(l => '<tr><td><b>' + A.esc(l.name) + '</b></td><td class="num">' + A.money(l.unitCostCents) + '</td><td class="num">' + A.qty(l.left) + ' ' + A.esc(l.unit) + '</td>' +
+        '<td class="num"><input data-bq="' + A.esc(l.batchId) + '" inputmode="decimal" style="width:90px;text-align:right" placeholder="0"></td></tr>').join('') + '</table>' +
+      '<label class="field" style="margin-top:12px"><span>Why are they going back?</span><input id="sb-why" type="text" placeholder="For example: damaged, wrong size, not what was ordered"></label>' +
+      (d.onCredit ? '<p class="small" style="margin:4px 0 0">This delivery was taken on credit, so the value comes off what you owe ' + A.esc(d.supplier) + '.</p>'
+        : '<div class="field"><span>How does ' + A.esc(d.supplier) + ' settle it?</span><div class="seg" id="sb-settle"><button data-v="credit" class="on">Keep it as credit with them</button><button data-v="refund">They pay the money back</button></div></div>' +
+          '<div class="cols-2 hidden" id="sb-refund"><label class="field"><span>Paid back by</span><select id="sb-method">' + Object.keys(SETTLE_HOW).map(k => '<option value="' + k + '"' + (k === method ? ' selected' : '') + '>' + SETTLE_HOW[k].replace(/^./, c => c.toUpperCase()) + '</option>').join('') + '</select></label>' +
+          '<label class="field"><span>M-Pesa code or reference (optional)</span><input id="sb-ref" type="text"></label></div>') +
+      '<div class="row end" style="margin-top:14px"><span class="grow small" id="sb-total"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sb-go" disabled>Send back</button></div>', { wide: true });
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    const total = () => {
+      let c = 0, bad = '';
+      lines.forEach(l => { const q = A.num(qty[l.batchId] || 0); if (q > l.left + 0.0005) bad = 'Only ' + A.qty(l.left) + ' ' + l.unit + ' of ' + l.name + ' is still here.'; if (q > 0) c += Math.round(l.unitCostCents * q); });
+      A.$('#sb-total').innerHTML = bad ? '<span class="bad">' + A.esc(bad) + '</span>' : c ? 'Value going back: <b>' + A.money(c) + '</b>' : '';
+      A.$('#sb-go').disabled = !c || !!bad;
+    };
+    A.$$('[data-bq]', m).forEach(i => i.oninput = () => { qty[i.dataset.bq] = i.value; total(); });
+    const seg = A.$('#sb-settle');
+    if (seg) A.$$('button', seg).forEach(b => b.onclick = () => { settle = b.dataset.v; A.$$('button', seg).forEach(x => x.classList.toggle('on', x === b)); A.$('#sb-refund').classList.toggle('hidden', settle !== 'refund'); });
+    A.$('#sb-go').onclick = async () => {
+      const r = await A.try('returnToSupplier', { receiptId: d.id, reason: A.$('#sb-why').value, settle, method: A.$('#sb-method') ? A.$('#sb-method').value : undefined, ref: A.$('#sb-ref') ? A.$('#sb-ref').value : undefined,
+        lines: lines.map(l => ({ batchId: l.batchId, qty: A.num(qty[l.batchId] || 0) })).filter(l => l.qty > 0) });
+      if (r) { A.closeModal(); A.toast(r.number + ': ' + A.money(r.totalCents) + ' sent back to ' + d.supplier + (r.settle === 'credit' ? ', taken off the bill.' : ', paid back.'), 'ok'); if (done) done(); }
+    };
+  }
+
   /* What the business owes each supplier for deliveries taken on credit, and paying them. */
   async function owedToSuppliers(el) {
     const list = await A.call('supplierBalances');
@@ -413,6 +477,7 @@
   A.views.purchases = async function (el) {
     if (purTab === 'owed') return owedToSuppliers(el);
     if (purTab === 'toorder') return whatToOrder(el);
+    if (purTab === 'received') return received(el);
     const [pos, products, suppliers] = [await A.call('listPOs'), await A.call('listProducts', {}), await A.call('listSuppliers')];
     const ST = { open: ['info', 'Waiting'], partial: ['low', 'Part delivered'], received: ['ok', 'Delivered'], cancelled: ['', 'Cancelled'] };
     el.innerHTML = purTabs() + '<div class="row" style="margin-bottom:14px"><p class="muted grow" style="margin:0">Every delivery becomes its own batch with its date and buying price, so profit is always worked out from what you really paid.</p>' +

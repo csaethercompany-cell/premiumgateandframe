@@ -11,7 +11,7 @@
  *    the cloud sync arrives in Phase 2. Human numbers (receipt numbers) are separate.
  *  - Money is whole cents. Quantities are REAL rounded to 3 decimals.
  */
-const SCHEMA_VERSION = 14;
+const SCHEMA_VERSION = 15;
 
 const SCHEMA = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -405,7 +405,33 @@ ALTER TABLE customer_payments ADD COLUMN note TEXT;
 CREATE TRIGGER guard_customer_payment_edit BEFORE UPDATE ON customer_payments BEGIN SELECT RAISE(ABORT, 'Refused: a customer payment can never be changed'); END;
 CREATE TRIGGER guard_customer_payment_delete BEFORE DELETE ON customer_payments BEGIN SELECT RAISE(ABORT, 'Refused: a customer payment can never be deleted'); END;
 `;
-const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 9: V9, 10: V10, 11: V11, 12: V12, 13: V13, 14: V14 };
+/* V15: goods sent back to a supplier. They leave from the very batches of the delivery they came in on, at that
+ * delivery's buying price, so stock value drops by exactly what the goods cost. The supplier either takes it off what
+ * the business owes (credit) or pays the money back (refund). Nothing here is ever changed or deleted. */
+function V15(db) {
+  widenCheck(db, 'movements', "'return','job_out','job_back')", "'return','job_out','job_back','supplier_return')");
+  db.sql.exec(`
+CREATE TABLE supplier_returns (
+  id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, at TEXT NOT NULL,
+  receipt_id TEXT NOT NULL REFERENCES receipts(id), supplier TEXT NOT NULL, branch_id TEXT NOT NULL REFERENCES branches(id),
+  user_id TEXT, reason TEXT NOT NULL, settle TEXT NOT NULL CHECK (settle IN ('credit','refund')),
+  method TEXT CHECK (method IS NULL OR method IN ('cash','mpesa','bank','cheque')), ref TEXT,
+  total_cents INTEGER NOT NULL CHECK (total_cents >= 0)
+);
+CREATE INDEX supplier_returns_receipt ON supplier_returns(receipt_id);
+CREATE TABLE supplier_return_lines (
+  return_id TEXT NOT NULL REFERENCES supplier_returns(id), line_no INTEGER NOT NULL,
+  product_code TEXT NOT NULL REFERENCES products(code), batch_id TEXT NOT NULL REFERENCES batches(id),
+  qty REAL NOT NULL CHECK (qty > 0), unit_cost_cents INTEGER NOT NULL, total_cents INTEGER NOT NULL,
+  PRIMARY KEY (return_id, line_no)
+);
+CREATE TRIGGER guard_supplier_return_edit BEFORE UPDATE ON supplier_returns BEGIN SELECT RAISE(ABORT, 'Refused: goods sent back to a supplier can never be changed'); END;
+CREATE TRIGGER guard_supplier_return_delete BEFORE DELETE ON supplier_returns BEGIN SELECT RAISE(ABORT, 'Refused: goods sent back to a supplier can never be deleted'); END;
+CREATE TRIGGER guard_supplier_return_line_edit BEFORE UPDATE ON supplier_return_lines BEGIN SELECT RAISE(ABORT, 'Refused: a line sent back to a supplier can never be changed'); END;
+CREATE TRIGGER guard_supplier_return_line_delete BEFORE DELETE ON supplier_return_lines BEGIN SELECT RAISE(ABORT, 'Refused: a line sent back to a supplier can never be deleted'); END;
+`);
+}
+const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 9: V9, 10: V10, 11: V11, 12: V12, 13: V13, 14: V14, 15: V15 };
 
 /* Runs after every open: (re)creates the triggers that record changes for the cloud. */
 function prepare(db) { require('./sync').installTriggers(db); }

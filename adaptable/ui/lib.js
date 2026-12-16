@@ -16,7 +16,8 @@
   };
 
   A.esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  A.money = (cents, cur) => (cur || 'KSh') + ' ' + (Math.round(cents) / 100).toLocaleString('en-KE', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  // Whole shillings print without cents; anything with cents always prints both digits (KSh 410.50, never 410.5).
+  A.money = (cents, cur) => { const c = Math.round(cents); return (cur || 'KSh') + ' ' + (c / 100).toLocaleString('en-KE', { minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2 }); };
   /* A product's size or colour (its variant) apart from the rest of its name: "V Groove Gate Rollers 30mm" with
      variant "30mm" gives base "V Groove Gate Rollers". joined = the name ends with the size, so the till can show the
      sizes of one item together and the product form can edit name and size apart, then put them back together. */

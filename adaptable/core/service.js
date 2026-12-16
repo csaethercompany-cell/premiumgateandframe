@@ -611,23 +611,28 @@ function createService(db, opts) {
   function supplierLedger(name) {
     const credit = db.all('SELECT id, number, at, due_on, total_cents, branch_id FROM receipts WHERE on_credit=1 AND lower(supplier)=lower(?) ORDER BY at, number', [name]);
     const paid = db.all('SELECT id, number, at, method, ref, amount_cents, note FROM supplier_payments WHERE lower(supplier)=lower(?) ORDER BY at, number', [name]);
-    return { credit, paid };
+    // Goods sent back and taken off the bill: the supplier is owed that much less.
+    const back = db.all(`SELECT sr.id, sr.number, sr.at, sr.total_cents, r.number AS grn FROM supplier_returns sr JOIN receipts r ON r.id=sr.receipt_id
+      WHERE sr.settle='credit' AND lower(sr.supplier)=lower(?) ORDER BY sr.at, sr.number`, [name]);
+    return { credit, paid, back };
   }
   function supplierOwed(name) {
-    const r = db.get('SELECT COALESCE((SELECT SUM(total_cents) FROM receipts WHERE on_credit=1 AND lower(supplier)=lower(?)),0) - COALESCE((SELECT SUM(amount_cents) FROM supplier_payments WHERE lower(supplier)=lower(?)),0) AS owed', [name, name]);
+    const r = db.get(`SELECT COALESCE((SELECT SUM(total_cents) FROM receipts WHERE on_credit=1 AND lower(supplier)=lower(?)),0) - COALESCE((SELECT SUM(amount_cents) FROM supplier_payments WHERE lower(supplier)=lower(?)),0)
+      - COALESCE((SELECT SUM(total_cents) FROM supplier_returns WHERE settle='credit' AND lower(supplier)=lower(?)),0) AS owed`, [name, name, name]);
     return r.owed;
   }
   function supplierBalances() {
-    const names = db.all("SELECT supplier AS name FROM receipts WHERE on_credit=1 AND supplier IS NOT NULL UNION SELECT supplier FROM supplier_payments").map(r => r.name);
+    const names = db.all("SELECT supplier AS name FROM receipts WHERE on_credit=1 AND supplier IS NOT NULL UNION SELECT supplier FROM supplier_payments UNION SELECT supplier FROM supplier_returns WHERE settle='credit'").map(r => r.name);
     const seen = {};
     const out = [];
     names.forEach(n => {
       const k = n.toLowerCase(); if (seen[k]) return; seen[k] = true;
-      const { credit, paid } = supplierLedger(n);
-      // Payments settle the oldest deliveries first; the first one not fully covered is the oldest still owed.
-      let left = paid.reduce((t, p) => t + p.amount_cents, 0), oldest = null;
+      const { credit, paid, back } = supplierLedger(n);
+      // Payments (and goods sent back on credit) settle the oldest deliveries first; the first one not fully covered is the oldest still owed.
+      const settled = paid.reduce((t, p) => t + p.amount_cents, 0) + back.reduce((t, b) => t + b.total_cents, 0);
+      let left = settled, oldest = null;
       for (const c of credit) { if (left >= c.total_cents) { left -= c.total_cents; continue; } oldest = c; break; }
-      const owed = credit.reduce((t, c) => t + c.total_cents, 0) - paid.reduce((t, p) => t + p.amount_cents, 0);
+      const owed = credit.reduce((t, c) => t + c.total_cents, 0) - settled;
       const t = today();
       out.push({ name: n, owedCents: owed, deliveries: credit.length, oldestAt: oldest ? oldest.at : null, oldestNumber: oldest ? oldest.number : null,
         dueOn: oldest ? oldest.due_on : null, overdue: !!(oldest && oldest.due_on && oldest.due_on < t), lastPaidAt: paid.length ? paid[paid.length - 1].at : null });
@@ -637,10 +642,11 @@ function createService(db, opts) {
   function supplierStatement(name) {
     const n = clean(name, 80);
     if (!n) fail('Choose a supplier.');
-    const { credit, paid } = supplierLedger(n);
-    const rows = credit.map(c => ({ at: c.at, what: 'Delivery ' + c.number + ' on credit' + (c.due_on ? ', due ' + c.due_on : ''), cents: c.total_cents }))
+    const { credit, paid, back } = supplierLedger(n);
+    const rows = back.map(b => ({ at: b.at, what: 'Goods sent back ' + b.number + ' (from delivery ' + b.grn + '), taken off the bill', cents: -b.total_cents })).concat(credit.map(c => ({ at: c.at, what: 'Delivery ' + c.number + ' on credit' + (c.due_on ? ', due ' + c.due_on : ''), cents: c.total_cents }))
       .concat(paid.map(p => ({ at: p.at, what: 'Paid ' + p.number + ' by ' + ({ cash: 'cash', mpesa: 'M-Pesa', bank: 'bank', cheque: 'cheque' }[p.method] || p.method) + (p.ref ? ' ' + p.ref : '') + (p.note ? ' (' + p.note + ')' : ''), cents: -p.amount_cents })))
-      .sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+      .sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+    rows.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
     let bal = 0;
     rows.forEach(r => { bal += r.cents; r.balanceCents = bal; });
     return { name: n, owedCents: bal, rows };
@@ -740,7 +746,7 @@ function createService(db, opts) {
 
   /* ---------- the full story of one product: every movement, who, when, before and after ---------- */
   const KIND_NAME = { opening: 'Opening stock', receive: 'Delivery received', sale: 'Sold', void: 'Sale voided, stock back', adjust: 'Stock count', transfer_out: 'Sent to another branch',
-    transfer_in: 'Received from another branch', transfer_return: 'Missing transfer stock put back', import: 'Imported', return: 'Returned by customer', job_out: 'Sent to a job', job_back: 'Brought back from a job' };
+    transfer_in: 'Received from another branch', transfer_return: 'Missing transfer stock put back', import: 'Imported', return: 'Returned by customer', job_out: 'Sent to a job', job_back: 'Brought back from a job', supplier_return: 'Sent back to supplier' };
   function productHistory(code, opts) {
     const p = productRow(code);
     const o = opts || {};
@@ -778,6 +784,12 @@ function createService(db, opts) {
       } else if (e.refType === 'transfer') {
         const t = db.get('SELECT t.number, fb.name AS f, tb.name AS tt FROM transfers t JOIN branches fb ON fb.id=t.from_branch JOIN branches tb ON tb.id=t.to_branch WHERE t.id=?', [e.refId]);
         e.ref = t ? t.number : ''; e.detail = t ? t.f + ' to ' + t.tt : '';
+      } else if (e.refType === 'supplier_return') {
+        const r = db.get('SELECT sr.number, sr.supplier, sr.reason, sr.settle, g.number AS grn FROM supplier_returns sr JOIN receipts g ON g.id=sr.receipt_id WHERE sr.id=?', [e.refId]);
+        e.ref = r ? r.number : ''; e.detail = r ? 'To ' + r.supplier + ' from delivery ' + r.grn + (r.settle === 'credit' ? ', taken off the bill' : ', money paid back') + '. Reason: ' + r.reason : '';
+      } else if (e.refType === 'job') {
+        const r = db.get('SELECT jm.number, j.name, j.number AS job FROM job_moves jm JOIN jobs j ON j.id=jm.job_id WHERE jm.id=?', [e.refId]);
+        e.ref = r ? r.number : ''; e.detail = r ? 'Job ' + r.job + ': ' + r.name : '';
       } else if (e.refType === 'request') {
         const r = db.get('SELECT r.number, r.reason, r.lines, u.name AS asker FROM requests r LEFT JOIN users u ON u.id=r.requested_by WHERE r.id=?', [e.refId]);
         if (r) {
@@ -844,6 +856,18 @@ function createService(db, opts) {
     add('Job cost and batch values differ', db.all(`SELECT jm.number, jl.product_code, jl.cost_cents, x.c FROM job_lines jl JOIN job_moves jm ON jm.id=jl.move_id
       JOIN (SELECT m.ref_id, m.product_code, SUM(ABS(m.qty) * b.unit_cost_cents) AS c, COUNT(*) AS n FROM movements m JOIN batches b ON b.id=m.batch_id WHERE m.ref_type='job' GROUP BY m.ref_id, m.product_code) x
       ON x.ref_id=jm.id AND x.product_code=jl.product_code WHERE ABS(jl.cost_cents - x.c) > x.n * 0.5 + 0.001 LIMIT 20`));
+    add('Goods sent back to a supplier and stock taken differ', db.all(`SELECT sr.number, l.batch_id, l.qty, COALESCE(m.q,0) AS taken FROM supplier_return_lines l JOIN supplier_returns sr ON sr.id=l.return_id
+      LEFT JOIN (SELECT ref_id, batch_id, ROUND(-SUM(qty),3) AS q FROM movements WHERE ref_type='supplier_return' AND kind='supplier_return' GROUP BY ref_id, batch_id) m ON m.ref_id=l.return_id AND m.batch_id=l.batch_id
+      WHERE ABS(l.qty - COALESCE(m.q,0)) > ${EPS} LIMIT 20`));
+    add('Stock sent back to a supplier with no record', db.all(`SELECT m.ref_id, m.batch_id FROM movements m WHERE m.kind='supplier_return'
+      AND NOT EXISTS (SELECT 1 FROM supplier_return_lines l WHERE l.return_id=m.ref_id AND l.batch_id=m.batch_id) LIMIT 20`));
+    add('Goods sent back: value is not their buying price', db.all(`SELECT sr.number, sr.total_cents, x.t, x.bad FROM supplier_returns sr JOIN (SELECT l.return_id, SUM(l.total_cents) AS t,
+      SUM(CASE WHEN l.unit_cost_cents<>b.unit_cost_cents THEN 1 ELSE 0 END) AS bad FROM supplier_return_lines l JOIN batches b ON b.id=l.batch_id GROUP BY l.return_id) x ON x.return_id=sr.id
+      WHERE sr.total_cents<>x.t OR x.bad>0 LIMIT 20`));
+    add('Goods sent back from a delivery they did not come in on', db.all(`SELECT sr.number, l.batch_id FROM supplier_return_lines l JOIN supplier_returns sr ON sr.id=l.return_id JOIN batches b ON b.id=l.batch_id
+      WHERE b.source<>'receipt' OR b.source_id<>sr.receipt_id OR b.branch_id<>sr.branch_id LIMIT 20`));
+    add('More sent back than was delivered', db.all(`SELECT l.batch_id, ROUND(SUM(l.qty),3) AS back, (SELECT ROUND(SUM(qty),3) FROM movements WHERE batch_id=l.batch_id AND kind='receive') AS came
+      FROM supplier_return_lines l GROUP BY l.batch_id HAVING SUM(l.qty) > came + ${EPS} LIMIT 20`));
     add('Commission on a sale is more than the sale', db.all(`SELECT s.number, s.total_cents, x.c FROM sales s JOIN (SELECT sale_id, SUM(amount_cents) AS c FROM commissions WHERE status<>'cancelled' GROUP BY sale_id) x ON x.sale_id=s.id
       WHERE x.c > s.total_cents LIMIT 20`));
     add('Commission paid and its expense differ', db.all(`SELECT e.number, e.amount_cents, e.status, x.c FROM expenses e JOIN (SELECT expense_id, SUM(amount_cents) AS c FROM commissions WHERE status='paid' GROUP BY expense_id) x ON x.expense_id=e.id
@@ -908,6 +932,76 @@ function createService(db, opts) {
       return { id, number };
     });
   }
+  /* ---------- deliveries received, and goods sent back to the supplier ---------- */
+  // Each line of a delivery is its own batch at the delivery's branch; "left" is what is still on the shelf from it.
+  function receiptLines(receiptId) {
+    return db.all(`SELECT b.id AS batchId, b.product_code AS code, p.name, p.unit, b.unit_cost_cents AS unitCostCents,
+        (SELECT ROUND(COALESCE(SUM(qty),0),3) FROM movements WHERE batch_id=b.id AND kind='receive') AS received,
+        (SELECT ROUND(COALESCE(SUM(qty),0),3) FROM movements WHERE batch_id=b.id) AS left,
+        (SELECT ROUND(COALESCE(SUM(qty),0),3) FROM supplier_return_lines WHERE batch_id=b.id) AS sentBack
+      FROM batches b JOIN products p ON p.code=b.product_code WHERE b.source='receipt' AND b.source_id=? ORDER BY b.rowid`, [receiptId]);
+  }
+  function listReceipts(actor, filter) {
+    need(actor, MANAGERS, 'see deliveries');
+    const f = filter || {}, w = [], a = [];
+    if (f.branchId) { w.push('r.branch_id=?'); a.push(f.branchId); }
+    if (f.supplier) { w.push('lower(r.supplier)=lower(?)'); a.push(clean(f.supplier, 80)); }
+    if (f.q) { w.push('(r.number LIKE ? OR r.supplier LIKE ? OR r.invoice_no LIKE ?)'); const q = '%' + clean(f.q, 60) + '%'; a.push(q, q, q); }
+    const rows = db.all(`SELECT r.id, r.number, r.at, r.supplier, r.branch_id AS branchId, br.name AS branch, r.total_cents AS totalCents, r.on_credit AS onCredit, r.due_on AS dueOn,
+        r.invoice_no AS invoiceNo, u.name AS user FROM receipts r JOIN branches br ON br.id=r.branch_id LEFT JOIN users u ON u.id=r.user_id`
+      + (w.length ? ' WHERE ' + w.join(' AND ') : '') + ' ORDER BY r.at DESC, r.number DESC LIMIT ?', a.concat([Math.min(500, +f.limit || 200)]));
+    rows.forEach(r => {
+      r.onCredit = !!r.onCredit;
+      r.lines = receiptLines(r.id);
+      r.returns = db.all('SELECT sr.number, sr.at, sr.total_cents AS totalCents, sr.settle, sr.method, sr.ref, sr.reason, u.name AS user FROM supplier_returns sr LEFT JOIN users u ON u.id=sr.user_id WHERE sr.receipt_id=? ORDER BY sr.at', [r.id]);
+      r.sentBackCents = r.returns.reduce((t, x) => t + x.totalCents, 0);
+    });
+    return rows;
+  }
+  /* Goods go back from the batches of the delivery they came in on, at that delivery's buying price. A delivery taken
+   * on credit is always settled by taking the value off the bill; a paid one either the same way (credit kept with the
+   * supplier) or by the supplier paying the money back. Owner or admin only: stock leaves the business. */
+  function returnToSupplier(actor, input) {
+    need(actor, APPROVERS, 'send goods back to a supplier');
+    const x = input || {};
+    const g = x.receiptId && db.get('SELECT * FROM receipts WHERE id=?', [x.receiptId]);
+    if (!g) fail('Choose the delivery the goods came in on.');
+    if (!g.supplier) fail('Delivery ' + g.number + ' has no supplier name, so Liquid cannot say who the goods go back to.');
+    const reason = clean(x.reason, 300);
+    if (!reason) fail('Please say why the goods are going back (for example: damaged, wrong size, not ordered).');
+    const settle = g.on_credit ? 'credit' : (x.settle === 'refund' ? 'refund' : 'credit');
+    let method = null, ref = null;
+    if (settle === 'refund') {
+      method = x.method;
+      if (['cash', 'mpesa', 'bank', 'cheque'].indexOf(method) < 0) fail('Say how the supplier paid the money back.');
+      ref = clean(x.ref, 60) || null;
+    }
+    const have = receiptLines(g.id), seen = {};
+    const lines = (x.lines || []).filter(l => l && M.qty(l.qty || 0) > 0).map(l => {
+      const b = have.find(h => h.batchId === l.batchId);
+      if (!b) fail('That line is not on delivery ' + g.number + '.');
+      if (seen[b.batchId]) fail(b.name + ' is listed twice.');
+      seen[b.batchId] = true;
+      const q = positiveQty(l.qty);
+      if (q > b.left + EPS) fail('Only ' + b.left + ' ' + b.unit + ' of ' + b.name + ' from delivery ' + g.number + ' is still in stock at this branch.');
+      return { b, q, cents: M.lineCents(b.unitCostCents, q) };
+    });
+    if (!lines.length) fail('Type how many go back for at least one line.');
+    const total = lines.reduce((t, l) => t + l.cents, 0);
+    return db.tx(() => {
+      const id = uuid(), number = nextNumber('supplier_returns', devicePrefix() + 'RTS-'), at = now();
+      db.run('INSERT INTO supplier_returns(id, number, at, receipt_id, supplier, branch_id, user_id, reason, settle, method, ref, total_cents) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        [id, number, at, g.id, g.supplier, g.branch_id, actor.id, reason, settle, method, ref, total]);
+      lines.forEach((l, i) => {
+        addMovement({ at, branch_id: g.branch_id, product_code: l.b.code, batch_id: l.b.batchId, qty: -l.q, kind: 'supplier_return', ref_type: 'supplier_return', ref_id: id, user_id: actor.id });
+        db.run('INSERT INTO supplier_return_lines(return_id, line_no, product_code, batch_id, qty, unit_cost_cents, total_cents) VALUES (?,?,?,?,?,?,?)',
+          [id, i + 1, l.b.code, l.b.batchId, round3(l.q), l.b.unitCostCents, l.cents]);
+      });
+      audit(actor, 'supplier.return', id, { number, delivery: g.number, supplier: g.supplier, settle, method, totalCents: total, lines: lines.map(l => ({ code: l.b.code, qty: round3(l.q) })) });
+      return { id, number, totalCents: total, settle };
+    });
+  }
+
   function listPOs() {
     const pos = db.all('SELECT po.*, br.name AS branch FROM purchase_orders po JOIN branches br ON br.id=po.branch_id ORDER BY po.at DESC LIMIT 300');
     pos.forEach(po => { po.lines = db.all('SELECT l.*, p.name, p.unit FROM po_lines l JOIN products p ON p.code=l.product_code WHERE po_id=? ORDER BY line_no', [po.id]); });
@@ -1093,6 +1187,9 @@ function createService(db, opts) {
       // The supplier's invoice: when its total is typed, the lines must add up to it to the cent,
       // so a wrong quantity or price is caught at the door and not by the accountant a month later.
       const invoiceNo = clean(input.invoiceNo, 40) || null;
+      // The same supplier invoice entered twice would count the goods (and the bill) twice.
+      const twice = invoiceNo && supplier && db.get('SELECT number FROM receipts WHERE id<>? AND lower(supplier)=lower(?) AND lower(invoice_no)=lower(?)', [id, supplier, invoiceNo]);
+      if (twice) fail('Invoice ' + invoiceNo + ' from ' + supplier + ' was already received as ' + twice.number + '. If this is a different invoice, check its number.');
       let invoiceCents = null;
       if (input.invoiceTotal !== undefined && input.invoiceTotal !== null && String(input.invoiceTotal).trim() !== '') {
         invoiceCents = M.toCents(input.invoiceTotal);
@@ -2599,7 +2696,7 @@ function createService(db, opts) {
     listUsersForLogin, listUsers, addUser, updateUser, login, setMyPrefs, meInfo, requestAccount, listAccountRequests, decideAccount, approverByPin, userById, markTourDone, resetTour,
     upsertProduct, listProducts, productDetail, addSupplier, listSuppliers,
     openBatches, onHand, addOpeningStock,
-    createPO, listPOs, cancelPO, receiveGoods, whatToOrder, changeMark, stockSince, activitySince, hqCatalogue,
+    createPO, listPOs, cancelPO, receiveGoods, listReceipts, returnToSupplier, whatToOrder, changeMark, stockSince, activitySince, hqCatalogue,
     productHistory, checkNumbers, supplierBalances, supplierStatement, paySupplier,
     quote, completeSale, getSale, listSales, salesBook, saveQuote, getQuote, listQuotes, cancelQuote, packsOf,
     takeOverShift, staffOverview,

@@ -47,7 +47,9 @@ const TABLES = {
   job_moves: { pk: ['id'] },
   job_lines: { pk: ['move_id', 'line_no'] },
   agents: { pk: ['id'] },
-  commissions: { pk: ['id'] }
+  commissions: { pk: ['id'] },
+  supplier_returns: { pk: ['id'] },
+  supplier_return_lines: { pk: ['return_id', 'line_no'] }
 };
 /* Order used when copying everything up for the first time, parents before children. */
 const ORDER = Object.keys(TABLES);
