@@ -145,7 +145,7 @@
     const facts = [spec.period ? ['Period', spec.period] : null, spec.branch ? ['Branch', spec.branch] : null].filter(Boolean)
       .concat((spec.facts || []).filter(f => f && ((f[1] != null && f[1] !== '') || f[2] === 'write')));
     const meta = ['Printed ' + stamp(made) + (o.by ? ' by ' + o.by : '')].concat(spec.meta || []).concat(hasMoney(spec) ? ['Amounts in ' + (s.currency || 'KSh')] : []);
-    const body = (spec.blocks || []).map(b => '<section class="blk ' + b.type + '">' + (b.type === 'table' ? tableHtml(b) : b.type === 'statement' ? statementHtml(b) : b.type === 'bars' ? barsHtml(b) :
+    const body = (spec.blocks || []).map(b => '<section class="blk ' + b.type + (b.type !== 'table' || (b.rows || []).length <= 15 ? ' keep' : '') + '">' + (b.type === 'table' ? tableHtml(b) : b.type === 'statement' ? statementHtml(b) : b.type === 'bars' ? barsHtml(b) :
       b.type === 'sign' ? '<div class="sign">' + b.labels.map(l => '<div><div class="line"></div><div class="lab">' + esc(l) + '</div></div>').join('') + '</div>' :
       b.type === 'stamp' ? '<div class="okstamp ' + (b.ok ? 'ok' : 'bad') + '"><div class="big">' + esc(b.head) + '</div><p>' + esc(b.text) + '</p></div>' :
       '<p class="' + (b.strong ? 'lead' : 'note') + '">' + esc(b.text) + '</p>') + '</section>').join('');
@@ -169,7 +169,7 @@
       '.kpi { border: .6pt solid #d9dce1; border-radius: 1.6mm; padding: 2.2mm 3mm 2.4mm; break-inside: avoid; box-shadow: inset 1.4pt 0 0 ' + ink + '; }' +
       '.kpi .l { font-size: 6.8pt; text-transform: uppercase; letter-spacing: .08em; color: #6b707a; } .kpi .v { font-size: 12.5pt; font-weight: 650; margin-top: .6mm; white-space: nowrap; } .kpi .v small { font-size: 7pt; color: #8a8f99; font-weight: 500; }' +
       '.kpi .h { font-size: 6.8pt; color: #8a8f99; margin-top: .4mm; } .kpi.bad .v { color: #b42318; } .kpi.good .v { color: #146c43; } .kpi.warn .v { color: #9a5b00; }' +
-      '.blk { margin-top: 5.5mm; } h2 { font-size: 10.5pt; margin: 0 0 1.6mm; color: ' + ink + '; font-weight: 650; break-after: avoid; } h2 .count { font-weight: 400; color: #8a8f99; font-size: 8pt; margin-left: 2mm; }' +
+      '.blk { margin-top: 5.5mm; } .blk.keep { break-inside: avoid; } h2 { font-size: 10.5pt; margin: 0 0 1.6mm; color: ' + ink + '; font-weight: 650; break-after: avoid; } h2 .count { font-weight: 400; color: #8a8f99; font-size: 8pt; margin-left: 2mm; }' +
       '.note { color: #6b707a; font-size: 7.6pt; margin: 0 0 1.8mm; } .lead { font-size: 9.5pt; margin: 0; } .empty { color: #8a8f99; font-style: italic; margin: 1mm 0; }' +
       'table.data { width: 100%; border-collapse: collapse; } table.data thead { display: table-header-group; } table.data tfoot { display: table-row-group; }' +
       '.data th { font-size: 6.9pt; font-weight: 650; text-transform: uppercase; letter-spacing: .07em; color: #4a4f59; text-align: left; padding: 1.7mm 2mm 1.5mm; border-bottom: 1pt solid ' + ink + '; vertical-align: bottom; }' +
