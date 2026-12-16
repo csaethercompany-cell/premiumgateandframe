@@ -163,7 +163,13 @@
     left = Math.max(8, Math.min(left, window.innerWidth - t.width - 8));
     tipEl.style.top = Math.max(8, top) + 'px'; tipEl.style.left = left + 'px';
   }
+  // On a phone or tablet a tap also sends a mouseover, which left a tip hanging after every press.
+  // Tips are for a pointer that hovers; touch gets none.
+  let lastTouch = 0;
+  document.addEventListener('pointerdown', e => { if (e.pointerType === 'touch' || e.pointerType === 'pen') { lastTouch = Date.now(); hideTip(); } }, true);
+  document.addEventListener('touchstart', () => { lastTouch = Date.now(); hideTip(); }, { capture: true, passive: true });
   document.addEventListener('mouseover', e => {
+    if (Date.now() - lastTouch < 1500) return;
     const el = e.target.closest && e.target.closest('button, [data-tip], [title], .tile, label.switch, select');
     if (!el || el === tipFor_) return;
     // A native title would show a second, plain tooltip. Keep its words as our tip instead.

@@ -384,7 +384,7 @@
         '<div class="row" style="gap:6px"><span class="qty"><button data-dec="' + i + '">−</button><input data-q="' + i + '" value="' + l.qty + '" inputmode="decimal"><button data-inc="' + i + '">+</button></span>' +
         '<button class="icon-btn" data-rm="' + i + '" title="Remove">' + A.icon('trash', 18) + '</button></div>' +
         '<div class="meta"><span>' + batchNote(l) + '</span>' +
-        '<label class="row small" style="gap:4px">Discount KSh <input data-disc="' + i + '" value="' + A.esc(l.discount) + '" style="width:80px;padding:4px 8px" inputmode="decimal"></label>' +
+        '<label class="row small" style="gap:4px" data-tip="Type the discount in shillings, or a percentage such as 10%.">Discount KSh <input data-disc="' + i + '" value="' + A.esc(l.discount) + '" style="width:80px;padding:4px 8px" inputmode="decimal"></label>' +
         (admin && bs.length > 1 ? '<select data-batch="' + i + '" style="width:auto;padding:4px 8px"><option value="">Oldest first</option>' + bs.map(b => '<option value="' + b.id + '"' + (b.id === l.batchId ? ' selected' : '') + '>' + A.dateShort(b.received_at) + ' · ' + A.qty(b.remaining) + ' left · cost ' + A.money(b.unit_cost_cents) + '</option>').join('') + '</select>' : '') +
         '</div></div>';
     }).join('') : '<div class="empty">' + A.icon('sell', 36) + '<p>Tap a product to start a sale.</p></div>';
@@ -393,7 +393,18 @@
     A.$$('[data-dec]', el).forEach(b => b.onclick = () => { const l = sell.cart[+b.dataset.dec]; l.qty = Math.round((l.qty - 1) * 1000) / 1000; if (l.qty <= 0) sell.cart.splice(+b.dataset.dec, 1); cart(); });
     A.$$('[data-rm]', el).forEach(b => b.onclick = () => { sell.cart.splice(+b.dataset.rm, 1); cart(); });
     A.$$('[data-q]', el).forEach(inp => inp.onchange = () => { const v = A.num(inp.value); const l = sell.cart[+inp.dataset.q]; if (v > 0) l.qty = Math.round(v * 1000) / 1000; else sell.cart.splice(+inp.dataset.q, 1); cart(); });
-    A.$$('[data-disc]', el).forEach(inp => inp.onchange = () => { sell.cart[+inp.dataset.disc].discount = inp.value.trim(); cart(); });
+    A.$$('[data-disc]', el).forEach(inp => inp.onchange = () => {
+      // "10%" is worked out here into shillings for this line (the box is in KSh; before, "10%" was taken as KSh 10).
+      const i = +inp.dataset.disc, l = sell.cart[i], v = inp.value.trim();
+      if (/%\s*$/.test(v)) {
+        const pct = A.num(v.replace('%', '')), ql = sell.quote && sell.quote.lines && sell.quote.lines[i];
+        const p = sell.products.find(x => x.code === l.code) || {};
+        const gross = ql && ql.code === l.code ? ql.totalCents + ql.discountCents : Math.round((p.priceCents || 0) * l.qty);
+        if (!(pct > 0 && pct <= 100)) { A.toast('A discount in % must be between 0 and 100.', 'err'); inp.value = l.discount || ''; return; }
+        l.discount = (Math.round(gross * pct / 100) / 100).toFixed(2);
+      } else l.discount = v;
+      cart();
+    });
     A.$$('[data-batch]', el).forEach(s => s.onchange = () => { sell.cart[+s.dataset.batch].batchId = s.value; cart(); });
     A.$$('[data-pack]', el).forEach(s => s.onchange = () => { sell.cart[+s.dataset.pack].pack = s.value; cart(); });
     banner();
@@ -417,6 +428,13 @@
     wave.style.transform = 'translate3d(' + (-(sell.cart.length % 7) * 1.2) + '%, 0, 0)';
   }
 
+  // The change shows while the cash is typed (on a phone the keyboard stays up, so waiting for the box to lose
+  // focus left "—" there). Only the figure is updated: the box being typed in is not redrawn.
+  function liveChange(cashDue) {
+    const b = A.$('#chg'); if (!b) return;
+    const ch = sell.tendered.trim() === '' ? null : Math.round(A.num(sell.tendered) * 100) - cashDue;
+    b.textContent = ch === null ? '—' : A.money(ch); b.className = ch !== null && ch < 0 ? 'bad' : '';
+  }
   async function totals() {
     const el = A.$('#totals'); if (!el) return;
     const items = sell.cart.length;
@@ -450,7 +468,7 @@
       '<div class="pays" data-tour="pay">' + PAYS.map(p => '<button data-pay="' + p[0] + '" class="' + (p[0] === sell.payment ? 'on' : '') + '">' + A.icon(p[2], 18) + p[1] + '</button>').join('') + '</div>' +
       (sell.payment === 'split' && sell.split ? '<div class="split-sum small">' + sell.split.map(p => '<span>' + A.esc(PAY_NAME[p.method]) + ' <b>' + A.money(Math.round(A.num(p.amount) * 100)) + '</b></span>').join('') + ' <a href="#" id="resplit">Change</a></div>' : '') +
       (sell.payment === 'cash' || (sell.payment === 'split' && cashDue > 0) ? '<div class="row" style="margin-bottom:10px"><label class="grow small">Cash given<input id="tend" inputmode="decimal" value="' + A.esc(sell.tendered) + '" placeholder="Optional"></label>' +
-        '<div class="right" style="min-width:120px"><div class="small muted">Change</div><b style="font-size:20px" class="' + (change !== null && change < 0 ? 'bad' : '') + '">' + (change === null ? '—' : A.money(change)) + '</b></div></div>' : '') +
+        '<div class="right" style="min-width:120px"><div class="small muted">Change</div><b id="chg" style="font-size:20px" class="' + (change !== null && change < 0 ? 'bad' : '') + '">' + (change === null ? '—' : A.money(change)) + '</b></div></div>' : '') +
       (sell.payment === 'mpesa' && sell.mpesaReady && !sell.mpesaManual ? '<label class="small" style="display:block;margin-bottom:6px">Customer\'s M-Pesa number<input id="phone" inputmode="tel" value="' + A.esc(sell.phone) + '" placeholder="07XX XXX XXX"></label>' +
         (sell.unused || []).filter(u => u.amountCents === q.totalCents).map(u => '<button class="btn small" style="width:100%;margin-bottom:6px" data-useq="' + A.esc(u.checkoutId) + '">Use payment already made from ' + A.esc(u.phone) + ' (' + A.time(u.at) + ')</button>').join('') +
         '<p class="small" style="margin:0 0 10px"><a href="#" id="manual">Customer already paid? Type the M-Pesa code instead</a></p>' : '') +
@@ -463,7 +481,7 @@
     const up = A.$('#usePts'); if (up) up.onclick = e => { e.preventDefault(); usePoints(); };
     const np = A.$('#noPts'); if (np) np.onclick = e => { e.preventDefault(); sell.points = 0; totals(); };
     const nc = A.$('#needCust'); if (nc) nc.onclick = e => { e.preventDefault(); pickCustomer(); };
-    const t = A.$('#tend'); if (t) { t.oninput = () => { sell.tendered = t.value; }; t.onchange = totals; t.onkeydown = e => { if (e.key === 'Enter') { sell.tendered = t.value; complete(); } }; }
+    const t = A.$('#tend'); if (t) { t.oninput = () => { sell.tendered = t.value; liveChange(cashDue); }; t.onchange = totals; t.onkeydown = e => { if (e.key === 'Enter') { sell.tendered = t.value; complete(); } }; }
     const r = A.$('#ref'); if (r) r.oninput = () => { sell.ref = r.value; };
     const ph = A.$('#phone'); if (ph) { ph.oninput = () => { sell.phone = ph.value; }; ph.onkeydown = e => { if (e.key === 'Enter') { sell.phone = ph.value; complete(); } }; }
     A.$$('[data-useq]', el).forEach(b => b.onclick = () => finish(b.dataset.useq));

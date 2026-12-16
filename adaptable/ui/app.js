@@ -159,6 +159,14 @@
   const nameFit = n => { const w = Math.max.apply(null, String(n || '').split(/\s+/).map(x => x.length)); return w > 11 ? ' style="font-size:' + Math.max(10.5, Math.min(15, 128 / (w * 0.6))).toFixed(1) + 'px"' : ''; };
   let shellAsked = false;
   A.renderShell = () => renderShell();
+  // On a phone the side menu (and the company box with its water) is hidden, so the top bar carries a small
+  // Hairline: the sign-in pour and the paid-sale water play there. Glass Effect keeps its phone bar as it was.
+  function topMark() {
+    const de = document.documentElement, mode = A.lookState && A.lookState.mode;
+    if (!mode || mode === 'liquid') return '';
+    const dark = mode === 'functional' ? /^#?fff/i.test(getComputedStyle(de).getPropertyValue('--k-on-sig').trim()) : de.dataset.theme === 'dark';
+    return '<span class="tb-mark" aria-hidden="true">' + A.liquid(26, { onDark: dark }) + '</span>';
+  }
   function renderShell() {
     const s = A.state.settings, u = A.state.user;
     // Expenses can be switched off by the business (Settings > Expenses).
@@ -171,7 +179,7 @@
       items.map(n => '<button class="nav" data-nav="' + n.id + '" title="' + A.esc(n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '">' + A.icon(n.icon) + '<span>' + (n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '</span>' + (n.id === 'approvals' ? '<span class="badge hidden" id="pendingBadge"></span>' : '') + (n.id === 'expenses' ? '<span class="badge hidden" data-xbadge></span>' : '') + '</button>').join('') +
       '</div><div class="grow"></div><div class="side-foot"><button class="side-help" id="brandBtn" data-tour="help" data-tip="Step-by-step help for this screen, the tour, and how to reach support. Shortcut: F1.">' + A.icon('help', 18) + '<span>Help</span></button>' +
       '<span class="runs" aria-label="Runs on Liquid">' + '<i class="lv" aria-hidden="true"></i><span>runs on <b>Liquid</b></span></span></div></nav>' +
-      '<div class="main"><header class="topbar"><div class="levelbar" aria-hidden="true"></div><div class="ttl"><div class="title" id="title"></div><div class="subtitle" id="subtitle"></div></div><div class="sp"></div>' +
+      '<div class="main"><header class="topbar"><div class="levelbar" aria-hidden="true"></div>' + topMark() + '<div class="ttl"><div class="title" id="title"></div><div class="subtitle" id="subtitle"></div></div><div class="sp"></div>' +
       '<button class="btn search-btn" id="searchBtn" data-tip="Search products, screens and actions from anywhere. Shortcut: Ctrl+K.">' + A.icon('search', 18) + '<span>Search</span><kbd>Ctrl K</kbd></button>' +
       '<button class="chip hidden" id="licChip"></button>' +
       '<button class="chip shift hidden" id="shiftChip" data-tip="Start your shift with the cash in the drawer; your sales are recorded under you. When someone takes over, they press your shift and you count the cash together. At closing, end the shift to print the Z report."></button>' +
@@ -512,9 +520,14 @@
     const html = window.Invoice.render(doc, A.state.settings, kind);
     const name = { invoice: (A.state.settings.tax.vatRegistered ? 'Tax invoice' : 'Invoice'), delivery: 'Delivery note', quote: doc.layby ? 'Lay-by' : 'Quotation' }[kind] || 'Paper';
     const m = A.modal('<div class="mh"><h2>' + A.esc(name) + ' ' + A.esc(doc.number) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
-      '<div class="receipt-frame"><iframe aria-label="' + A.esc(name) + '" style="width:794px;height:1123px;flex:none" srcdoc="' + A.esc(html) + '"></iframe></div>' +
+      '<div class="receipt-frame"><div class="a4-fit" style="width:794px;height:1123px;flex:none"><iframe aria-label="' + A.esc(name) + '" style="width:794px;height:1123px;transform-origin:0 0" srcdoc="' + A.esc(html) + '"></iframe></div></div>' +
       (kind !== 'delivery' && !(A.state.settings.invoice || {}).payDetails && A.isApprover(A.state.user) ? '<p class="small muted" style="margin:8px 0 0">Add your paybill or bank details in Settings, Invoices, so they print at the bottom.</p>' : '') +
       '<div class="row end" style="margin-top:14px"><button class="btn" data-close>Close</button><button class="btn" data-pdf>' + A.icon('upload', 18) + ' Save as PDF</button><button class="btn primary" data-a4>' + A.icon('print', 18) + ' Print A4</button></div>', { wide: true });
+    // The A4 sheet is 794 px wide. On a phone or narrow window it is shrunk to fit, so the whole page shows.
+    const fr = m.querySelector('.receipt-frame'), fit = m.querySelector('.a4-fit');
+    const sizeA4 = () => { const cs = getComputedStyle(fr); const room = fr.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); const k = Math.min(1, room / 794);
+      fit.style.width = Math.floor(794 * k) + 'px'; fit.style.height = Math.floor(1123 * k) + 'px'; fit.firstChild.style.transform = k < 1 ? 'scale(' + k + ')' : ''; };
+    sizeA4(); requestAnimationFrame(sizeA4);
     A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
     m.querySelector('[data-a4]').onclick = () => A.printA4(html);
     m.querySelector('[data-pdf]').onclick = () => A.savePdf(html, name + ' ' + doc.number + (doc.customer ? ' ' + doc.customer : '') + '.pdf');

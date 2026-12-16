@@ -445,6 +445,7 @@ table.t td.num, table.t th.num { text-align: right; font-variant-numeric: tabula
 .change-neg { color: var(--bad); font-weight: 800; } .change-pos { color: var(--good); font-weight: 800; }
 .receipt-frame { background: var(--plate); border-radius: 18px; padding: 18px; display: flex; justify-content: center; max-height: 70vh; overflow: auto; box-shadow: inset 0 0 0 1px var(--line); }
 .receipt-frame iframe { border: 0; background: #fff; box-shadow: 0 18px 30px -20px rgba(0,0,0,.5); border-radius: 4px; }
+.a4-fit { overflow: hidden; }
 .chip.cloud { cursor: pointer; font-size: 13px; color: inherit; }
 .chip.cloud .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 .chip.cloud .dot.on { background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 20%, transparent); }
@@ -753,7 +754,7 @@ table.hist tr.hist-change td { color: var(--muted); font-style: italic; }
   .topbar .chip.me { padding: 3px; } .topbar .chip.me > :not(.avatar) { display: none; }
   .view { padding: 14px 14px 28px; }
   input:not([type]), input[type=text], input[type=number], input[type=password], input[type=email], input[type=date], input[type=search], input[type=tel], select, textarea { font-size: 16px; }
-  .cols-2, .cols-3, .rd { grid-template-columns: 1fr; gap: 10px; }
+  .cols-2, .cols-3, .rd { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .kpis { grid-template-columns: 1fr 1fr; gap: 10px; }
   .kpis .kpi .v { font-size: 22px; }
   .card:has(> table.t) { overflow-x: auto; -webkit-overflow-scrolling: touch; }

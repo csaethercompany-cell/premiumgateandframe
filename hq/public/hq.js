@@ -128,7 +128,7 @@
     catch (e) { return false; } // not ours or damaged: skipped
   }
   async function takeCat(c) {
-    try { const x = await unseal(AAD.cat(c.device), c.body); x._at = c.at; S.cats[c.device] = x; S.raw.cats[c.device] = c; return true; } catch (e) { return false; }
+    try { const x = await unseal(AAD.cat(c.device), c.body); x._at = c.at; (x.products || []).forEach(p => { p.n = oneSize(p.n); }); S.cats[c.device] = x; S.raw.cats[c.device] = c; return true; } catch (e) { return false; }
   }
   async function takeFeed(items, isNew) {
     const have = {}; S.feed.forEach(f => { have[f._seq] = 1; });
@@ -272,6 +272,13 @@
     const seen = {}, out = [];
     updates().forEach(u => (u.branches || []).forEach(b => { if (b.sell && u.can && !seen[b.id]) { seen[b.id] = 1; out.push({ id: b.id, name: b.name }); } }));
     return out.sort((a, b) => a.name.localeCompare(b.name));
+  }
+  // The shop sends "name + size". When the size is already the end of the name ("Bush 1 inch" + "1 inch"),
+  // it would show twice: keep it once.
+  function oneSize(n) {
+    const w = String(n || '').split(' ');
+    for (let k = Math.floor(w.length / 2); k >= 1; k--) if (w.slice(-k).join(' ') === w.slice(-2 * k, -k).join(' ')) return w.slice(0, -k).join(' ');
+    return n;
   }
   function catalogue(device) { return (device && S.cats[device]) || Object.values(S.cats).sort((a, b) => b._at - a._at)[0] || { products: [], customers: [] }; }
   function stockAt(branchId, code) { const u = seller(branchId); return u && u.stock && u.stock[branchId] ? (u.stock[branchId][code] || 0) : null; }

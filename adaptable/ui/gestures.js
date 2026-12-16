@@ -60,5 +60,7 @@
   const endHold = () => { if (!hold) return; clearTimeout(hold.t); hold.b.classList.remove('holding'); hold = null; };
   document.addEventListener('pointerup', e => { endSlide(e); endHold(); }, true);
   document.addEventListener('pointercancel', e => { endSlide(e); endHold(); }, true);
+  // A long press on a phone opens the browser's own menu, which would cut the hold short.
+  document.addEventListener('contextmenu', e => { if (target(e) && mode() === 'executive') e.preventDefault(); }, true);
   document.addEventListener('pointerleave', e => { if (hold && e.target === hold.b) endHold(); }, true);
 })();
