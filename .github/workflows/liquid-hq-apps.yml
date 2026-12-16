@@ -1,0 +1,166 @@
+# Liquid HQ store apps: the Google Play app (hq/android) and the App Store app (hq/iphone).
+# Runs on every push that changes hq/, and from Actions, "Liquid HQ store apps", "Run workflow".
+#
+# Google Play. The app opens the Liquid HQ relay, so it needs its address. It is read from the repository
+# variable LIQUID_HQ_HOST if there is one, otherwise from Cloudflare with the relay's own two secrets.
+# The upload key is made here the first time the secret ANDROID_KEY_PASSWORD exists (a long password the
+# owner makes up and keeps), saved to hq/android/upload-key.p12 locked with that password, and committed.
+# Without the password the job still builds a test app (debug signed) so a phone can install it.
+#
+# App Store. Every run checks that the iPhone app builds. Once these secrets exist it also signs the app
+# and sends it to App Store Connect (TestFlight):
+#   APPLE_TEAM_ID            (developer.apple.com, Membership: Team ID)
+#   APPSTORE_KEY_ID          (App Store Connect, Users and Access, Integrations, App Store Connect API key)
+#   APPSTORE_ISSUER_ID       (same page, Issuer ID)
+#   APPSTORE_API_KEY_P8      (the whole text of the .p8 file downloaded there)
+name: Liquid HQ store apps
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - claude/project-thread-t9onmd
+    paths:
+      - 'hq/**'
+      - '.github/workflows/liquid-hq-apps.yml'
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: liquid-hq-apps-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hq/android
+    env:
+      HQ_HOST: ${{ vars.LIQUID_HQ_HOST }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Find the Liquid HQ address
+        id: host
+        run: |
+          host="$HQ_HOST"
+          if [ -z "$host" ] && [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            sub=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty' || true)
+            [ -n "$sub" ] && host="liquid-hq.$sub.workers.dev"
+          fi
+          host=$(printf '%s' "$host" | sed -E 's#^https?://##; s#/.*$##' | tr 'A-Z' 'a-z')
+          if ! printf '%s' "$host" | grep -Eq '^[a-z0-9.-]+\.[a-z]{2,}$'; then
+            echo "::notice::Liquid HQ is not online yet, so this Play app is a build check only (address liquid-hq.example.workers.dev). Put the relay online, then run this again."
+            host="liquid-hq.example.workers.dev"; echo "ready=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=yes" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Liquid HQ address: $host"
+          echo "host=$host" >> "$GITHUB_OUTPUT"
+          sed -i "s/LIQUID_HQ_HOST/$host/g" app/build.gradle app/src/main/res/values/strings.xml
+      - name: Upload key (made once, then kept in the repository, locked)
+        id: key
+        run: |
+          if [ -z "$ANDROID_KEY_PASSWORD" ]; then echo "::notice::No ANDROID_KEY_PASSWORD secret yet: building a test app only."; echo "signed=no" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ ${#ANDROID_KEY_PASSWORD} -lt 12 ]; then echo "::error::ANDROID_KEY_PASSWORD must be at least 12 characters."; exit 1; fi
+          if [ ! -f upload-key.p12 ]; then
+            keytool -genkeypair -storetype PKCS12 -keystore upload-key.p12 -alias upload -keyalg RSA -keysize 4096 -validity 10000 \
+              -storepass "$ANDROID_KEY_PASSWORD" -keypass "$ANDROID_KEY_PASSWORD" -dname "CN=Csaether Vision, O=Csaether Vision, C=KE"
+            git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add upload-key.p12
+            git commit -m "Liquid HQ Play app: upload key (locked with ANDROID_KEY_PASSWORD)"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+            # The relay must vouch for the new key (assetlinks.json), so put it online again with it.
+            GH_TOKEN="${{ github.token }}" gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/liquid-hq.yml/dispatches" -f ref="$GITHUB_REF_NAME" || echo "::warning::Re-run the Liquid HQ relay workflow once so the Play app opens without an address bar."
+          fi
+          fp=$(keytool -list -v -keystore upload-key.p12 -storepass "$ANDROID_KEY_PASSWORD" -alias upload | sed -n 's/^.*SHA256: *//p' | head -1)
+          echo "Upload key SHA-256: $fp"
+          echo "fp=$fp" >> "$GITHUB_OUTPUT"
+          echo "signed=yes" >> "$GITHUB_OUTPUT"
+          echo "LQ_KEYSTORE=$PWD/upload-key.p12" >> "$GITHUB_ENV"
+          echo "LQ_KEYSTORE_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+      - name: Build
+        run: |
+          chmod +x gradlew
+          code=$((100 + GITHUB_RUN_NUMBER)); name="1.0.${GITHUB_RUN_NUMBER}"
+          if [ "${{ steps.key.outputs.signed }}" = "yes" ]; then
+            ./gradlew --no-daemon bundleRelease assembleRelease -PversionCode=$code -PversionName=$name
+            cp app/build/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/LiquidHQ-$name-play.aab"
+            cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/LiquidHQ-$name.apk"
+          else
+            ./gradlew --no-daemon assembleDebug -PversionCode=$code -PversionName=$name
+            cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/LiquidHQ-$name-test.apk"
+          fi
+          {
+            echo "### Liquid HQ for Google Play, version $name (code $code)"
+            echo "- Opens: https://${{ steps.host.outputs.host }}/"
+            if [ "${{ steps.key.outputs.signed }}" = "yes" ]; then
+              echo "- The .aab file is the one to upload in Play Console. The .apk installs straight on an Android phone."
+              echo "- Upload key SHA-256: \`${{ steps.key.outputs.fp }}\`"
+            else
+              echo "- Test app only (no ANDROID_KEY_PASSWORD secret yet). It installs on an Android phone but cannot go to Play."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: liquid-hq-android
+          path: ${{ runner.temp }}/LiquidHQ-*
+          if-no-files-found: error
+
+  iphone:
+    runs-on: macos-26
+    defaults:
+      run:
+        working-directory: hq/iphone
+    env:
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+      APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+      APPSTORE_API_KEY_P8: ${{ secrets.APPSTORE_API_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --no-audit --no-fund
+      - run: npm run sync
+      - name: Check that the iPhone app builds
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build | tail -n 25
+          test ${PIPESTATUS[0]} -eq 0
+      - name: Sign and send to App Store Connect
+        run: |
+          if [ -z "$APPLE_TEAM_ID" ] || [ -z "$APPSTORE_KEY_ID" ] || [ -z "$APPSTORE_ISSUER_ID" ] || [ -z "$APPSTORE_API_KEY_P8" ]; then
+            echo "::notice::No Apple secrets yet: the iPhone app was only checked, not sent to the App Store."
+            echo "### Liquid HQ for iPhone builds. Add the four Apple secrets to send it to TestFlight." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          key="$RUNNER_TEMP/AuthKey_$APPSTORE_KEY_ID.p8"; printf '%s\n' "$APPSTORE_API_KEY_P8" > "$key"
+          auth=(-allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$APPSTORE_KEY_ID" -authenticationKeyIssuerID "$APPSTORE_ISSUER_ID")
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/LiquidHQ.xcarchive" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" MARKETING_VERSION="1.0.$GITHUB_RUN_NUMBER" "${auth[@]}" archive | tail -n 25
+          test ${PIPESTATUS[0]} -eq 0
+          cat > "$RUNNER_TEMP/export.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/LiquidHQ.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
+            -exportPath "$RUNNER_TEMP/export" "${auth[@]}" | tail -n 25
+          test ${PIPESTATUS[0]} -eq 0
+          rm -f "$key"
+          echo "### Liquid HQ 1.0.$GITHUB_RUN_NUMBER sent to App Store Connect. It shows in TestFlight after Apple's check (usually under an hour)." >> "$GITHUB_STEP_SUMMARY"

@@ -13,6 +13,7 @@ on:
       - main
       - claude/project-thread-bwhnyg
       - claude/project-thread-9ua1h3
+      - claude/project-thread-t9onmd
     paths:
       - 'hq/**'
       - '.github/workflows/liquid-hq.yml'
@@ -43,6 +44,7 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       HQ_SETUP_KEY: ${{ secrets.HQ_SETUP_KEY }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -63,7 +65,17 @@ jobs:
           echo "ready=yes" >> "$GITHUB_OUTPUT"
       - name: Put Liquid HQ online
         if: steps.secrets.outputs.ready == 'yes'
-        run: npx --yes wrangler@4 deploy 2>&1 | tee deploy.log
+        run: |
+          # The Google Play app's key fingerprints for /.well-known/assetlinks.json: the ones in wrangler.toml
+          # (Play's own app signing key) plus the upload key made by the store apps workflow, if it exists.
+          certs=$(sed -n 's/^ANDROID_CERTS *= *"\(.*\)"/\1/p' wrangler.toml)
+          if [ -n "$ANDROID_KEY_PASSWORD" ] && [ -f android/upload-key.p12 ]; then
+            fp=$(keytool -list -v -keystore android/upload-key.p12 -storepass "$ANDROID_KEY_PASSWORD" -alias upload | sed -n 's/^.*SHA256: *//p' | head -1)
+            certs="${certs:+$certs,}$fp"
+          fi
+          args=(); [ -n "$certs" ] && args=(--var "ANDROID_CERTS:$certs")
+          npx --yes wrangler@4 deploy "${args[@]}" 2>&1 | tee deploy.log
+          test ${PIPESTATUS[0]} -eq 0
       - name: Set the setup key
         if: steps.secrets.outputs.ready == 'yes'
         run: printf '%s' "$HQ_SETUP_KEY" | npx --yes wrangler@4 secret put HQ_SETUP_KEY

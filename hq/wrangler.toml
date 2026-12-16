@@ -15,3 +15,11 @@ class_name = "Company"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Company"]
+
+# The store apps (see hq/STORES.md). ANDROID_CERTS lists the SHA-256 fingerprints of the keys that sign the
+# Google Play app (the upload key and, once Play shows it, Play's app signing key), separated by commas.
+# APPLE_APP_ID is TEAMID.com.csaethervision.liquidhq once the Apple developer account exists.
+[vars]
+ANDROID_PACKAGE = "com.csaethervision.liquidhq"
+ANDROID_CERTS = ""
+APPLE_APP_ID = ""

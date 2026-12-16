@@ -42,35 +42,71 @@ async function bodyText(req, max) {
 }
 const randomHex = n => hex(crypto.getRandomValues(new Uint8Array(n)));
 
+/* The store apps. Google Play's app opens this relay's own pages and proves it belongs here through
+ * /.well-known/assetlinks.json (package name and signing key fingerprints, from wrangler.toml [vars]).
+ * The App Store app carries the pages inside it and calls the API from capacitor://localhost, so the API
+ * answers that one origin (CORS). Tokens still go in the Authorization header; nothing else changes. */
+const APP_ORIGINS = new Set(['capacitor://localhost']);
+function wellKnown(path, env) {
+  const h = { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=300' };
+  if (path === '/.well-known/assetlinks.json') {
+    const certs = String(env.ANDROID_CERTS || '').split(/[\s,]+/).filter(c => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/i.test(c)).map(c => c.toUpperCase());
+    if (!env.ANDROID_PACKAGE || !certs.length) return new Response('[]', { status: 404, headers: h });
+    return new Response(JSON.stringify([{ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: env.ANDROID_PACKAGE, sha256_cert_fingerprints: certs } }]), { headers: h });
+  }
+  if (path === '/.well-known/apple-app-site-association') {
+    if (!/^[A-Z0-9]{10}\.[A-Za-z0-9.-]+$/.test(env.APPLE_APP_ID || '')) return new Response('{}', { status: 404, headers: h });
+    return new Response(JSON.stringify({ applinks: { details: [{ appIDs: [env.APPLE_APP_ID], components: [{ '/': '/', '#': 'p=*' }] }] } }), { headers: h });
+  }
+  return null;
+}
+function withCors(res, origin) {
+  if (!APP_ORIGINS.has(origin) || res.status === 101) return res;
+  const r = new Response(res.body, res);
+  r.headers.set('Access-Control-Allow-Origin', origin);
+  r.headers.set('Vary', 'Origin');
+  return r;
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    if (url.pathname.startsWith('/.well-known/')) { const r = wellKnown(url.pathname, env); if (r) return r; }
     if (!url.pathname.startsWith('/api/')) return env.ASSETS ? env.ASSETS.fetch(req) : new Response('Not found', { status: 404 });
-    if (url.pathname === '/api/ping') return json(200, { ok: true, liquidHq: 2 });
-    if (url.pathname === '/api/register' && req.method === 'POST') {
-      const t = await bodyText(req, 2000); let x;
-      try { x = JSON.parse(t || ''); } catch (e) { return json(400, { error: 'Bad request.' }); }
-      if (!env.HQ_SETUP_KEY) return json(503, { error: 'This relay has no setup key yet.' });
-      if (!sameHex(await sha256(x.setupKey || ''), await sha256(env.HQ_SETUP_KEY))) return json(403, { error: 'Wrong setup key.' });
-      if (!HEX32.test(x.company || '') || !HEX64.test(x.computerHash || '') || !HEX64.test(x.phoneHash || '')) return json(400, { error: 'Bad request.' });
-      const stub = env.COMPANY.get(env.COMPANY.idFromName(x.company));
-      return stub.fetch('https://do/register', { method: 'POST', body: JSON.stringify({ computerHash: x.computerHash, phoneHash: x.phoneHash }) });
+    const origin = req.headers.get('origin') || '';
+    if (req.method === 'OPTIONS') {
+      if (!APP_ORIGINS.has(origin)) return new Response(null, { status: 403 });
+      return new Response(null, { status: 204, headers: { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Max-Age': '86400', Vary: 'Origin' } });
     }
-    const m = /^\/api\/c\/([a-f0-9]{32})(\/.*)$/.exec(url.pathname);
-    if (!m) return json(404, { error: 'Not found.' });
-    const stub = env.COMPANY.get(env.COMPANY.idFromName(m[1]));
-    // The live socket signs in with its first message (a browser cannot send headers on a WebSocket).
-    if (m[2] === '/ws') {
-      if ((req.headers.get('upgrade') || '').toLowerCase() !== 'websocket') return json(426, { error: 'Expected a WebSocket.' });
-      return stub.fetch(new Request('https://do/ws' + url.search, { headers: { upgrade: 'websocket', 'x-origin': url.origin } }));
-    }
-    const auth = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(req.headers.get('authorization') || '');
-    if (!auth) return json(401, { error: 'Not signed in.' });
-    let body = null;
-    if (!['GET', 'HEAD', 'DELETE'].includes(req.method)) { body = await bodyText(req, MAX_SNAP); if (body === null) return json(413, { error: 'Too big.' }); }
-    return stub.fetch(new Request('https://do' + m[2] + url.search, { method: req.method, body, headers: { 'x-token-hash': await sha256(auth[1]), 'x-origin': url.origin } }));
+    return withCors(await api(req, env, url), origin);
   }
 };
+
+async function api(req, env, url) {
+  if (url.pathname === '/api/ping') return json(200, { ok: true, liquidHq: 2 });
+  if (url.pathname === '/api/register' && req.method === 'POST') {
+    const t = await bodyText(req, 2000); let x;
+    try { x = JSON.parse(t || ''); } catch (e) { return json(400, { error: 'Bad request.' }); }
+    if (!env.HQ_SETUP_KEY) return json(503, { error: 'This relay has no setup key yet.' });
+    if (!sameHex(await sha256(x.setupKey || ''), await sha256(env.HQ_SETUP_KEY))) return json(403, { error: 'Wrong setup key.' });
+    if (!HEX32.test(x.company || '') || !HEX64.test(x.computerHash || '') || !HEX64.test(x.phoneHash || '')) return json(400, { error: 'Bad request.' });
+    const stub = env.COMPANY.get(env.COMPANY.idFromName(x.company));
+    return stub.fetch('https://do/register', { method: 'POST', body: JSON.stringify({ computerHash: x.computerHash, phoneHash: x.phoneHash }) });
+  }
+  const m = /^\/api\/c\/([a-f0-9]{32})(\/.*)$/.exec(url.pathname);
+  if (!m) return json(404, { error: 'Not found.' });
+  const stub = env.COMPANY.get(env.COMPANY.idFromName(m[1]));
+  // The live socket signs in with its first message (a browser cannot send headers on a WebSocket).
+  if (m[2] === '/ws') {
+    if ((req.headers.get('upgrade') || '').toLowerCase() !== 'websocket') return json(426, { error: 'Expected a WebSocket.' });
+    return stub.fetch(new Request('https://do/ws' + url.search, { headers: { upgrade: 'websocket', 'x-origin': url.origin } }));
+  }
+  const auth = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(req.headers.get('authorization') || '');
+  if (!auth) return json(401, { error: 'Not signed in.' });
+  let body = null;
+  if (!['GET', 'HEAD', 'DELETE'].includes(req.method)) { body = await bodyText(req, MAX_SNAP); if (body === null) return json(413, { error: 'Too big.' }); }
+  return stub.fetch(new Request('https://do' + m[2] + url.search, { method: req.method, body, headers: { 'x-token-hash': await sha256(auth[1]), 'x-origin': url.origin } }));
+}
 
 export class Company extends DurableObject {
   constructor(ctx, env) {

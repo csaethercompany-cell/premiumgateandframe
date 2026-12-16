@@ -52,24 +52,54 @@
   }
   function bytesB64u(b) { let s = ''; b.forEach(x => { s += String.fromCharCode(x); }); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
   const rid = () => bytesB64u(crypto.getRandomValues(new Uint8Array(9)));
+  /* Inside the App Store app (Capacitor) the files are on the phone, so the relay's address comes from the
+   * link itself (https://<relay>/#p=... or liquidhq://open?h=<relay>#p=...) and is kept with it as link.o.
+   * In a browser and in the Google Play app the page is served by the relay, so it is location.origin. */
+  const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  function parseLink(url) {
+    const m = /[#&]p=([A-Za-z0-9_-]+)/.exec(String(url || ''));
+    if (!m) return null;
+    try {
+      const p = JSON.parse(new TextDecoder().decode(b64uBytes(m[1])));
+      if (!(/^[a-f0-9]{32}$/.test(p.c) && p.k && p.t)) return null;
+      if (NATIVE) {
+        const u = new URL(String(url).split('#')[0]);
+        const host = u.protocol === 'https:' ? u.host : u.protocol === 'liquidhq:' ? (u.searchParams.get('h') || '') : '';
+        if (!/^[a-z0-9.-]+(:\d+)?$/i.test(host)) return null;
+        p.o = 'https://' + host.toLowerCase();
+      }
+      return p;
+    } catch (e) { return null; }
+  }
+  function keepLink(p) {
+    const old = JSON.parse(localStorage.getItem('lqhq') || 'null');
+    if (old && old.c !== p.c) ['lqhq-cache2', 'lqhq-orders', 'lqhq-alerts'].forEach(k => localStorage.removeItem(k));
+    localStorage.setItem('lqhq', JSON.stringify(p));
+  }
   function readLink() {
-    const m = /[#&]p=([A-Za-z0-9_-]+)/.exec(location.hash || '');
-    if (m) {
-      try {
-        const p = JSON.parse(new TextDecoder().decode(b64uBytes(m[1])));
-        if (/^[a-f0-9]{32}$/.test(p.c) && p.k && p.t) {
-          const old = JSON.parse(localStorage.getItem('lqhq') || 'null');
-          if (old && old.c !== p.c) ['lqhq-cache2', 'lqhq-orders', 'lqhq-alerts'].forEach(k => localStorage.removeItem(k));
-          localStorage.setItem('lqhq', JSON.stringify(p));
-          history.replaceState(null, '', location.pathname); // the key does not stay in the address bar
-          return p;
-        }
-      } catch (e) { /* fall through */ }
+    const p = NATIVE ? null : parseLink(location.hash);
+    if (p) {
+      keepLink(p);
+      history.replaceState(null, '', location.pathname); // the key does not stay in the address bar
+      return p;
     }
-    try { const p = JSON.parse(localStorage.getItem('lqhq') || 'null'); if (p && p.c && p.k && p.t) return p; } catch (e) { /* none */ }
+    try { const q = JSON.parse(localStorage.getItem('lqhq') || 'null'); if (q && q.c && q.k && q.t && (!NATIVE || q.o)) return q; } catch (e) { /* none */ }
     return null;
   }
   const link = readLink();
+  const BASE = NATIVE ? (link ? link.o : '') : location.origin;
+  // A link handed to the App Store app (scanned, tapped or pasted): keep it and start again with it.
+  function takeLink(url) {
+    const p = parseLink(url);
+    if (!p) return false;
+    if (link && link.c === p.c && link.t === p.t && link.o === p.o) return true;
+    keepLink(p); location.reload(); return true;
+  }
+  if (NATIVE && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
+    const A = window.Capacitor.Plugins.App;
+    A.addListener('appUrlOpen', e => { takeLink(e && e.url); });
+    if (A.getLaunchUrl) A.getLaunchUrl().then(r => { if (r && r.url) takeLink(r.url); }).catch(() => {});
+  }
   // The alert helper (sw.js) cannot read localStorage, so the link is also kept in this phone's IndexedDB.
   function idb(fn) {
     return new Promise((res, rej) => {
@@ -104,7 +134,7 @@
     msg: d => 'lq-hq1|' + link.c + '|msg|' + d, prefs: () => 'lq-hq1|' + link.c + '|prefs'
   };
   async function api(method, path, body) {
-    const r = await fetch('/api/c/' + link.c + path, { method, headers: { Authorization: 'Bearer ' + link.t }, body: body || undefined, cache: 'no-store' });
+    const r = await fetch(BASE + '/api/c/' + link.c + path, { method, headers: { Authorization: 'Bearer ' + link.t }, body: body || undefined, cache: 'no-store' });
     if (r.status === 401) { const e = new Error('replaced'); e.code = 401; throw e; }
     if (!r.ok) { const e = new Error('HQ answered ' + r.status); e.code = r.status; throw e; }
     return r.json();
@@ -176,7 +206,7 @@
   function connect() {
     if (!link || ws || S.conn === 'replaced') return;
     let s;
-    try { s = new WebSocket(location.origin.replace(/^http/, 'ws') + '/api/c/' + link.c + '/ws?as=phone'); } catch (e) { return fallback(); }
+    try { s = new WebSocket(BASE.replace(/^http/, 'ws') + '/api/c/' + link.c + '/ws?as=phone'); } catch (e) { return fallback(); }
     ws = s;
     s.onopen = () => {
       const catAt = {}; Object.keys(S.raw.cats).forEach(d => { catAt[d] = S.raw.cats[d].at; });
@@ -680,7 +710,8 @@
     const ios = /iphone|ipad/i.test(navigator.userAgent), standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
     const can = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
     let h = '<h2>Alerts</h2>';
-    if (!can || (ios && !standalone)) h += '<div class="note">' + (ios ? 'On iPhone, alerts work once Liquid HQ is on the home screen: tap <b>Share</b>, then <b>Add to Home Screen</b>, then open it from there.' : 'This browser cannot show alerts. Open this link in Chrome.') + '</div>';
+    if (NATIVE) h += '<div class="note">Lock screen alerts in this iPhone app come in the next update. Your choices below are kept for it.</div>';
+    else if (!can || (ios && !standalone)) h += '<div class="note">' + (ios ? 'On iPhone, alerts work once Liquid HQ is on the home screen: tap <b>Share</b>, then <b>Add to Home Screen</b>, then open it from there.' : 'This browser cannot show alerts. Open this link in Chrome.') + '</div>';
     else h += '<section class="card"><div class="row sp"><div><h3>Alerts on this phone</h3><div class="small muted">' + (a.on ? 'On. Your lock screen shows what you choose below.' : 'Off') + '</div></div>' +
       '<button class="switch ' + (a.on ? 'on' : '') + '" data-act="alertsToggle" aria-label="Alerts on or off"><i></i></button></div></section>';
     h += '<section class="card"><h3>Tell me about</h3><ul class="list">' + CATS.map(c => '<li><div class="m"><b>' + c[1] + '</b><span>' + c[2] + '</span></div><button class="switch sm ' + (p.cats[c[0]] !== false ? 'on' : '') + '" data-act="cat" data-v="' + c[0] + '" aria-label="' + c[1] + '"><i></i></button></li>').join('') + '</ul></section>';
@@ -695,7 +726,8 @@
       '<button class="btn ghost wide" data-act="saveName">Save name</button></section>' +
       '<section class="card"><h3>PIN lock</h3><p class="small muted">Liquid HQ asks for your PIN when you open it after 3 minutes away. Anyone with this phone unlocked cannot sell or move stock without it.</p>' +
       '<button class="btn ghost wide" data-act="changePin">Change PIN</button><button class="btn ghost wide" data-act="lock">Lock now</button></section>' +
-      '<section class="card"><h3>Lost a phone?</h3><p class="small muted">On a shop computer: Liquid, Settings, HQ, <b>New phone link</b>. The old link stops working at once, on every phone. Then scan the new code on your phones.</p></section>';
+      '<section class="card"><h3>Lost a phone?</h3><p class="small muted">On a shop computer: Liquid, Settings, HQ, <b>New phone link</b>. The old link stops working at once, on every phone. Then scan the new code on your phones.</p></section>' +
+      '<section class="card"><h3>Forget this phone</h3><p class="small muted">Removes the link, the last update and the PIN from this phone. To use it again, scan the phone code again.</p><button class="btn ghost wide" data-act="forgot">Forget this phone</button></section>';
   }
   function viewComputers() {
     const us = updates().sort((a, b) => String(a.deviceName).localeCompare(String(b.deviceName)));
@@ -762,7 +794,7 @@
     const title = pinStage === 'name' ? '' : setup ? (pinStage === 'new' ? 'Choose a 4-digit PIN' : 'Type it again') : 'Enter your PIN';
     if (pinStage === 'name') {
       app.innerHTML = '<div class="lock"><div class="mark big">' + esc(((link.n || 'L').trim().charAt(0) || 'L').toUpperCase()) + '</div><h1>' + esc(link.n || 'Liquid HQ') + '</h1><p class="muted">Every branch, live, in your hand.</p>' +
-        '<div class="field"><label>Name this phone</label><input id="pname1" maxlength="40" placeholder="For example Charles iPhone" value="' + esc(S.me.name) + '"></div><button class="btn primary wide" data-act="nameNext">Next</button></div>';
+        '<div class="field"><label>Name this phone</label><input id="pname1" maxlength="40" placeholder="For example Charles iPhone" value="' + esc(S.me.name) + '"></div><button class="btn primary wide" data-act="nameNext">Next</button>' + openInApp() + '</div>';
       setTimeout(() => { const i = $('#pname1'); if (i) i.focus(); }, 50);
       return;
     }
@@ -835,8 +867,20 @@
   }
   function pulse() { const d = $('.top .dot.on'); if (d) { d.classList.remove('beat'); void d.offsetWidth; d.classList.add('beat'); } }
   function welcome() {
+    const inApp = NATIVE || /^android-app:/.test(document.referrer) || matchMedia('(display-mode: standalone)').matches;
     app.innerHTML = '<div class="lock"><div class="mark big">L</div><h1>Liquid HQ</h1><p class="muted">Every branch, live, in your hand.</p>' +
-      '<ol class="steps"><li>On the shop computer, open Liquid, then <b>Settings</b>, <b>HQ</b>.</li><li>Scan the phone code with this phone\'s camera and open the link.</li><li>Put it on the home screen (Share, Add to Home Screen on iPhone; Install app on Android).</li></ol><p class="brandline">Powered by Liquid<br>Made by C\'saether Vision</p></div>';
+      '<ol class="steps"><li>On the shop computer, open Liquid, then <b>Settings</b>, <b>HQ</b>, <b>Show the phone code</b>.</li>' +
+      (NATIVE ? '<li>Scan the code with the iPhone camera, open the link, then tap <b>Open in the app</b>. Or copy the link and paste it below.</li></ol>' +
+        '<div class="field"><label>Phone link</label><input id="plink" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://..."></div><button class="btn primary wide" data-act="pasteLink">Open</button>'
+        : '<li>Scan the code with this phone\'s camera and open the link.</li>' + (inApp ? '' : '<li>Put it on the home screen (Share, Add to Home Screen on iPhone; Install app on Android).</li>') + '</ol>') +
+      '<p class="brandline">Powered by Liquid<br>Made by C\'saether Vision</p></div>';
+  }
+  // iPhone Safari with the link: offer to hand it to the App Store app (it holds the link from then on).
+  function openInApp() {
+    if (NATIVE || !/iphone|ipad/i.test(navigator.userAgent) || navigator.standalone || !link) return '';
+    const p = { ...link }; delete p.o;
+    const href = 'liquidhq://open?h=' + encodeURIComponent(location.host) + '#p=' + bytesB64u(enc.encode(JSON.stringify(p)));
+    return '<a class="btn ghost wide" href="' + esc(href) + '">Have the Liquid HQ app? Open in the app</a>';
   }
   let toastT = null;
   function toast(text, tone) {
@@ -853,6 +897,7 @@
     if (a === 'back') { S.stack.pop(); render(); return; }
     if (a === 'lock') return lock();
     if (a === 'forgot') { if (confirmLike(t, 'Tap again to forget this phone\'s link. You will need to scan the phone code again.')) { localStorage.clear(); sessionStorage.clear(); idb(st => st.clear()).catch(() => {}); location.replace('/'); } return; }
+    if (a === 'pasteLink') { if (!takeLink(($('#plink').value || '').trim())) toast('That is not a Liquid HQ phone link. Copy it again from the shop computer.', 'bad'); return; }
     if (a === 'nameNext') { const n = ($('#pname1').value || '').trim(); if (!n) return toast('Type a name for this phone.', 'bad'); S.me.name = n.slice(0, 40); store('lqhq-me', S.me); pinStage = 'new'; return lockScreen(); }
     if (a === 'filter') { S.feedFilter = v; render(); return; }
     if (a === 'older') { if (!S.feed.length) return; S.older = true; ws.send(JSON.stringify({ t: 'more', before: S.feed[S.feed.length - 1]._seq })); render(); return; }
@@ -963,7 +1008,7 @@
   window.addEventListener('online', () => { if (link && !ws) { wsTries = 0; connect(); } });
   setInterval(() => { if (document.visibilityState === 'visible' && link && !S.locked) { localStorage.setItem('lqhq-seen', String(Date.now())); if (!typing) paintTop(); } }, 20000);
 
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if (!NATIVE && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   if (!link) { welcome(); return; }
   fromCache().then(() => {
     if (needsLock()) lock(); else render();

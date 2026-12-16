@@ -1,0 +1,18 @@
+{
+  "name": "liquid-hq-iphone",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Liquid HQ for the App Store: the same phone app as hq/public, packed inside a native iPhone app.",
+  "scripts": {
+    "web": "node copy-web.js",
+    "sync": "node copy-web.js && cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor/app": "9.0.2",
+    "@capacitor/core": "9.2.0",
+    "@capacitor/ios": "9.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.0"
+  }
+}

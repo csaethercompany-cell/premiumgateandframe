@@ -1,0 +1,11 @@
+{
+  "appId": "com.csaethervision.liquidhq",
+  "appName": "Liquid HQ",
+  "webDir": "www",
+  "backgroundColor": "#0b0c0f",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0b0c0f",
+    "scheme": "Liquid HQ"
+  }
+}

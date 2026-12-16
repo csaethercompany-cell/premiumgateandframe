@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Liquid HQ privacy policy</title>
+<style>
+  body { margin: 0; background: #0b0c0f; color: #e9e9ec; font: 16px/1.6 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 48px 24px 72px; }
+  h1 { font-weight: 300; font-size: 34px; margin: 0 0 4px; }
+  h2 { font-weight: 500; font-size: 18px; margin: 32px 0 8px; }
+  p, li { color: #c4c4ca; }
+  .muted { color: #8a8a92; font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Liquid HQ privacy policy</h1>
+<p class="muted">Liquid HQ is the phone app for the Liquid point of sale, made by C'saether Vision. Last updated 16 December 2026.</p>
+
+<h2>What the app shows</h2>
+<p>Liquid HQ shows a business owner or manager their own shops: sales, stock, quotations, expenses waiting for approval and other activity. It can also make a sale, a quotation or a stock transfer, which the shop computer carries out.</p>
+
+<h2>Who can read your data</h2>
+<p>Your business data is locked (AES-256-GCM) on the shop computer before it leaves, with a key that only your shop computers and your linked phones hold. The key travels to the phone inside the phone link, after the # sign, which is never sent to any server.</p>
+<p>The Liquid HQ relay, which passes updates between the shop computers and the phones, stores only that locked text and cannot read it. C'saether Vision cannot read it either.</p>
+
+<h2>What the relay keeps</h2>
+<ul>
+  <li>Locked updates and activity from your shop computers, kept for up to 8 days.</li>
+  <li>Locked messages (orders) from your phones to a shop computer, kept until carried out or for up to 30 days.</li>
+  <li>A one-way fingerprint (SHA-256) of each computer and phone token, so it can check who is allowed in.</li>
+  <li>If you turn on alerts: the push address your phone's maker (Apple or Google) gives the app, and your alert choices, locked.</li>
+</ul>
+<p>The relay runs on Cloudflare. Like any web service it sees the internet address a request comes from while answering it. Liquid HQ has no advertising, no tracking and no analytics, and does not sell or share data.</p>
+
+<h2>On your phone</h2>
+<p>The phone keeps the link, the last update it received and your PIN in a scrambled form (PBKDF2), so the app opens quickly and stays locked when you are away. Alerts are locked until they reach your phone.</p>
+
+<h2>Removing your data</h2>
+<p>In the app, More, Lock and this phone, Forget this phone removes everything from the phone. On a shop computer, Liquid, Settings, HQ, Make a new phone link stops every old phone link at once, and Stop sending from this computer ends its updates. Updates that are no longer sent are removed from the relay within 8 days.</p>
+
+<h2>Children</h2>
+<p>Liquid HQ is a business tool and is not meant for children.</p>
+
+<h2>Questions</h2>
+<p>Write to the business that gave you access to Liquid HQ, or to C'saether Vision, the maker of Liquid.</p>
+</main>
+</body>
+</html>
