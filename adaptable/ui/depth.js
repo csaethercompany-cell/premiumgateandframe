@@ -22,10 +22,9 @@
   const easeOut = t => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
   const span = (t, a, b) => clamp((t - a) / (b - a), 0, 1);
 
-  function stillWanted() {
-    if (A.lookState && A.lookState.motion === false) return true;
-    try { return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; }
-  }
+  // The person's Animations switch decides, as everywhere else in Liquid. (Windows' "animation effects"
+  // setting is off on many shop computers and silently hid the Stamp; it no longer does.)
+  function stillWanted() { return !!(A.lookState && A.lookState.motion === false); }
 
   /* Which moment: Horizon once per version on this computer, Stamp after that. */
   function whichMoment() {
@@ -66,15 +65,27 @@
       if (!ctx) { still(); return; }
       el.dataset.kind = kind;
       const film = kind === 'horizon' ? horizon() : stamp();
-      let t0 = 0, first = [], prev = 0, lastNow = 0;
-      const size = () => { const d = Math.min(2, window.devicePixelRatio || 1); cv.width = Math.round(innerWidth * d); cv.height = Math.round(innerHeight * d); ctx.setTransform(d, 0, 0, d, 0, 0); };
+      let t0 = 0, n = 0, slow = [], prev = 0, lastNow = 0, sw = 0, sh = 0, sd = 0;
+      // The canvas follows the window: Liquid's window is maximised just after it shows, and a canvas sized before
+      // that drew the Horizon off to one side. Checked on every frame (it costs nothing when nothing changed).
+      const size = () => {
+        const d = Math.min(2, window.devicePixelRatio || 1);
+        if (innerWidth === sw && innerHeight === sh && d === sd) return;
+        sw = innerWidth; sh = innerHeight; sd = d;
+        cv.width = Math.round(sw * d); cv.height = Math.round(sh * d); ctx.setTransform(d, 0, 0, d, 0, 0);
+      };
       size();
       const frame = now => {
         raf = 0;
         if (gone) return;
+        size();
+        n++;
+        // The first frames while Liquid opens are always slow (the window is shown, maximised and the sign-in drawn
+        // underneath). They are not counted, and the film starts after them, so it plays from its first frame.
+        if (n <= 3) { stage(ctx, innerWidth, innerHeight); prev = now; raf = requestAnimationFrame(frame); return; }
         if (!t0) t0 = now;
-        // A slow computer gets the still logo: the first frames must come at a usable pace.
-        if (first.length < 6) { if (prev) first.push(now - prev); prev = now; if (first.length === 6 && first.slice(1).reduce((a, b) => a + b, 0) / 5 > 45) { cv.remove(); still(); return; } }
+        // Only a computer that is truly too slow (frames slower than about 14 a second) gets the still logo.
+        if (slow.length < 8) { slow.push(now - prev); prev = now; if (slow.length === 8 && slow.reduce((a, b) => a + b, 0) / 8 > 70) { cv.remove(); still(); return; } }
         const t = (now - t0) / 1000, dt = lastNow ? Math.min(0.05, (now - lastNow) / 1000) : 0.016;
         lastNow = now;
         film.draw(ctx, innerWidth, innerHeight, t, dt);

@@ -417,6 +417,8 @@
   });
 
   A.go = async function (view) {
+    // Leaving Design puts back the saved look: a colour or look tried there and not saved does not follow the person around.
+    if (A.state.view === 'design' && view !== 'design' && A.state.settings) A.applyLook(A.state.settings.look);
     const order = NAV.map(n => n.id), from = order.indexOf(A.state.view), to = order.indexOf(view);
     if (A.motion && from >= 0 && to >= 0 && from !== to) A.motion.navigate(to > from ? 1 : -1);
     A.state.view = view;

@@ -92,6 +92,52 @@
       '--side-bg': mixHex(p, '#FFFFFF', 0.72), '--side-text': mixHex(p, '#000000', 0.55) } };
   }
 
+  /* ---------- a theme for every look (0.35) ----------
+   * Each look of the Design Law keeps its own theme in look.looks[mode] = { own, primary, accent, theme }:
+   *   own      true: the look's own colours (Functional yellow, Normal coral, Aesthetic terracotta ...)
+   *   primary  the main colour: it takes the place of the look's signature colour
+   *   accent   the second colour: soft highlights, and the bright colour on black bars
+   *   theme    'light', 'dark' or 'adaptable' (the room tinted from the main colour)
+   * Glass Effect ('liquid') keeps the company-wide fields (primary, accent, theme, side) exactly as before.
+   * Colours become --k-* custom properties that ui/looks.css uses in place of each look's fixed colours. */
+  const HEX = /^#[0-9a-f]{6}$/i;
+  A.NATIVE_SHADE = { flow: 'dark', executive: 'dark', professional: 'light', functional: 'light', normal: 'light', aesthetic: 'light' };
+  A.NATIVE_COLOURS = { flow: ['#FF3D9A', '#2F7BFF'], executive: ['#F4F4F5', '#8B8C92'], professional: ['#111317', '#3B6FD8'], functional: ['#FFD400', '#000000'], normal: ['#EE6A43', '#1E1A16'], aesthetic: ['#B5573B', '#26301F'] };
+  A.lookTheme = function (look, mode) {
+    const l = look || {}, r = (l.looks && typeof l.looks === 'object' && l.looks[mode]) || {};
+    const own = r.own !== false || !HEX.test(r.primary || '');
+    const nat = A.NATIVE_COLOURS[mode] || ['#1B1C1E', '#A8A9AD'];
+    return { own, primary: own ? nat[0] : r.primary.toUpperCase(), accent: own ? nat[1] : (HEX.test(r.accent || '') ? r.accent.toUpperCase() : r.primary.toUpperCase()),
+      theme: ['light', 'dark', 'adaptable'].indexOf(r.theme) >= 0 ? r.theme : (A.NATIVE_SHADE[mode] || 'light') };
+  };
+  const onColour = c => lumOf(c) > 0.6 ? '#0A0A0A' : '#FFFFFF';
+  // A colour made light enough to read on a dark room (or on a black bar).
+  function lift(c, min) { let t = 0; while (lumOf(mixHex(c, '#FFFFFF', t)) < min && t < 0.9) t += 0.06; return mixHex(c, '#FFFFFF', t); }
+  // A colour made deep enough to read on paper.
+  function deepen(c, max) { let t = 0; while (lumOf(mixHex(c, '#000000', t)) > max && t < 0.9) t += 0.06; return mixHex(c, '#000000', t); }
+  const K_VARS = ['--k-sig', '--k-sig-text', '--k-on-sig', '--k-sig-2', '--k-on-sig-2', '--k-ink', '--k-on-ink', '--k-tint', '--k-base', '--wave-1', '--wave-2'];
+  /* The --k-* values for a look with a theme. dark: the room is dark. */
+  function lookColours(mode, t, dark) {
+    // A grey or black main colour with a real second colour (Charcoal and gold): the second colour leads.
+    const p = hexToHsl(t.primary).s < 0.15 && hexToHsl(t.accent).s >= 0.25 ? t.accent : t.primary, a = p === t.primary ? t.accent : t.primary, v = {};
+    const sig = dark ? lift(p, 0.42) : lumOf(p) > 0.9 ? deepen(p, 0.75) : p;
+    // the main colour as text on the room: deep enough on paper, light enough on a dark room
+    v['--k-sig-text'] = dark ? lift(p, 0.5) : deepen(p, 0.42);
+    v['--k-sig'] = sig; v['--k-on-sig'] = onColour(sig);
+    // the bright one for black bars and dark rooms: the second colour when it is light enough, else the main colour lifted
+    const sig2 = lumOf(a) >= 0.5 ? a : lift(p, 0.55);
+    v['--k-sig-2'] = sig2; v['--k-on-sig-2'] = onColour(sig2);
+    const ink = dark ? mixHex(p, '#FFFFFF', 0.8) : deepen(mixHex(p, '#101010', 0.45), 0.2);
+    v['--k-ink'] = ink; v['--k-on-ink'] = onColour(ink);
+    v['--k-tint'] = hexToHsl(a).s >= 0.15 ? a : p;
+    if (mode === 'flow') {
+      v['--wave-1'] = dark ? lift(p, 0.3) : p;
+      v['--wave-2'] = dark ? lift(hexToHsl(a).s >= 0.22 ? a : mixHex(p, '#2F7BFF', 0.5), 0.3) : (hexToHsl(a).s >= 0.22 ? a : mixHex(p, '#2F7BFF', 0.5));
+      delete v['--k-sig']; delete v['--k-on-sig'];   // Liquid's main button stays pearl (dark) or ink (light)
+    }
+    return v;
+  }
+
   /* Applies the company look and this person's mode at once, with no reload. */
   A.applyLook = function (look, user) {
     const l = look || {};
@@ -119,11 +165,20 @@
       : eff.mode === 'functional' ? 'still' : eff.mode === 'executive' ? 'aesthetic' : A.isStill(eff.mode) ? 'pro' : eff.mode === 'liquid' || eff.mode === 'flow' ? 'liquid' : eff.mode === 'aesthetic' ? 'aesthetic' : 'normal';
     root.dataset.fx = A.lookState.fx;
     // Light (the default), Dark, or Adaptable: every surface tinted from the company colour.
-    const adapt = !room && l.theme === 'adaptable' ? adaptable(l) : null;
-    ADAPT_VARS.forEach(k => root.style.removeProperty(k));
+    // Glass Effect reads the company-wide fields; every other look reads its own theme (look.looks[mode]).
+    const lt = room ? A.lookTheme(l, eff.mode) : null;
+    A.lookState.theme = lt;
+    const adapt = room ? (lt.theme === 'adaptable' ? adaptable({ primary: lt.primary }) : null) : (l.theme === 'adaptable' ? adaptable(l) : null);
+    ADAPT_VARS.concat(K_VARS).forEach(k => root.style.removeProperty(k));
     root.style.removeProperty('--on-primary');
-    if (adapt) { Object.keys(adapt.vars).forEach(k => root.style.setProperty(k, adapt.vars[k])); root.dataset.adapt = 'on'; } else delete root.dataset.adapt;
-    root.dataset.theme = room || (adapt ? adapt.base : (l.theme === 'dark' ? 'dark' : 'light'));
+    if (adapt) {
+      // A look keeps its own soft highlights and finish; only the room and the ink take the tint.
+      Object.keys(adapt.vars).forEach(k => { if (!room || ['--metal', '--soft', '--soft-2', '--side-bg', '--side-text'].indexOf(k) < 0) root.style.setProperty(k, adapt.vars[k]); });
+      if (room) root.style.setProperty('--k-base', adapt.vars['--panel']);
+      root.dataset.adapt = 'on';
+    } else delete root.dataset.adapt;
+    root.dataset.theme = room ? (adapt ? adapt.base : lt.theme) : (adapt ? adapt.base : (l.theme === 'dark' ? 'dark' : 'light'));
+    if (room && !lt.own) { const kv = lookColours(eff.mode, lt, root.dataset.theme === 'dark'); Object.keys(kv).forEach(k => root.style.setProperty(k, kv[k])); }
     const dark = root.dataset.theme === 'dark';
     const g = A.glowFor(l, dark);
     // Text on the company colour: dark on a light colour, light on a dark one. In Liquid the main colour is the edge-light pair.
@@ -135,9 +190,12 @@
     root.style.setProperty('--lq-left', g[0]);
     root.style.setProperty('--lq-right', g[1]);
     // Liquid's wave takes the company colours; a grey or black brand gets the signature pink and blue.
+    // (A Liquid theme has already set its own wave colours above.)
     const sig = hexToHsl(l.primary).s < 0.22;
-    root.style.setProperty('--wave-1', sig ? '#FF3D9A' : (l.primary || '#FF3D9A'));
-    root.style.setProperty('--wave-2', sig ? '#2F7BFF' : (l.accent && hexToHsl(l.accent).s >= 0.22 ? l.accent : mixHex(l.primary, '#2F7BFF', 0.5)));
+    if (!(lt && !lt.own && eff.mode === 'flow')) {
+      root.style.setProperty('--wave-1', sig ? '#FF3D9A' : (l.primary || '#FF3D9A'));
+      root.style.setProperty('--wave-2', sig ? '#2F7BFF' : (l.accent && hexToHsl(l.accent).s >= 0.22 ? l.accent : mixHex(l.primary, '#2F7BFF', 0.5)));
+    }
     root.dataset.anim = 'liquid';
     // Liquid's wave: one fixed element behind everything, made once (it is hidden in the other looks).
     if (eff.mode === 'flow' && document.body && !document.getElementById('flowWave')) {
@@ -168,7 +226,7 @@
     const ink = dark ? '#FFFFFF' : '#121214';
     if (mode === 'professional' || mode === 'functional') return { ledger: true, ink: mode === 'functional' && !dark ? '#000000' : ink };
     if (mode === 'aesthetic') return { ink: dark ? '#EEE8DF' : '#26301F' };
-    if (mode === 'flow') return { ink: '#FFFFFF', edges: true };
+    if (mode === 'flow') return { ink: dark ? '#FFFFFF' : '#121214', edges: true };
     return { ink, edges: mode === 'executive' || mode === 'normal' };
   }
   /* A Liquid mark for the current mode. size in pixels. opts.label for screen readers, opts.onDark. */
@@ -335,9 +393,14 @@
       kick();
     },
     /* The signature moment: a sale paid, stock saved, a day closed. The droplet falls in. */
-    success() { A.moment('paid'); if (!A.motionOn()) return; fall = { start: performance.now(), splashed: false }; S.level.v -= 260; kick(); },
+    success() { A.moment('paid'); hairlinePlay('paid'); if (!A.motionOn()) return; fall = { start: performance.now(), splashed: false }; S.level.v -= 260; kick(); },
     /* Signing in: the box fills, the water settles, then the droplet lands. */
-    pour() {
+    pour(asked) {
+      // The Hairline looks each pour in their own way (ui/looks.css, "the water in each look").
+      if (A.lookState.mode !== 'liquid') {
+        if (A.lookState.motion === false) { if (asked) A.toast('Animations are off for you. Turn them on in Design, My look.'); return; }
+        hairlinePlay('pour'); return;
+      }
       if (!A.motionOn()) return;
       S.level.x = 300; S.level.v = 0; slosh(1, 90);
       fall = { start: performance.now(), delay: 900, splashed: false };
@@ -353,6 +416,23 @@
     debug: () => ({ h: Array.from(h).map(x => +x.toFixed(3)), v: Array.from(v).map(x => +x.toFixed(3)), S: JSON.parse(JSON.stringify(S)), fall, moving: pointer.moving }),
     feel: FEEL
   };
+
+  /* The Hairline's water. Every look but Glass Effect draws its mark (no simulation), so its water moves with a
+   * short CSS animation of its own: Liquid pours and ripples, Executive draws the level, Professional stamps,
+   * Functional snaps up in three steps, Normal settles with a bounce, Aesthetic drifts in. 'pour' fills the box
+   * (signing in, Play the water), 'paid' drops the droplet in (a paid sale). Each runs once and ends. */
+  let hlTimer = 0;
+  const HL_KINDS = ['hl-pour', 'hl-paid'];
+  function hairlinePlay(kind) {
+    if (A.lookState.mode === 'liquid' || A.lookState.motion === false) return;
+    const marks = A.$$('.lq-hl'); if (!marks.length) return;
+    clearTimeout(hlTimer);
+    marks.forEach(m => HL_KINDS.forEach(c => m.classList.toggle(c, false)));
+    void document.body.offsetWidth;
+    marks.forEach(m => m.classList.add('hl-' + kind));
+    hlTimer = setTimeout(() => A.$$('.lq-hl').forEach(m => HL_KINDS.forEach(c => m.classList.toggle(c, false))), 2600);
+  }
+  A.hairlinePlay = hairlinePlay;
 
   /* A moment that means something (a paid sale): <html data-moment> is set for as long as the look's signature
    * takes, and each look answers it in looks.css (Functional's header turns green with PAID, Professional's

@@ -171,7 +171,6 @@
       A.$('#f-save').onclick = () => saveSettings({ businessType: A.$('#b-type').value, features: A.$$('[data-f]').filter(x => x.checked).map(x => x.dataset.f) });
     },
     look(el, s) {
-      // Ready-made company colour pairs. The first matches the Premium Gate & Frame website.
       // Ready-made themes: colours, light or dark, and the side menu, chosen to sit well together.
       // [name, main colour, second colour, light/dark, side menu, note]. The first matches the Premium Gate & Frame website.
       const PRESETS = [
@@ -190,67 +189,101 @@
       ];
       const SIDES = [['classic', 'Classic'], ['light', 'Light'], ['dark', 'Dark'], ['brand', 'Company colour']];
       const GLOW = [['match', 'Match my colours'], ['signature', 'Liquid pink and blue'], ['custom', 'My own pair']];
-      const l = Object.assign({ glow: 'match' }, s.look); let logo = s.company.logo, logoInfo = s.company.logoInfo || null;
+      const NAME = m => (A.MODE_INFO.find(x => x[0] === m) || [m, m])[1];
+      const l = Object.assign({ glow: 'match' }, JSON.parse(JSON.stringify(s.look || {}))); let logo = s.company.logo, logoInfo = s.company.logoInfo || null;
+      l.looks = l.looks && typeof l.looks === 'object' ? l.looks : {};
+      const u = A.state.user, userMotion = !(u && u.prefs && u.prefs.motion === false);
+      // The look whose colours are being changed: the one this person sees (their own pick, or everyone's look).
+      let target = A.effectiveLook(s.look, u).mode;
+      const glass = () => target === 'liquid';
+      const rec = () => A.lookTheme(l, target);
+      const setRec = patch => { const t = rec(); l.looks[target] = Object.assign({ own: t.own, primary: t.primary, accent: t.accent, theme: t.theme }, patch); };
+      // What the theme cards, colours and light/dark show for the look being changed.
+      const cur = () => glass() ? { own: false, primary: l.primary, accent: l.accent, theme: l.theme || 'light', side: l.side || 'classic' } : rec();
       const draw = async () => {
+        const c = cur();
         const glowNow = A.glowFor(l, l.mode === 'liquid' || l.theme === 'dark');
+        const lookChips = A.MODE_INFO.map(x => '<button data-v="' + x[0] + '" class="' + (target === x[0] ? 'on' : '') + '">' + x[1] + '</button>').join('');
+        const themeCard = (p, i) => {
+          const on = glass() ? (l.primary === p[1] && l.accent === p[2] && (l.theme || 'light') === p[3] && (l.side || 'classic') === p[4])
+            : (!c.own && c.primary === p[1] && c.accent === p[2] && c.theme === p[3]);
+          return '<button class="preset theme-card' + (on ? ' on' : '') + '" data-ti="' + i + '"><span class="th-prev th-' + p[3] + (glass() ? '' : ' th-look') + '" style="--tp:' + p[1] + ';--ta:' + p[2] + '">' +
+            (glass() ? '<i class="th-side th-side-' + p[4] + '"></i>' : '') + '<i class="th-main"><b></b><b></b><b></b></i></span><span class="small"><b>' + p[0] + '</b><br><span class="muted">' + p[5] + '</span></span></button>';
+        };
+        const nat = A.NATIVE_COLOURS[target] || ['#1B1C1E', '#A8A9AD'];
         el.innerHTML = '<div class="cols-2" style="align-items:start"><div class="card stack"><h3>Company design</h3>' +
           '<p class="small muted" style="margin-top:-6px">Everyone in the business sees this. Changes show straight away; press Save to keep them.</p>' +
           '<div><div class="eyebrow" style="margin-bottom:8px">Logo</div><div class="dropzone" id="lg">' + (logo ? '<img src="' + A.esc(logo) + '" alt="Logo">' : A.icon('upload', 28) + '<div><b>Add your logo</b></div><div class="small muted">PNG with a see-through background</div>') + '</div>' +
           (logo && !logoInfo ? '<p class="small lnote">This logo was added before Liquid checked logos, so it is shown plainly. Upload it again as a PNG with a see-through background and Liquid will take it into its water and colours.</p>' : '') +
           (logo ? '<div class="row" style="margin-top:6px"><button class="btn small" id="lgc">' + A.icon('upload', 15) + ' Change logo</button><button class="btn ghost small" id="lgx">Remove logo</button></div>' : '') +
           '<details class="small muted" style="margin-top:8px"><summary>What logo works best</summary><ul style="margin:6px 0 0 18px;padding:0">' + A.LOGO_RULES.map(x => '<li>' + A.esc(x) + '</li>').join('') + '</ul></details></div>' +
-          '<div><div class="eyebrow" style="margin-bottom:8px">Themes</div>' +
-            '<p class="small muted" style="margin:-2px 0 8px">Themes, the side menu and the edge light dress Glass Effect. The other looks keep their own paper and ink; Liquid\'s wave takes your main and second colours.</p><div class="swatches">' +
-            PRESETS.map((p, i) => '<button class="preset theme-card' + (l.primary === p[1] && l.accent === p[2] && (l.theme || 'light') === p[3] && (l.side || 'classic') === p[4] ? ' on' : '') + '" data-ti="' + i + '"><span class="th-prev th-' + p[3] + '" style="--tp:' + p[1] + ';--ta:' + p[2] + '"><i class="th-side th-side-' + p[4] + '"></i><i class="th-main"><b></b><b></b><b></b></i></span><span class="small"><b>' + p[0] + '</b><br><span class="muted">' + p[5] + '</span></span></button>').join('') + '</div>' +
+          '<div><div class="eyebrow" style="margin-bottom:8px">Colours for the look</div><div class="seg wrap" id="lookFor">' + lookChips + '</div>' +
+            '<p class="small muted" style="margin:6px 0 0">Every look keeps its own theme. You are changing <b>' + A.esc(NAME(target)) + '</b>' + (target === A.effectiveLook(s.look, u).mode ? ' (the look you are using)' : '') + '; the other looks keep theirs.</p></div>' +
+          '<div><div class="eyebrow" style="margin-bottom:8px">Themes for ' + A.esc(NAME(target)) + '</div>' +
+            '<p class="small muted" style="margin:-2px 0 8px">' + (glass() ? 'Glass Effect paints the whole app in your company colours, with the side menu and the edge light.' : target === 'flow' ? 'Liquid\'s wave and glints take the main and second colours.' : 'The main colour takes the place of ' + NAME(target) + '\'s own colour; the second colour is used for soft highlights and on dark bars.') + '</p><div class="swatches">' +
+            (glass() ? '' : '<button class="preset theme-card' + (c.own ? ' on' : '') + '" data-own="1"><span class="th-prev th-' + (A.NATIVE_SHADE[target] || 'light') + ' th-look" style="--tp:' + nat[0] + ';--ta:' + nat[1] + '"><i class="th-main"><b></b><b></b><b></b></i></span><span class="small"><b>' + A.esc(NAME(target)) + '\'s own</b><br><span class="muted">' + (target === 'flow' ? 'Your company colours' : 'As designed') + '</span></span></button>') +
+            PRESETS.map(themeCard).join('') + '</div>' +
             '<div id="sugg" class="swatches" style="margin-top:10px"></div>' +
-            '<div class="row" style="margin-top:10px"><label class="row small"><input type="color" id="c1" value="' + l.primary + '"> Main colour</label><label class="row small"><input type="color" id="c2" value="' + l.accent + '"> Second colour</label></div></div>' +
-          '<div><div class="eyebrow" style="margin-bottom:8px">Side menu</div><div class="seg" data-k="side">' + SIDES.map(o => '<button data-v="' + o[0] + '" class="' + ((l.side || 'classic') === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>' +
-            '<p class="small muted" style="margin:6px 0 0">Classic: a light menu with dark name plates. Company colour paints the whole side menu in your main colour.</p></div>' +
-          '<div><div class="eyebrow" style="margin-bottom:8px">Light, dark or adaptable</div><div class="seg" data-k="theme">' + [['light', 'Light'], ['dark', 'Dark'], ['adaptable', 'Adaptable']].map(o => '<button data-v="' + o[0] + '" class="' + ((l.theme || 'light') === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>' +
-            '<p class="small muted" style="margin:6px 0 0">Adaptable paints the whole app in your company colours: a deep colour gives a rich tinted room, a light colour a soft tinted one.</p>' +
-            ((l.theme || 'light') === 'adaptable' ? '<div class="eyebrow" style="margin:12px 0 8px">Motion with Adaptable</div><div class="seg" data-k="adaptMotion">' + [['still', 'Still'], ['normal', 'Normal'], ['liquid', 'Liquid']].map(o => '<button data-v="' + o[0] + '" class="' + ((l.adaptMotion || 'normal') === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>' +
+            '<div class="row" style="margin-top:10px"><label class="row small"><input type="color" id="c1" value="' + c.primary + '"> Main colour</label><label class="row small"><input type="color" id="c2" value="' + c.accent + '"> Second colour</label></div></div>' +
+          (glass() ? '<div><div class="eyebrow" style="margin-bottom:8px">Side menu</div><div class="seg" data-k="side">' + SIDES.map(o => '<button data-v="' + o[0] + '" class="' + ((l.side || 'classic') === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>' +
+            '<p class="small muted" style="margin:6px 0 0">Classic: a light menu with dark name plates. Company colour paints the whole side menu in your main colour.</p></div>' : '') +
+          '<div><div class="eyebrow" style="margin-bottom:8px">Light, dark or adaptable</div><div class="seg" id="shade">' + [['light', 'Light'], ['dark', 'Dark'], ['adaptable', 'Adaptable']].map(o => '<button data-v="' + o[0] + '" class="' + (c.theme === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>' +
+            '<p class="small muted" style="margin:6px 0 0">Adaptable tints the whole room from the main colour: a deep colour gives a rich tinted room, a light colour a soft tinted one.</p>' +
+            (glass() && (l.theme || 'light') === 'adaptable' ? '<div class="eyebrow" style="margin:12px 0 8px">Motion with Adaptable</div><div class="seg" data-k="adaptMotion">' + [['still', 'Still'], ['normal', 'Normal'], ['liquid', 'Liquid']].map(o => '<button data-v="' + o[0] + '" class="' + ((l.adaptMotion || 'normal') === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>' +
               '<p class="small muted" style="margin:6px 0 0">' + ({ still: 'Nothing moves: figures and tables appear at once.', normal: 'Gentle: rows slide in, totals count up, bars grow.', liquid: 'Fuller and glassy: figures flow in with light, bars fill like liquid.' })[l.adaptMotion || 'normal'] + '</p>' : '') + '</div>' +
           '<div><div class="eyebrow" style="margin-bottom:8px">Look for everyone</div><div class="modes">' + A.MODE_INFO.map(x => '<button class="mode-card' + ((l.mode || 'normal') === x[0] ? ' on' : '') + '" data-lmode="' + x[0] + '"><span class="mode-prev" data-prev="' + x[0] + '"></span><b>' + x[1] + '</b><span class="small muted">' + x[2] + '</span></button>').join('') + '</div>' +
           '<label class="switch" style="margin-top:6px"><input type="checkbox" id="lk-lock"' + (l.lockMode ? ' checked' : '') + '><i></i> Same look for everyone (staff cannot change it)</label></div>' +
-          '<div><div class="eyebrow" style="margin-bottom:8px">Light on the Liquid logo</div><div class="seg" id="glowSeg">' + GLOW.map(g => '<button data-g="' + g[0] + '" class="' + (l.glow === g[0] ? 'on' : '') + '">' + g[1] + '</button>').join('') + '</div>' +
+          (glass() ? '<div><div class="eyebrow" style="margin-bottom:8px">Light on the Liquid logo</div><div class="seg" id="glowSeg">' + GLOW.map(g => '<button data-g="' + g[0] + '" class="' + (l.glow === g[0] ? 'on' : '') + '">' + g[1] + '</button>').join('') + '</div>' +
           (l.glow === 'custom' ? '<div class="row" style="margin-top:10px"><label class="row small"><input type="color" id="g1" value="' + (l.glowLeft || '#FF3D9A') + '"> Left</label><label class="row small"><input type="color" id="g2" value="' + (l.glowRight || '#2F7BFF') + '"> Right</label></div>' : '') +
-          '<p class="small muted" style="margin:8px 0 0">' + (l.glow === 'match' ? 'The glass box takes its light from your company colours, so the logo looks like part of your brand.' : l.glow === 'signature' ? 'The original Liquid colours: pink on the left, blue on the right.' : 'Pick any two colours.') + '</p></div>' +
+          '<p class="small muted" style="margin:8px 0 0">' + (l.glow === 'match' ? 'The glass box takes its light from your company colours, so the logo looks like part of your brand.' : l.glow === 'signature' ? 'The original Liquid colours: pink on the left, blue on the right.' : 'Pick any two colours.') + '</p></div>' : '') +
           '<div class="row"><button class="btn primary" id="lk-save">Save design</button><button class="btn ghost" id="lk-undo">Undo changes</button></div></div>' +
-          '<div class="stack"><div class="card"><h3>Preview</h3>' +
-            '<div class="plate-dark" style="padding:18px;display:flex;align-items:center;gap:16px;margin-bottom:14px">' + (logo && logoInfo ? A.liquidCo(84, { onDark: true, settings: { company: { name: s.company.name, logo, logoInfo } } }) : !logo ? A.liquidCo(84, { onDark: true, monogram: true, settings: { company: { name: s.company.name } } }) : A.liquid(84, { onDark: true })) + '<div style="position:relative;z-index:1"><div class="eyebrow" style="color:#A3A6AC">Point of sale</div><div style="font-family:var(--f-display);font-size:24px" class="metal-text" data-silver>' + A.esc(s.company.name) + '</div>' +
+          '<div class="stack"><div class="card"><h3>Preview: ' + A.esc(NAME(target)) + '</h3>' +
+            '<div class="plate-dark pv-plate" style="padding:18px;display:flex;align-items:center;gap:16px;margin-bottom:14px">' + (glass() ? (logo && logoInfo ? A.liquidCo(84, { onDark: true, settings: { company: { name: s.company.name, logo, logoInfo } } }) : !logo ? A.liquidCo(84, { onDark: true, monogram: true, settings: { company: { name: s.company.name } } }) : A.liquid(84, { onDark: true })) : A.liquid(84, { onDark: true })) + '<div style="position:relative;z-index:1"><div class="eyebrow">Point of sale</div><div style="font-family:var(--f-display);font-size:24px" class="metal-text" data-silver>' + A.esc(s.company.name) + '</div>' +
             '<button class="btn small" id="pv-water" style="margin-top:8px">Play the water</button></div></div>' +
             '<div class="row" style="margin-bottom:12px"><button class="btn primary">Main button</button><button class="btn">Normal button</button><span class="pill info">New stock</span><span class="pill out">Out</span><span class="pill ok">In stock</span></div>' +
             '<div class="row" style="margin-bottom:12px"><div class="seg"><button class="on">Today</button><button>Week</button><button>Month</button></div></div>' +
             '<div class="row"><label class="switch"><input type="checkbox" checked><i></i> A switch</label><label class="row small"><input type="checkbox" checked> A tick box</label><label class="row small"><input type="checkbox"> Another</label></div>' +
-            '<p class="small muted" style="margin:12px 0 0">Light on the logo now: <span class="pill" style="background:linear-gradient(90deg,' + glowNow[0] + ' 0 50%,' + glowNow[1] + ' 50%);width:46px;height:18px;padding:0"></span></p>' +
+            (glass() ? '<p class="small muted" style="margin:12px 0 0">Light on the logo now: <span class="pill" style="background:linear-gradient(90deg,' + glowNow[0] + ' 0 50%,' + glowNow[1] + ' 50%);width:46px;height:18px;padding:0"></span></p>' : '') +
           '</div></div></div>';
-        if (logo) { const cs = await A.coloursFromImage(logo); A.$('#sugg').innerHTML = cs.length ? '<span class="small muted" style="width:100%">From your logo: tap for the main colour, Shift-tap for the second</span>' + cs.map(c => '<div class="swatch" data-c="' + c + '" style="background:' + c + '"></div>').join('') : ''; A.$$('[data-c]').forEach(w => w.onclick = e => { l[e.shiftKey ? 'accent' : 'primary'] = w.dataset.c; preview(); draw(); }); }
+        if (logo) { const cs = await A.coloursFromImage(logo); A.$('#sugg').innerHTML = cs.length ? '<span class="small muted" style="width:100%">From your logo: tap for the main colour, Shift-tap for the second</span>' + cs.map(x => '<div class="swatch" data-c="' + x + '" style="background:' + x + '"></div>').join('') : ''; A.$$('[data-c]').forEach(w => w.onclick = e => { setColour(e.shiftKey ? 'accent' : 'primary', w.dataset.c); preview(); draw(); }); }
         const upload = async () => {
           const res = await A.uploadLogo(); if (!res) return;
           logo = res.logo; logoInfo = res.info; l.primary = res.theme.primary; l.accent = res.theme.accent; l.glow = 'match';
+          if (!glass()) setRec({ own: false, primary: res.theme.primary, accent: res.theme.accent });
           preview(); await draw(); A.toast('Logo and colours set. Press Save to keep them.', 'ok');
           if (A.motion) setTimeout(() => A.motion.pour(), 200);
         };
         A.$('#lg').onclick = upload;
         const lc = A.$('#lgc'); if (lc) lc.onclick = upload;
         const lx = A.$('#lgx'); if (lx) lx.onclick = () => { logo = ''; logoInfo = null; draw(); };
-        A.$$('[data-ti]').forEach(b => b.onclick = () => { const p = PRESETS[+b.dataset.ti]; l.primary = p[1]; l.accent = p[2]; l.theme = p[3]; l.side = p[4]; preview(); draw(); });
-        A.$('#c1').oninput = e => { l.primary = e.target.value; preview(); };
-        A.$('#c2').oninput = e => { l.accent = e.target.value; preview(); };
+        A.$$('#lookFor button').forEach(b => b.onclick = () => { target = b.dataset.v; preview(); draw(); });
+        A.$$('[data-ti]').forEach(b => b.onclick = () => {
+          const p = PRESETS[+b.dataset.ti];
+          if (glass()) { l.primary = p[1]; l.accent = p[2]; l.theme = p[3]; l.side = p[4]; } else setRec({ own: false, primary: p[1], accent: p[2], theme: p[3] });
+          preview(); draw();
+        });
+        const own = A.$('[data-own]'); if (own) own.onclick = () => { setRec({ own: true, theme: A.NATIVE_SHADE[target] || 'light' }); preview(); draw(); };
+        A.$('#c1').oninput = e => { setColour('primary', e.target.value); preview(); };
+        A.$('#c2').oninput = e => { setColour('accent', e.target.value); preview(); };
         A.$('#c1').onchange = A.$('#c2').onchange = () => draw();
+        A.$$('#shade button').forEach(b => b.onclick = () => { if (glass()) l.theme = b.dataset.v; else setRec({ theme: b.dataset.v }); preview(); draw(); });
         A.$$('.seg[data-k] button').forEach(b => b.onclick = () => { l[b.parentNode.dataset.k] = b.dataset.v; preview(); draw(); });
         A.$$('#glowSeg button').forEach(b => b.onclick = () => { l.glow = b.dataset.g; preview(); draw(); });
         A.$$('[data-prev]', el).forEach(p => { p.innerHTML = A.miniLogo(p.dataset.prev); });
-        A.$$('[data-lmode]').forEach(b => b.onclick = () => { l.mode = b.dataset.lmode; preview(); draw(); });
+        // Picking everyone's look also shows it here, so its colours can be set at once.
+        A.$$('[data-lmode]').forEach(b => b.onclick = () => { l.mode = b.dataset.lmode; target = l.mode; preview(); draw(); });
         A.$('#lk-lock').onchange = e => { l.lockMode = e.target.checked; };
         const g1 = A.$('#g1'), g2 = A.$('#g2');
         if (g1) { g1.onchange = e => { l.glowLeft = e.target.value.toUpperCase(); preview(); draw(); }; g2.onchange = e => { l.glowRight = e.target.value.toUpperCase(); preview(); draw(); }; }
-        A.$('#pv-water').onclick = () => { if (A.motion) A.motion.pour(); };
+        A.$('#pv-water').onclick = () => { if (A.motion) A.motion.pour(true); };
         A.$('#lk-save').onclick = async () => { if (await saveSettings({ look: l, company: logo === s.company.logo ? {} : { logo, logoInfo } }, 'Your new design is saved.')) A.renderShell(); };
         A.$('#lk-undo').onclick = () => { A.applyLook(s.look); A.go(A.state.view); };
       };
-      // The preview shows the company look as staff will see it: this person's own choice is set aside here.
-      const preview = () => A.applyLook(l, { prefs: {} });
+      // A main or second colour picked by hand: for Glass Effect the company colours, for any other look its own theme.
+      const setColour = (k, v) => { v = String(v).toUpperCase(); if (glass()) l[k] = v; else setRec({ own: false, [k]: v }); };
+      // The preview shows the look being changed with these colours; the person's Animations switch is kept.
+      const preview = () => A.applyLook(Object.assign({}, l, { mode: target, lockMode: true }), { prefs: { motion: userMotion } });
+      preview();
       draw();
     },
     receipt(el, s) {

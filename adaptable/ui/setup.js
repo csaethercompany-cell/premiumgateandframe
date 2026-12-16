@@ -194,7 +194,7 @@
       }
       if (key === 'style') {
         A.$$('[data-style]').forEach(b => b.onclick = () => { st.look.mode = b.dataset.style; render(); });
-        A.$$('[data-seg] button').forEach(b => b.onclick = () => { st.look.mode = b.dataset.v; render(); });
+        A.$$('[data-seg] button').forEach(b => b.onclick = () => { st.look[b.parentNode.dataset.seg] = b.dataset.v; render(); });
       }
       if (key === 'type') A.$$('[data-type]').forEach(b => b.onclick = () => {
         if (!types[b.dataset.type].ready) { A.toast(types[b.dataset.type].label + ' is coming in a later update.'); return; }
@@ -242,7 +242,8 @@
       if (!branches.length) return A.toast('Please name at least one branch.', 'err');
       const res = await A.try('setup', {
         company: { name: st.name, tagline: st.tagline, logo: st.logo, logoInfo: st.logoInfo, kraPin: st.kraPin, email: st.owner.email },
-        look: st.look, businessType: st.type, features: st.features,
+        // Light or dark picked here also dresses the chosen look (each look keeps its own theme, ui/logo.js).
+        look: st.look.mode === 'liquid' ? st.look : Object.assign({}, st.look, { looks: { [st.look.mode]: { own: true, theme: st.look.theme === 'light' && A.NATIVE_SHADE[st.look.mode] === 'dark' ? 'dark' : st.look.theme } } }), businessType: st.type, features: st.features,
         owner: { name: st.owner.name, pin: st.owner.pin, email: st.owner.email }, branches, tax: { vatRegistered: st.vat }
       });
       if (!res) return;
