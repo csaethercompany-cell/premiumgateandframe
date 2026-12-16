@@ -613,7 +613,6 @@ table.t td.num, table.t th.num { text-align: right; font-variant-numeric: tabula
 [data-mode="liquid"] .modal, [data-mode="liquid"] .drawer, [data-mode="liquid"] .palette { border-radius: 30px; box-shadow: 0 0 0 1px var(--line-2), var(--edge), 0 40px 80px -30px rgba(0,0,0,.5); }
 [data-mode="liquid"] .search input { border-radius: 999px; }
 [data-mode="liquid"] .cart { border-radius: 30px; }
-[data-mode="liquid"] .mode-prev[data-prev] { background: rgba(0,0,0,.35); }
 
 /* ---------- Adaptable: the surfaces themselves take the company colour (set in ui/logo.js). ---------- */
 [data-adapt="on"] .side { background: var(--side-bg); box-shadow: 1px 0 0 var(--line); }

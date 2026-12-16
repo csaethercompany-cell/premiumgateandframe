@@ -250,12 +250,71 @@
   };
   function refreshLogos() {
     // A mode change swaps every logo on screen for the right version.
+    // Look pictures (Design, My look) always show their own look's mark, whatever look is on.
+    if (A.miniLogo) A.$$('[data-prev]').forEach(p => { p.innerHTML = A.miniLogo(p.dataset.prev); });
     A.$$('.lq-logo').forEach(el => {
+      if (el.closest('[data-prev]')) return;
       const w = parseInt(el.style.width, 10) || 24, o = el.dataset.dark || el.closest('.on-dark') ? { onDark: true } : {};
       const tmp = document.createElement('div'); tmp.innerHTML = el.dataset.co && A.liquidCo ? A.liquidCo(w, Object.assign(o, { monogram: el.dataset.co === 'mono' })) : A.liquid(w, o);
       if (tmp.firstChild) el.replaceWith(tmp.firstChild);
     });
   }
+
+  /* ---------- ink that can always be seen ----------
+   * A mark's ink used to follow the page's light or dark setting, so a white mark could land on a white box
+   * (Normal's company box) or a dark one on a dark plate. Charles, Dec 16: "Sometimes not visible especially
+   * when you press black and white designs." Now every Hairline mark and every dark plate reads the colour
+   * that is really behind it and takes the ink that shows on it. Only colours change, nothing moves. */
+  function rgbOf(s) {
+    const out = [], re = /rgba?\(([^)]+)\)|color\(srgb ([^)]+)\)/g; let m;
+    while ((m = re.exec(s))) {
+      const p = (m[1] || m[2]).split(/[ ,/]+/).filter(Boolean).map(Number);
+      const c = m[1] ? p.slice(0, 3) : p.slice(0, 3).map(x => x * 255);
+      out.push({ c, a: p.length > 3 ? p[3] : 1 });
+    }
+    return out;
+  }
+  /* The colour really behind el: its first solid background, or the average of a gradient's solid stops. */
+  function bgBehind(el) {
+    for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
+      const cs = getComputedStyle(e), solid = rgbOf(cs.backgroundColor)[0];
+      if (solid && solid.a >= 0.9) return solid.c;
+      if (cs.backgroundImage && cs.backgroundImage.indexOf('gradient') >= 0) {
+        const stops = rgbOf(cs.backgroundImage).filter(x => x.a >= 0.5);
+        if (stops.length) return [0, 1, 2].map(i => stops.reduce((t, x) => t + x.c[i], 0) / stops.length);
+      }
+    }
+    return document.documentElement.dataset.theme === 'dark' ? [18, 18, 20] : [250, 250, 250];
+  }
+  const lum = c => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+  const hexRgb = h => { const x = parseInt(String(h).slice(1), 16); return [x >> 16 & 255, x >> 8 & 255, x & 255]; };
+  const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  A.bgBehind = bgBehind;
+  A.isLightBg = c => lum(c) > 0.32;
+  function guardInk() {
+    A.$$('.lq-hl').forEach(el => {
+      const svg = el.querySelector('svg'), frame = svg && svg.querySelector('rect[stroke]:not([stroke-opacity])');
+      if (!frame || el.closest('.lq-start')) return;
+      const bg = bgBehind(el.parentElement), ink = hexRgb(frame.getAttribute('stroke'));
+      if (contrast(bg, ink) >= 2.6) return;
+      const dark = !A.isLightBg(bg), mode = el.dataset.hl || A.lookState.mode;
+      const w = parseInt(el.style.width, 10) || 24, keep = svg.getAttribute('aria-label') || 'Liquid';
+      svg.outerHTML = A.hairline(w, Object.assign({ label: keep }, markFor(mode, dark)));
+      if (dark) el.dataset.dark = '1'; else delete el.dataset.dark;
+    });
+    A.$$('.plate-dark').forEach(p => p.classList.toggle('ink-dark', A.isLightBg(bgBehind(p))));
+  }
+  let guardRaf = 0, guardLate = 0;
+  function guardSoon(late) {
+    if (!guardRaf) guardRaf = requestAnimationFrame(() => { guardRaf = 0; guardInk(); });
+    // colours that fade between themes are read again once they have settled
+    if (late) { clearTimeout(guardLate); guardLate = setTimeout(guardInk, 450); }
+  }
+  A.guardInk = guardInk;
+  const wants = n => n.nodeType === 1 && (n.matches('.lq-hl,.plate-dark') || n.querySelector('.lq-hl,.plate-dark'));
+  new MutationObserver(rs => { for (const r of rs) { for (const n of r.addedNodes) if (wants(n)) return guardSoon(); } })
+    .observe(document.documentElement, { childList: true, subtree: true });
+  new MutationObserver(() => guardSoon(true)).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-mode', 'data-side', 'data-pro', 'style'] });
 
   /* ---------- the water ---------- */
   const N = FEEL.cols, h = new Float64Array(N), v = new Float64Array(N);
@@ -399,7 +458,8 @@
       // The Hairline looks each pour in their own way (ui/looks.css, "the water in each look").
       if (A.lookState.mode !== 'liquid') {
         if (A.lookState.motion === false) { if (asked) A.toast('Animations are off for you. Turn them on in Design, My look.'); return; }
-        hairlinePlay('pour'); return;
+        // Charles's droplet, each look its own way (ui/droplet-places.js); the old pour only if it cannot run here.
+        if (!(A.droplet && A.droplet.marks && A.droplet.marks(A.lookState.mode))) hairlinePlay('pour'); return;
       }
       if (!A.motionOn()) return;
       S.level.x = 300; S.level.v = 0; slosh(1, 90);

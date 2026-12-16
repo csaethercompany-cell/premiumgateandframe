@@ -217,5 +217,5 @@ function play(host,o={}){const place=o.place,v=PLACES[place];
  const c={place,finish(){ex.go=true},stop(){a.stopped=true;end('stop')},anim:a};
  if(V.key&&o.skipOnKey!==false){h=()=>{a.abort('skip')};addEventListener('keydown',h);addEventListener('pointerdown',h)}
  cur=c;return c}
-root.LiquidDroplet={play,still,PLACES,VARIANTS,_make:(host,v,o)=>{o=o||{};const V=VARIANTS[v];return mk(host,'a2',o.px||200,{bg:BG,pad:1,mo:MO,ex:Object.assign({},V.ex),jumpT:V.ex.t0,tail:V.tail})}};
+root.LiquidDroplet={play,still,PLACES,VARIANTS,_mk:mk,MO,/* Liquid: the logo's own droplet in each look (Charles, Dec 16) */_make:(host,v,o)=>{o=o||{};const V=VARIANTS[v];return mk(host,'a2',o.px||200,{bg:BG,pad:1,mo:MO,ex:Object.assign({},V.ex),jumpT:V.ex.t0,tail:V.tail})}};
 })(window);

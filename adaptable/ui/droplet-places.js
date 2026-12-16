@@ -12,6 +12,7 @@
 
   // The colour behind the droplet: the first solid background up the page, so the square sits flush.
   function behind(el) {
+    if (A.bgBehind) return 'rgb(' + A.bgBehind(el).map(Math.round).join(',') + ')';
     for (let e = el; e && e !== document.documentElement; e = e.parentElement) {
       const c = getComputedStyle(e).backgroundColor;
       const m = /rgba?\(([^)]+)\)/.exec(c); if (!m) continue;
@@ -64,6 +65,60 @@
     /* Alive and drifting until stop() or the screen goes. */
     idle(host, place, px) { const ctl = start(host, place, px || 110); return ctl; }
   };
+
+  /* ---------- the logo's water: Charles's droplet, in each look's own way (not Glass Effect) ----------
+   * Plays on "Play the water" and when someone signs in. The paid-sale moment keeps each look's own animation.
+   * Built on his "celebrate" droplet (one strike and calm); each look changes how it moves, never what it is. */
+  const LOOK_DROP = {
+    // Liquid: the full fluid feel, a little longer in the air
+    flow: { ex: { O: 0.6, hold: 1.3, Ax: 10, Ay: 3.5, d2: 0.97 }, tail: 4.2 },
+    // Executive: slow and weighty, one calm strike
+    executive: { ex: { V0: 300, G: 2200, spring: 0.35, O: 0.1, hold: 0.9, sh: 1.4, d2: 0.975 }, mo: { damp: 0.99 }, tail: 3.8 },
+    // Professional: quick and exact, no flourish
+    professional: { ex: { D: 0.35, O: 0, hold: 0.3, spring: 0.3, sh: 1.2, d2: 0.94 }, mo: { damp: 0.975 }, tail: 2.3 },
+    // Functional: a big, bold drop and a strong splash
+    functional: { ex: { A: 13, V0: 380, sh: 2.6, hold: 0.5 }, mo: { r: 3.0, spl: 4.2, np: 8, jw: 1.5 }, tail: 2.8 },
+    // Normal: friendly and bouncy
+    normal: { ex: { spring: 1.4, rb: 82, K: 190, C: 6, hold: 0.9 }, tail: 3.5 },
+    // Aesthetic: soft and graceful, drifts before it lands
+    aesthetic: { ex: { G: 2300, V0: 320, Ax: 14, Ay: 5, O: 0.9, hold: 1.6, d0: 0.99, d2: 0.97 }, mo: { damp: 0.99 }, tail: 4.4 }
+  };
+  const playing = new WeakMap();
+  function markDrop(span, mode) {
+    const L = window.LiquidDroplet; if (!L || !L._mk || playing.has(span)) return false;
+    const r = span.getBoundingClientRect(), S = Math.round(Math.min(r.width, r.height));
+    if (S < 18 || r.bottom < 0 || r.top > innerHeight || getComputedStyle(span).visibility === 'hidden') return false;
+    const svg = span.querySelector('svg'); if (!svg) return false;
+    const ink = (svg.querySelector('rect[stroke]:not([stroke-opacity])') || svg.querySelector('rect')).getAttribute('stroke') || '#fff';
+    const v = LOOK_DROP[mode] || LOOK_DROP.flow, base = L.VARIANTS.celebrate;
+    const ex = Object.assign({}, base.ex, v.ex || {}), mo = Object.assign({}, L.MO, v.mo || {});
+    // The droplet draws its box 80 units tall in a 140-unit canvas; the mark's box is 80% of the mark. So the canvas
+    // is 1.4 times the mark, set so the two boxes sit exactly on each other, and clipped to the mark.
+    const win = document.createElement('span'); win.className = 'lq-mark-drop';
+    const C = Math.round(S * 1.4);
+    win.style.cssText = 'position:absolute;left:0;top:0;width:' + S + 'px;height:' + S + 'px;overflow:hidden;pointer-events:none';
+    const inner = document.createElement('span'); inner.style.cssText = 'position:absolute;left:' + Math.round(-0.2 * S) + 'px;top:' + Math.round(-0.1 * S) + 'px;width:' + C + 'px;height:' + C + 'px';
+    win.appendChild(inner);
+    if (getComputedStyle(span).position === 'static') span.style.position = 'relative';
+    span.appendChild(win);
+    const a = L._mk(inner, 'a2', C, { bg: behind(span), mono: ink, pad: 1, mo, ex, jumpT: ex.t0, tail: v.tail });
+    // The mark sits on plates with gradients too, so the droplet clears to see-through instead of painting a square.
+    const c2 = a.c, fill = c2.fillRect.bind(c2);
+    c2.fillRect = (x, y, w, h) => { if (!x && !y && w === a.W && h === a.H) c2.clearRect(0, 0, w, h); else fill(x, y, w, h); };
+    span.classList.add('dropping'); playing.set(span, a);
+    const end = () => { a.stopped = true; win.remove(); span.classList.remove('dropping'); playing.delete(span); };
+    a.still(0); a.play(end);
+    setTimeout(() => { if (playing.get(span) === a) end(); }, (v.tail + 2) * 1000); // never longer than its story
+    const w = setInterval(() => { if (!span.isConnected || !playing.has(span)) { clearInterval(w); if (playing.get(span) === a) end(); } }, 1000);
+    return true;
+  }
+  /* Every Hairline on screen plays its look's droplet. Returns how many played. */
+  A.droplet.marks = function (mode) {
+    if (!mode || mode === 'liquid') return 0;
+    let n = 0; document.querySelectorAll('.lq-hl').forEach(el => { if (!el.closest('.mode-prev') && el.getClientRects().length && markDrop(el, mode)) n++; });
+    return n;
+  };
+  A.droplet.LOOK_DROP = LOOK_DROP;
 
   /* About Liquid: the full story, the version and who made it. */
   A.views.about = async function (el) {
