@@ -224,7 +224,7 @@
       '</table><hr><table><tr class="b"><td>BALANCE KSh</td><td class="r">' + mo(c.balanceCents) + '</td></tr></table><hr><div class="c">Powered by Liquid</div>');
   }
   /* ================= QUOTATIONS ================= */
-  const QSTATE = { open: ['ok', 'Open'], expired: ['low', 'Expired'], sold: ['info', 'Sold'], cancelled: ['', 'Cancelled'] };
+  const QSTATE = { open: ['ok', 'Open'], expired: ['low', 'Expired'], overdue: ['low', 'Overdue'], sold: ['info', 'Sold'], cancelled: ['', 'Cancelled'] };
   let quoteQ = '', quoteF = 'open';
   A.views.quotes = async function (el) {
     const list = await A.call('listQuotes', {});
@@ -233,15 +233,15 @@
       '<div class="kpi pop"><div class="l">Value of open quotations</div><div class="v">' + A.money(live.reduce((t, q) => t + q.total_cents, 0)) + '</div></div>' +
       '<div class="kpi pop"><div class="l">Sold from a quotation</div><div class="v">' + list.filter(q => q.state === 'sold').length + '</div></div></div>' +
       '<div class="row" style="margin:14px 0"><div class="search grow">' + A.icon('search') + '<input id="qq" type="search" placeholder="Search by number, customer or phone" value="' + A.esc(quoteQ) + '"></div>' +
-      '<div class="seg" id="qf">' + [['open', 'Open'], ['expired', 'Expired'], ['sold', 'Sold'], ['cancelled', 'Cancelled'], ['', 'All']].map(x => '<button data-f="' + x[0] + '" class="' + (x[0] === quoteF ? 'on' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
+      '<div class="seg" id="qf">' + [['open', 'Open'], ['layby', 'Lay-by'], ['expired', 'Expired'], ['sold', 'Sold'], ['cancelled', 'Cancelled'], ['', 'All']].map(x => '<button data-f="' + x[0] + '" class="' + (x[0] === quoteF ? 'on' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
       A.previewButton('quotes', 'Print') + '<button class="btn primary" id="qnew" data-tip="Quotations are made on the till: add the products, then press Quote.">' + A.icon('plus', 18) + ' New quotation</button></div>' +
       '<div class="card" style="padding:6px 8px"><table class="t" id="qtab"></table></div>';
     const draw = () => {
       const t = quoteQ.trim().toLowerCase();
-      const rows = list.filter(q => (!quoteF || q.state === quoteF) && (!t || (q.number + ' ' + (q.customer || '') + ' ' + (q.phone || '')).toLowerCase().indexOf(t) >= 0));
+      const rows = list.filter(q => (!quoteF || (quoteF === 'layby' ? q.layby && (q.state === 'open' || q.state === 'overdue') : q.state === quoteF)) && (!t || (q.number + ' ' + (q.customer || '') + ' ' + (q.phone || '')).toLowerCase().indexOf(t) >= 0));
       A.$('#qtab').innerHTML = '<tr><th>Number</th><th>Date</th><th>For</th><th class="num">Items</th><th class="num">Total</th><th>Valid until</th><th></th></tr>' +
         (rows.map(q => '<tr class="click" data-q="' + q.id + '"><td><b>' + A.esc(q.number) + '</b></td><td class="small">' + A.date(q.at) + '</td><td>' + A.esc(q.customer || '') + (q.phone ? ' <span class="small muted">' + A.esc(q.phone) + '</span>' : '') + '</td>' +
-          '<td class="num">' + q.items + '</td><td class="num">' + A.money(q.total_cents) + '</td><td class="small">' + A.esc(A.dayText(q.valid_until)) + '</td><td><span class="pill ' + QSTATE[q.state][0] + '">' + QSTATE[q.state][1] + '</span></td></tr>').join('') ||
+          '<td class="num">' + q.items + '</td><td class="num">' + A.money(q.total_cents) + (q.layby ? '<div class="small muted">paid ' + A.money(q.paid_cents) + '</div>' : '') + '</td><td class="small">' + A.esc(A.dayText(q.valid_until)) + '</td><td><span class="pill ' + QSTATE[q.state][0] + '">' + QSTATE[q.state][1] + '</span></td></tr>').join('') ||
           '<tr><td colspan="7" class="empty">' + (list.length ? 'No quotation matches.' : 'No quotations yet. On the till, add products and press Quote.') + '</td></tr>');
       A.$$('[data-q]').forEach(r => r.onclick = async () => { const q = await A.try('getQuote', { id: r.dataset.q }); if (q) A.showQuote(q); });
     };
@@ -253,7 +253,60 @@
   };
 
   /* One quotation: look at it, print it, sell it, or cancel it. */
+  /* A lay-by: what is paid and left, take a part payment, hand the goods over, or cancel. */
+  const PM = [['cash', 'Cash'], ['mpesa', 'M-Pesa'], ['card', 'Card'], ['bank', 'Bank']];
+  function payForm(prefix, def) {
+    return '<div class="field"><span>Paid by</span><div class="seg" id="' + prefix + 'pm">' + PM.map(p => '<button data-v="' + p[0] + '" class="' + (p[0] === def ? 'on' : '') + '">' + p[1] + '</button>').join('') + '</div></div>' +
+      '<label class="field"><span>M-Pesa code or reference (optional)</span><input id="' + prefix + 'ref" type="text"></label>';
+  }
+  function wirePm(m, prefix, set) { A.$$('#' + prefix + 'pm [data-v]', m).forEach(b => b.onclick = () => { set(b.dataset.v); A.$$('#' + prefix + 'pm [data-v]', m).forEach(x => x.classList.toggle('on', x === b)); }); }
+  function showLayby(q, fresh) {
+    const st = QSTATE[q.state] || QSTATE.open, open = q.state === 'open' || q.state === 'overdue';
+    const left = q.total_cents - q.paid_cents;
+    const m = A.modal('<div class="mh"><h2>' + (fresh ? '<span class="good">' + A.icon('check', 22) + '</span> ' : '') + 'Lay-by ' + A.esc(q.number) + ' <span class="pill ' + st[0] + '">' + st[1] + '</span></h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<div class="kpis" style="margin-bottom:12px"><div class="kpi"><div class="l">Total</div><div class="v">' + A.money(q.total_cents) + '</div></div><div class="kpi"><div class="l">Paid</div><div class="v">' + A.money(q.paid_cents) + '</div></div>' +
+      (q.state === 'cancelled' ? '<div class="kpi"><div class="l">Kept on account</div><div class="v">' + A.money(q.paid_cents) + '</div></div></div>' :
+        '<div class="kpi"><div class="l">Left to pay</div><div class="v ' + (open && left > 0 ? 'warn' : '') + '">' + A.money(open ? left : 0) + '</div></div></div>') +
+      '<p class="small muted" style="margin-top:0">For <b>' + A.esc(q.customer || '') + '</b> at ' + A.esc(q.branch) + '. ' + (open ? 'Held until ' + A.esc(A.dayText(q.valid_until)) + (q.state === 'overdue' ? ' (overdue: still set aside until you cancel it)' : '') + '. The prices are kept.' : q.state === 'sold' ? 'Collected as ' + A.esc(q.sale_number || '') + '.' : 'Cancelled. Any money paid stays on the customer\'s account.') + '</p>' +
+      (q.payments && q.payments.length ? '<table class="t" style="margin-bottom:10px">' + q.payments.map(p => '<tr><td>' + A.esc(p.number) + '</td><td class="small">' + A.time(p.at) + '</td><td>' + A.esc(({ cash: 'Cash', mpesa: 'M-Pesa', card: 'Card', bank: 'Bank' })[p.method] || p.method) + (p.ref ? ' ' + A.esc(p.ref) : '') + '</td><td class="small">' + A.esc(p.user || '') + '</td><td class="num">' + A.money(p.kind === 'refund' ? -p.amount_cents : p.amount_cents) + '</td></tr>').join('') + '</table>' : '') +
+      A.receiptFrame(q, null, { quote: true }) +
+      '<div class="row end" style="margin-top:14px">' + (open ? '<button class="btn danger" data-cancell>Cancel lay-by</button><span class="grow"></span>' : '') +
+      '<button class="btn" data-close>Close</button><button class="btn" data-a4q>' + A.icon('quote', 18) + ' A4</button><button class="btn" data-print>' + A.icon('print') + ' Print</button>' +
+      (open && left > 0 ? '<button class="btn" data-payl>Take a payment</button>' : '') + (open ? '<button class="btn primary" data-collect>' + A.icon('sell', 18) + ' Hand over</button>' : '') + '</div>', { wide: true });
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    m.querySelector('[data-print]').onclick = () => A.printReceipt(q, null, { quote: true });
+    m.querySelector('[data-a4q]').onclick = () => A.showPaper(q, 'quote');
+    const again = async () => { const n = await A.try('getQuote', { id: q.id }); if (A.state.view === 'quotes') await A.go('quotes'); if (n) showLayby(n); };
+    const pl = m.querySelector('[data-payl]'); if (pl) pl.onclick = () => {
+      let method = 'cash';
+      const pm = A.modal('<div class="mh"><h2>Payment towards ' + A.esc(q.number) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+        '<p class="small muted" style="margin-top:0">' + A.money(left) + ' is left to pay.</p><label class="field"><span>Amount KSh</span><input id="lpamt" type="text" inputmode="decimal" autofocus></label>' + payForm('lp', method) +
+        '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="lpgo">Save payment</button></div>');
+      A.$$('[data-close]', pm).forEach(b => b.onclick = () => again());
+      wirePm(pm, 'lp', v => { method = v; });
+      A.$('#lpgo').onclick = async () => { const r = await A.try('payLayby', { quoteId: q.id, amount: A.$('#lpamt').value, method, ref: A.$('#lpref').value }); if (r) { A.toast(r.number + ' saved. ' + A.money(r.leftCents) + ' left.', 'ok'); again(); } };
+    };
+    const co = m.querySelector('[data-collect]'); if (co) co.onclick = () => {
+      let method = 'cash';
+      const cm = A.modal('<div class="mh"><h2>Hand over ' + A.esc(q.number) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+        '<p>' + (left > 0 ? A.money(q.paid_cents) + ' is already paid. <b>' + A.money(left) + '</b> is paid now.' : 'Fully paid. The goods leave stock now and the sale is recorded.') + '</p>' + (left > 0 ? payForm('lc', method) : '') +
+        '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="lcgo">' + A.icon('check', 18) + ' Hand over</button></div>');
+      A.$$('[data-close]', cm).forEach(b => b.onclick = () => again());
+      wirePm(cm, 'lc', v => { method = v; });
+      A.$('#lcgo').onclick = async () => {
+        const sale = await A.try('collectLayby', { quoteId: q.id, method: left > 0 ? method : undefined, ref: A.$('#lcref') ? A.$('#lcref').value : undefined });
+        if (!sale) return;
+        A.closeModal(); if (A.state.view === 'quotes') await A.go('quotes'); if (A.motion) A.motion.success();
+        if (A.showSaleReceipt) A.showSaleReceipt(sale, true); else A.toast('Sale ' + sale.number + ' recorded.', 'ok');
+      };
+    };
+    const cl = m.querySelector('[data-cancell]'); if (cl) cl.onclick = async () => {
+      if (!await A.confirm('Cancel lay-by ' + q.number + '?', 'The goods go back on sale. ' + (q.paid_cents ? A.money(q.paid_cents) + ' paid stays on ' + (q.customer || 'the customer') + '\'s account: use it for another sale, or give it back from Customers.' : ''), 'Cancel lay-by')) return;
+      if (await A.try('cancelQuote', { id: q.id })) { A.toast('Lay-by cancelled.', 'ok'); A.go('quotes'); }
+    };
+  }
   A.showQuote = function (q, fresh) {
+    if (q.layby) return showLayby(q, fresh);
     const st = QSTATE[q.state] || QSTATE.open;
     const canSell = q.state === 'open' || q.state === 'expired';
     const m = A.modal('<div class="mh"><h2>' + (fresh ? '<span class="good">' + A.icon('check', 22) + '</span> ' : '') + 'Quotation ' + A.esc(q.number) + ' <span class="pill ' + st[0] + '">' + st[1] + '</span></h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +

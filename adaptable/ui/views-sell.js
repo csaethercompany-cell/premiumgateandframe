@@ -19,6 +19,7 @@
       '<div class="tiles" id="tiles" data-tour="tiles"></div></div>' +
       '<div class="card cart" data-tour="cart"><button class="cart-handle" id="cartHandle" aria-label="Show the sale"><span id="chCount">Sale</span><b id="chTotal"></b>' + A.icon('chev', 18) + '</button><div class="head"><h2 style="margin:0">Sale</h2><span class="grow"></span>' +
         '<button class="btn ghost small" id="quoteBtn" data-tip="Write these prices down for the customer as a quotation. No stock moves until it is sold.">Quote</button>' +
+        '<button class="btn ghost small" id="laybyBtn" data-tip="Set these goods aside for a saved customer at today\'s prices. They pay in parts and collect when it is paid; nobody else can sell the goods meanwhile.">Lay-by</button>' +
         '<button class="btn ghost small" id="holdBtn" data-tip="Park this sale and serve the next customer. Pick it up later from Held.">Hold</button>' +
         '<button class="btn ghost small" id="heldBtn" data-tip="Sales parked on this computer.">Held' + (sell.held ? ' (' + sell.held + ')' : '') + '</button>' +
         '<button class="btn ghost small" id="recent">Recent sales</button></div>' +
@@ -43,6 +44,7 @@
     A.$('#cartHandle').onclick = () => A.$('.sell').classList.toggle('cart-open');
     A.$('#holdBtn').onclick = hold;
     A.$('#quoteBtn').onclick = makeQuote;
+    A.$('#laybyBtn').onclick = makeLayby;
     A.$('#heldBtn').onclick = heldList;
     A.$('#custBtn').onclick = pickCustomer;
     A.$('#comBtn').onclick = pickCommission;
@@ -158,6 +160,39 @@
     const d = A.$('#qtDrop'); if (d) d.onclick = e => { e.preventDefault(); sell.quoteId = sell.quoteNumber = sell.quoteUntil = ''; sell.customer = ''; cart(); };
   }
   function today() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  /* Lay-by from the till: the goods on screen are set aside for the chosen customer; a first payment is optional. */
+  function makeLayby() {
+    if (!sell.cart.length) { A.toast('Add the products to set aside first.', 'err'); return; }
+    if (!sell.customerId) { A.toast('A lay-by needs a saved customer. Choose or add them first.'); pickCustomer(); return; }
+    const name = sell.customerName.replace(/ · wholesale$/, '');
+    const total = sell.quote ? sell.quote.totalCents : 0;
+    let method = 'cash';
+    const PM = [['cash', 'Cash'], ['mpesa', 'M-Pesa'], ['card', 'Card'], ['bank', 'Bank']];
+    const m = A.modal('<div class="mh"><h2>Lay-by for ' + A.esc(name) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="muted small">The goods on the till (' + A.money(total) + ') are set aside at these prices. ' + A.esc(name) + ' pays in parts and collects when it is paid. Nobody else can sell them meanwhile.</p>' +
+      '<div class="cols-2"><label class="field"><span>Hold for (days)</span><input id="lbdays" type="text" inputmode="numeric" value="30"></label>' +
+      '<label class="field"><span>First payment KSh (optional)</span><input id="lbdep" type="text" inputmode="decimal" placeholder="0"></label></div>' +
+      '<div class="field"><span>Paid by</span><div class="seg" id="lbpm">' + PM.map(p => '<button data-v="' + p[0] + '" class="' + (p[0] === method ? 'on' : '') + '">' + p[1] + '</button>').join('') + '</div></div>' +
+      '<div class="cols-2"><label class="field"><span>M-Pesa code or reference (optional)</span><input id="lbref" type="text"></label>' +
+      '<label class="field"><span>Note (optional)</span><input id="lbnote" type="text" placeholder="e.g. Collects after payday"></label></div>' +
+      '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="lbsave">' + A.icon('check', 18) + ' Set aside</button></div>');
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    A.$$('#lbpm [data-v]', m).forEach(b => b.onclick = () => { method = b.dataset.v; A.$$('#lbpm [data-v]', m).forEach(x => x.classList.toggle('on', x === b)); });
+    A.$('#lbsave').onclick = async () => {
+      const q = await A.try('saveQuote', { layby: true, branchId: A.branchId(), customerId: sell.customerId, validDays: Number(A.$('#lbdays').value.trim()), note: A.$('#lbnote').value,
+        deposit: A.$('#lbdep').value.trim() || 0, method, ref: A.$('#lbref').value,
+        lines: sell.cart.map(l => ({ code: l.code, qty: l.qty, pack: l.pack || undefined, discount: l.discount || 0 })) });
+      if (!q) return;
+      A.closeModal();
+      Object.assign(sell, { cart: [], tendered: '', ref: '', payment: 'cash', split: null, customerId: '', customerName: '', deposit: 0, customer: '', quoteId: '', quoteNumber: '', quoteUntil: '' });
+      const cn = A.$('#custName'); if (cn) cn.textContent = 'Add customer';
+      setCommission(null);
+      sell.products = await A.call('listProducts', {});
+      tiles(); cart();
+      if (A.motion) A.motion.success();
+      A.showQuote(q, true);
+    };
+  }
   function makeQuote() {
     if (!sell.cart.length) { A.toast('Add the products to quote first.', 'err'); return; }
     const plain = sell.customerName.replace(/ · wholesale$/, '');
@@ -266,7 +301,7 @@
       return '<button class="tile' + (q <= 0 ? ' dim' : '') + (img ? '' : ' noimg') + '" data-add="' + A.esc(p.code) + '" ' + (i < 16 ? 'style="animation:enter var(--enter) var(--ease) both;animation-delay:' + i * 8 + 'ms"' : '') + '>' +
         '<span class="flash"></span>' + (img ? '<div class="ph"><img src="' + A.esc(p.img) + '" alt="" loading="lazy"></div>' : '') +
         '<span class="nm">' + A.esc(p.name) + '</span><span class="pr">' + (p.priceCents > 0 ? A.money(p.priceCents) : '<span class="warn small">No price</span>') + '</span>' +
-        '<span class="st"><i class="sd ' + state + '"></i>' + A.esc(p.code) + ' · ' + A.qty(q) + ' ' + A.esc(p.unit) + '</span>' +
+        '<span class="st"><i class="sd ' + state + '"></i>' + A.esc(p.code) + ' · ' + A.qty(q) + ' ' + A.esc(p.unit) + ((p.reserved || {})[A.branchId()] ? ' · ' + A.qty(p.reserved[A.branchId()]) + ' set aside' : '') + '</span>' +
         // The same facts as separate columns, for the looks that show products as a table or a ledger.
         '<span class="sku">' + A.esc(p.code) + '</span><span class="sq ' + state + '">' + A.qty(q) + '</span></button>';
     }).join('') || '<div class="empty" style="grid-column:1/-1">Nothing matches “' + A.esc(sell.q) + '”.</div>';
@@ -485,6 +520,7 @@
     tiles(); cart();
   }
 
+  A.showSaleReceipt = (sale, fresh) => showReceipt(sale, fresh);
   function showReceipt(sale, fresh) {
     const m = A.modal('<div class="mh"><h2>' + (fresh ? '<span class="good">' + A.icon('check', 22) + '</span> Sale ' : 'Receipt ') + A.esc(sale.number) + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
       (fresh && sale.change_cents ? '<div class="kpi pop" style="margin-bottom:12px"><div class="l">Change to give</div><div class="v">' + A.money(sale.change_cents) + '</div></div>' : '') +

@@ -84,10 +84,10 @@
         ${det.email && co.email ? `<div class="c">${esc(co.email)}</div>` : ''}
         ${det.kraPin && co.kraPin ? `<div class="c">KRA PIN ${esc(co.kraPin)}</div>` : ''}`,
       header: () => r.header ? `<div class="c pre">${esc(r.header)}</div>` : '',
-      info: () => qt ? `<hr><div class="void">QUOTATION</div><table>
-        <tr><td>Quotation</td><td class="r b">${esc(sale.number)}</td></tr>
+      info: () => qt ? `<hr><div class="void">${sale.layby ? 'LAY-BY' : 'QUOTATION'}</div><table>
+        <tr><td>${sale.layby ? 'Lay-by' : 'Quotation'}</td><td class="r b">${esc(sale.number)}</td></tr>
         <tr><td>Date</td><td class="r">${when.toLocaleDateString('en-KE')}</td></tr>
-        <tr><td>Valid until</td><td class="r b">${esc(dayText(sale.valid_until))}</td></tr>
+        <tr><td>${sale.layby ? 'Collect by' : 'Valid until'}</td><td class="r b">${esc(dayText(sale.valid_until))}</td></tr>
         <tr><td>Branch</td><td class="r">${esc(sale.branch)}</td></tr>
         ${sale.cashier ? `<tr><td>Prepared by</td><td class="r">${esc(sale.cashier)}</td></tr>` : ''}
         ${sale.customer ? `<tr><td>For</td><td class="r">${esc(sale.customer)}</td></tr>` : ''}
@@ -108,11 +108,12 @@
       totals: () => qt ? `<hr><table>
         ${sale.discount_cents ? `<tr><td>Discounts</td><td class="r">-${money(sale.discount_cents)}</td></tr>` : ''}
         <tr class="tot"><td>TOTAL KSh</td><td class="r">${money(sale.total_cents)}</td></tr>
-        </table><div class="c small" style="margin-top:1mm">Prices held until ${esc(dayText(sale.valid_until))}. This is not a receipt.</div>` : `<hr><table>
+        ${sale.layby && sale.status === 'open' ? `<tr><td>Paid so far</td><td class="r">${money(sale.paid_cents || 0)}</td></tr><tr><td class="b">Left to pay</td><td class="r b">${money(Math.max(0, sale.total_cents - (sale.paid_cents || 0)))}</td></tr>` : ''}
+        </table><div class="c small" style="margin-top:1mm">${sale.layby && sale.status === 'cancelled' ? 'This lay-by was cancelled.' : sale.layby ? `Goods held until ${esc(dayText(sale.valid_until))}. Collect when fully paid.` : `Prices held until ${esc(dayText(sale.valid_until))}. This is not a receipt.`}</div>` : `<hr><table>
         ${sale.discount_cents ? `<tr><td>Discounts</td><td class="r">-${money(sale.discount_cents)}</td></tr>` : ''}
         <tr class="tot"><td>TOTAL KSh</td><td class="r">${money(sale.total_cents)}</td></tr>
         ${sale.payments && sale.payments.length > 1
-          ? sale.payments.map(p => `<tr><td>Paid ${PAY[p.method] || esc(p.method)}${p.ref ? ' ' + esc(p.ref) : ''}</td><td class="r">${money(p.amount_cents)}</td></tr>`).join('')
+          ? sale.payments.map(p => `<tr><td>${sale.layby && p.method === 'credit' ? 'Paid on lay-by' : `Paid ${PAY[p.method] || esc(p.method)}${p.ref ? ' ' + esc(p.ref) : ''}`}</td><td class="r">${money(p.amount_cents)}</td></tr>`).join('')
           : `<tr><td>Paid by</td><td class="r">${PAY[sale.payment] || esc(sale.payment)}${sale.payment_ref ? ' ' + esc(sale.payment_ref) : ''}</td></tr>`}
         ${sale.tendered_cents != null ? `<tr><td>Cash given</td><td class="r">${money(sale.tendered_cents)}</td></tr><tr><td>Change</td><td class="r">${money(sale.change_cents)}</td></tr>` : ''}
       </table>`,

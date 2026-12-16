@@ -28,7 +28,7 @@
     const lines = doc.lines || [];
     const cust = doc.customer_info || {};
     const voided = k !== 'quote' && doc.status === 'voided';
-    const title = k === 'quote' ? 'Quotation' : k === 'delivery' ? 'Delivery note' : vatOn ? 'Tax invoice' : 'Invoice';
+    const title = k === 'quote' ? (doc.layby ? 'Lay-by' : 'Quotation') : k === 'delivery' ? 'Delivery note' : vatOn ? 'Tax invoice' : 'Invoice';
     const gross = l => Math.round((l.pack_name ? l.pack_qty : l.qty) * l.price_cents);
     const shownQty = l => l.pack_name ? qty(l.pack_qty) + ' ' + esc(l.pack_name) : qty(l.qty);
     const prices = k !== 'delivery';
@@ -42,7 +42,7 @@
       (co.kraPin ? '<div>KRA PIN <b>' + esc(co.kraPin) + '</b></div>' : '') + '</div>';
     const facts = [];
     if (k === 'quote') {
-      facts.push(['Quotation no.', doc.number], ['Date', day(doc.at)], ['Valid until', dayText(doc.valid_until)]);
+      facts.push([doc.layby ? 'Lay-by no.' : 'Quotation no.', doc.number], ['Date', day(doc.at)], [doc.layby ? 'Collect by' : 'Valid until', dayText(doc.valid_until)]);
       if (doc.cashier) facts.push(['Prepared by', doc.cashier]);
     } else {
       facts.push([k === 'delivery' ? 'Delivery for' : 'Invoice no.', doc.number], ['Date', day(doc.at)]);
@@ -90,7 +90,12 @@
         const onAcc = pays.filter(p => p.method === 'credit').reduce((x, p) => x + p.amount_cents, 0);
         pays.filter(p => p.method !== 'credit').forEach(p => { t += tr('Paid ' + esc(PAY[p.method] || p.method) + (p.ref ? ' <span class="code">' + esc(p.ref) + '</span>' : ''), money(p.amount_cents)); });
         (doc.returns || []).forEach(r => { t += tr('Returned ' + esc(r.number) + ' (' + esc(day(r.at)) + ')', '-' + money(r.refund_cents)); });
-        if (onAcc) t += tr('On account, to pay', money(onAcc), 'due');
+        if (onAcc && doc.layby) t += tr('Paid on lay-by ' + esc(doc.layby), money(onAcc));
+        else if (onAcc) t += tr('On account, to pay', money(onAcc), 'due');
+      }
+      if (k === 'quote' && doc.layby && doc.status === 'open') {
+        (doc.payments || []).forEach(p => { t += tr((p.kind === 'refund' ? 'Refunded ' : 'Paid ') + esc(day(p.at)) + ' ' + esc(PAY[p.method] || p.method || ''), (p.kind === 'refund' ? '-' : '') + money(p.amount_cents)); });
+        t += tr('Left to pay', money(Math.max(0, total - (doc.paid_cents || 0))), 'due');
       }
       let vatTable = '';
       if (vatOn) {

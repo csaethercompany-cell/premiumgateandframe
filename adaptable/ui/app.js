@@ -508,7 +508,7 @@
   /* Shows an A4 paper with Print and Save as PDF. kind: invoice, delivery or quote. */
   A.showPaper = function (doc, kind) {
     const html = window.Invoice.render(doc, A.state.settings, kind);
-    const name = { invoice: (A.state.settings.tax.vatRegistered ? 'Tax invoice' : 'Invoice'), delivery: 'Delivery note', quote: 'Quotation' }[kind] || 'Paper';
+    const name = { invoice: (A.state.settings.tax.vatRegistered ? 'Tax invoice' : 'Invoice'), delivery: 'Delivery note', quote: doc.layby ? 'Lay-by' : 'Quotation' }[kind] || 'Paper';
     const m = A.modal('<div class="mh"><h2>' + A.esc(name) + ' ' + A.esc(doc.number) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
       '<div class="receipt-frame"><iframe aria-label="' + A.esc(name) + '" style="width:794px;height:1123px;flex:none" srcdoc="' + A.esc(html) + '"></iframe></div>' +
       (kind !== 'delivery' && !(A.state.settings.invoice || {}).payDetails && A.isApprover(A.state.user) ? '<p class="small muted" style="margin:8px 0 0">Add your paybill or bank details in Settings, Invoices, so they print at the bottom.</p>' : '') +

@@ -682,6 +682,26 @@ function createService(db, opts) {
        GROUP BY b.id HAVING SUM(m.qty) > ${EPS}
        ORDER BY (b.expires_on IS NULL), b.expires_on, b.received_at, b.created_at, b.rowid, b.id`, [code, branchId]);
   }
+  /* Stock set aside on open lay-bys at a branch (all of them, or all but one). */
+  function reservedQty(code, branchId, exceptQuoteId) {
+    return db.get(`SELECT ROUND(COALESCE(SUM(l.qty),0),3) AS q FROM quote_lines l JOIN quotes q ON q.id=l.quote_id
+      WHERE q.layby=1 AND q.status='open' AND q.branch_id=? AND l.product_code=? AND q.id IS NOT ?`, [branchId, code, exceptQuoteId || null]).q;
+  }
+  /* Goods set aside on a lay-by may not be sold, sent or moved by anything else. lines: [{ code, qty }] in base units. */
+  function mustBeFree(lines, branchId, exceptQuoteId, strict) {
+    const want = {};
+    lines.forEach(l => { want[l.code] = round3((want[l.code] || 0) + l.qty); });
+    Object.keys(want).forEach(code => {
+      const held = reservedQty(code, branchId, exceptQuoteId);
+      if (held <= EPS && !strict) return;     // nothing set aside: the stock check of the sale or move itself applies
+      const free = round3(onHand(code, branchId) - held), p = productRow(code);
+      if (want[code] > free + EPS && held <= EPS) fail('Not enough ' + p.name + ' in stock here: ' + Math.max(0, free) + ' ' + p.unit + ' available, ' + want[code] + ' needed.');
+      if (want[code] > free + EPS) {
+        const who = db.all(`SELECT DISTINCT q.number, q.customer FROM quote_lines l JOIN quotes q ON q.id=l.quote_id WHERE q.layby=1 AND q.status='open' AND q.branch_id=? AND l.product_code=? AND q.id IS NOT ? LIMIT 3`, [branchId, code, exceptQuoteId || null]);
+        fail('Only ' + Math.max(0, free) + ' ' + p.unit + ' of ' + p.name + ' is free here. Set aside on lay-by: ' + held + ' ' + p.unit + ' (' + who.map(w => w.number + ' for ' + w.customer).join(', ') + ').');
+      }
+    });
+  }
   function onHand(code, branchId) {
     const r = db.get('SELECT ROUND(COALESCE(SUM(qty),0),3) AS q FROM movements WHERE product_code=? AND branch_id=?', [code, branchId]);
     return r.q;
@@ -732,6 +752,10 @@ function createService(db, opts) {
     db.all(`SELECT product_code, branch_id, COUNT(*) AS n FROM (SELECT b.product_code, b.branch_id FROM batches b JOIN movements m ON m.batch_id=b.id${codes ? ' WHERE' + inCodes('b.product_code') : ''} GROUP BY b.id HAVING SUM(m.qty) > ${EPS}) GROUP BY product_code, branch_id`, codes || []).forEach(r => {
       (batchCount[r.product_code] = batchCount[r.product_code] || {})[r.branch_id] = r.n;
     });
+    const reserved = {};
+    db.all("SELECT l.product_code, q.branch_id, ROUND(SUM(l.qty),3) AS q FROM quote_lines l JOIN quotes q ON q.id=l.quote_id WHERE q.layby=1 AND q.status='open'" + (codes ? ' AND' + inCodes('l.product_code') : '') + ' GROUP BY l.product_code, q.branch_id', codes || []).forEach(r => {
+      (reserved[r.product_code] = reserved[r.product_code] || {})[r.branch_id] = r.q;
+    });
     const packs = {};
     db.all('SELECT * FROM product_packs WHERE active=1 ORDER BY factor, name').forEach(k => {
       (packs[k.product_code] = packs[k.product_code] || []).push({ name: k.name, factor: k.factor, priceCents: k.price_cents, barcode: k.barcode || '' });
@@ -740,7 +764,7 @@ function createService(db, opts) {
       packs: packs[p.code] || [],
       code: p.code, name: p.name, variant: p.variant, category: p.category, unit: p.unit, barcode: p.barcode,
       price: p.price_cents / 100, priceCents: p.price_cents, wholesalePriceCents: p.wholesale_price_cents || 0, vatClass: p.vat_class, reorderLevel: p.reorder_level, reorderQty: p.reorder_qty,
-      supplier: p.supplier, img: p.img, active: !!p.active, stock: stock[p.code] || {}, batches: batchCount[p.code] || {}
+      supplier: p.supplier, img: p.img, active: !!p.active, stock: stock[p.code] || {}, reserved: reserved[p.code] || {}, batches: batchCount[p.code] || {}
     }));
   }
 
@@ -856,6 +880,11 @@ function createService(db, opts) {
     add('Job cost and batch values differ', db.all(`SELECT jm.number, jl.product_code, jl.cost_cents, x.c FROM job_lines jl JOIN job_moves jm ON jm.id=jl.move_id
       JOIN (SELECT m.ref_id, m.product_code, SUM(ABS(m.qty) * b.unit_cost_cents) AS c, COUNT(*) AS n FROM movements m JOIN batches b ON b.id=m.batch_id WHERE m.ref_type='job' GROUP BY m.ref_id, m.product_code) x
       ON x.ref_id=jm.id AND x.product_code=jl.product_code WHERE ABS(jl.cost_cents - x.c) > x.n * 0.5 + 0.001 LIMIT 20`));
+    add('Lay-by paid more than its total', db.all(`SELECT q.number, q.total_cents, x.p FROM quotes q JOIN (SELECT quote_id, SUM(CASE WHEN kind='refund' THEN -amount_cents ELSE amount_cents END) AS p FROM customer_payments WHERE quote_id IS NOT NULL GROUP BY quote_id) x
+      ON x.quote_id=q.id WHERE x.p > q.total_cents OR q.layby<>1 LIMIT 20`));
+    add('Lay-by collected with different goods', db.all(`SELECT q.number FROM quotes q JOIN sales s ON s.id=q.sale_id WHERE q.layby=1 AND q.status='sold' AND (
+      (SELECT COUNT(*) FROM quote_lines WHERE quote_id=q.id) <> (SELECT COUNT(*) FROM sale_lines WHERE sale_id=s.id)
+      OR EXISTS (SELECT 1 FROM quote_lines l LEFT JOIN sale_lines sl ON sl.sale_id=s.id AND sl.line_no=l.line_no WHERE l.quote_id=q.id AND (sl.product_code IS NOT l.product_code OR ABS(sl.qty - l.qty) > ${EPS}))) LIMIT 20`));
     add('Goods sent back to a supplier and stock taken differ', db.all(`SELECT sr.number, l.batch_id, l.qty, COALESCE(m.q,0) AS taken FROM supplier_return_lines l JOIN supplier_returns sr ON sr.id=l.return_id
       LEFT JOIN (SELECT ref_id, batch_id, ROUND(-SUM(qty),3) AS q FROM movements WHERE ref_type='supplier_return' AND kind='supplier_return' GROUP BY ref_id, batch_id) m ON m.ref_id=l.return_id AND m.batch_id=l.batch_id
       WHERE ABS(l.qty - COALESCE(m.q,0)) > ${EPS} LIMIT 20`));
@@ -987,6 +1016,7 @@ function createService(db, opts) {
       return { b, q, cents: M.lineCents(b.unitCostCents, q) };
     });
     if (!lines.length) fail('Type how many go back for at least one line.');
+    mustBeFree(lines.map(l => ({ code: l.b.code, qty: l.q })), g.branch_id);
     const total = lines.reduce((t, l) => t + l.cents, 0);
     return db.tx(() => {
       const id = uuid(), number = nextNumber('supplier_returns', devicePrefix() + 'RTS-'), at = now();
@@ -1215,7 +1245,7 @@ function createService(db, opts) {
     // Selling from a quotation that is still valid: the quoted prices are kept, even if prices went up since.
     const held = {};
     const qt = opts && opts.quoteId ? db.get('SELECT * FROM quotes WHERE id=?', [opts.quoteId]) : null;
-    if (qt && qt.status === 'open' && qt.valid_until >= localDay()) {
+    if (qt && qt.status === 'open' && (qt.layby || qt.valid_until >= localDay())) {
       db.all('SELECT product_code, pack_name, price_cents FROM quote_lines WHERE quote_id=?', [qt.id]).forEach(r => { held[r.product_code + '|' + (r.pack_name || '').toLowerCase()] = r.price_cents; });
     }
     let subtotal = 0, discount = 0, vat = 0;
@@ -1264,7 +1294,9 @@ function createService(db, opts) {
       const fromQuote = input.quoteId ? db.get('SELECT * FROM quotes WHERE id=?', [input.quoteId]) : null;
       if (input.quoteId && !fromQuote) fail('Unknown quotation.');
       if (fromQuote && fromQuote.status !== 'open') fail('Quotation ' + fromQuote.number + ' is already ' + (fromQuote.status === 'sold' ? 'sold' : 'cancelled') + '.');
+      if (fromQuote && fromQuote.layby && !(how && how.layby)) fail(fromQuote.number + ' is a lay-by. Collect it from Quotations > Lay-by, so its payments count.');
       const q = quote(input.lines, { customerId: cust && cust.id, quoteId: fromQuote && fromQuote.id });
+      mustBeFree(q.lines.map(l => ({ code: l.code, qty: l.qty })), branch.id, fromQuote && fromQuote.layby ? fromQuote.id : null);
       // One payment, or several that add up to the total exactly (a split payment).
       let pays;
       if (Array.isArray(input.payments) && input.payments.length) {
@@ -1346,9 +1378,13 @@ function createService(db, opts) {
     const name = cust ? cust.name : clean(input.customer, 80);
     if (!name) fail('Who is the quotation for? Type the customer\'s name.');
     const days = Number(input.validDays);
-    if (!(Number.isInteger(days) && days >= 1 && days <= 365)) fail('Valid for must be a whole number of days, from 1 to 365.');
+    const layby = !!input.layby;
+    if (!(Number.isInteger(days) && days >= 1 && days <= 365)) fail((layby ? 'Hold for' : 'Valid for') + ' must be a whole number of days, from 1 to 365.');
+    if (layby && !cust) fail('A lay-by needs a saved customer, so their payments are kept. Add the customer first.');
+    if (layby && !cust.active) fail(cust.name + ' is switched off.');
     return db.tx(() => {
       const q = quote(input.lines, { customerId: cust && cust.id });
+      if (layby) mustBeFree(q.lines.map(l => ({ code: l.code, qty: l.qty })), branch.id, null, true);
       q.lines.forEach(l => {
         const p = productRow(l.code);
         if (!p.active) fail(p.name + ' is switched off.');
@@ -1356,17 +1392,72 @@ function createService(db, opts) {
       });
       const until = new Date(); until.setDate(until.getDate() + days);
       const id = uuid(), at = now();
-      const number = nextNumber('quotes', branch.code + '-QT-');
+      const number = nextNumber('quotes', branch.code + (layby ? '-LB-' : '-QT-'));
       db.run('INSERT INTO quotes(id, number, at, branch_id, user_id, customer_id, customer, phone, valid_until, note, subtotal_cents, discount_cents, vat_cents, total_cents, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         [id, number, at, branch.id, actor.id, cust ? cust.id : null, name, clean(input.phone, 30) || (cust && cust.phone) || null, localDay(until), clean(input.note, 300) || null,
           q.subtotalCents, q.discountCents, q.vatCents, q.totalCents, 'open']);
       q.lines.forEach((l, i) => db.run('INSERT INTO quote_lines(quote_id, line_no, product_code, name, qty, pack_name, pack_qty, price_cents, discount_cents, vat_rate, vat_cents, total_cents) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
         [id, i + 1, l.code, l.name, l.qty, l.packName, l.packQty, l.priceCents, l.discountCents, l.vatRate, l.vatCents, l.totalCents]));
-      audit(actor, 'quote', id, { number, total: q.totalCents });
+      if (layby) {
+        db.run('UPDATE quotes SET layby=1 WHERE id=?', [id]);
+        if (M.toCents(input.deposit || 0) > 0) payLaybyRow(actor, { quoteId: id, amount: input.deposit, method: input.method, ref: input.ref });
+      }
+      audit(actor, layby ? 'layby' : 'quote', id, { number, total: q.totalCents });
       return getQuote(id);
     });
   }
-  function quoteState(r) { return r.status === 'open' && r.valid_until < localDay() ? 'expired' : r.status; }
+  // A lay-by does not expire on its own: past its date it is overdue, and still holds the goods until cancelled or collected.
+  function quoteState(r) { return r.status === 'open' && r.valid_until < localDay() ? (r.layby ? 'overdue' : 'expired') : r.status; }
+  function laybyPaid(quoteId) {
+    return db.get("SELECT COALESCE(SUM(CASE WHEN kind='refund' THEN -amount_cents ELSE amount_cents END),0) AS c FROM customer_payments WHERE quote_id=?", [quoteId]).c;
+  }
+  function laybyRow(id) {
+    const q = id && db.get('SELECT * FROM quotes WHERE id=?', [id]);
+    if (!q || !q.layby) fail('Unknown lay-by.');
+    return q;
+  }
+  /* A part payment towards a lay-by: a deposit on the customer's account that names the lay-by. Never more than is left. */
+  function payLaybyRow(actor, x) {
+    const q = laybyRow(x.quoteId);
+    if (q.status !== 'open') fail('Lay-by ' + q.number + ' is already ' + (q.status === 'sold' ? 'collected' : 'cancelled') + '.');
+    const amount = M.toCents(x.amount);
+    if (!(amount > 0)) fail('Type the amount paid.');
+    if (['cash', 'mpesa', 'card', 'bank'].indexOf(x.method) < 0) fail('Choose how they paid.');
+    const left = q.total_cents - laybyPaid(q.id);
+    if (amount > left) fail(left > 0 ? 'Only ' + M.format(left) + ' is left to pay on ' + q.number + '.' : q.number + ' is fully paid. Collect it.');
+    const c = customerRow(q.customer_id);
+    const id = uuid(), number = nextNumber('customer_payments', branchRow(q.branch_id).code + '-PAY-');
+    db.run("INSERT INTO customer_payments(id, number, at, customer_id, branch_id, method, amount_cents, ref, user_id, kind, note, quote_id) VALUES (?,?,?,?,?,?,?,?,?,'deposit',?,?)",
+      [id, number, now(), c.id, q.branch_id, x.method, amount, clean(x.ref, 60) || null, actor.id, 'Lay-by ' + q.number, q.id]);
+    audit(actor, 'layby.pay', q.id, { number: q.number, payment: number, amount });
+    return { id, number, paidCents: laybyPaid(q.id), leftCents: q.total_cents - laybyPaid(q.id) };
+  }
+  function payLayby(actor, input) {
+    need(actor, ROLES, 'take lay-by payments');
+    return db.tx(() => payLaybyRow(actor, input || {}));
+  }
+  /* Collecting: an ordinary sale of exactly the lay-by's goods at its prices. What was paid comes off the
+   * customer's account (the deposits); anything still left is paid now by the method given. */
+  function collectLayby(actor, input) {
+    need(actor, ROLES, 'hand over lay-bys');
+    const x = input || {};
+    const q = laybyRow(x.quoteId);
+    if (q.status !== 'open') fail('Lay-by ' + q.number + ' is already ' + (q.status === 'sold' ? 'collected' : 'cancelled') + '.');
+    const lines = db.all('SELECT * FROM quote_lines WHERE quote_id=? ORDER BY line_no', [q.id])
+      .map(l => ({ code: l.product_code, qty: l.pack_name ? l.pack_qty : l.qty, pack: l.pack_name || undefined, discount: l.discount_cents ? l.discount_cents / 100 : 0 }));
+    const total = quote(lines, { customerId: q.customer_id, quoteId: q.id }).totalCents;
+    const held = Math.max(0, -customerBalance(q.customer_id));
+    const fromAccount = Math.min(total, laybyPaid(q.id), held);
+    const rest = total - fromAccount;
+    const payments = [];
+    if (fromAccount > 0) payments.push({ method: 'credit', amount: fromAccount / 100 });
+    if (rest > 0) {
+      if (['cash', 'mpesa', 'card', 'bank'].indexOf(x.method) < 0) fail(M.format(rest) + ' is still to pay on ' + q.number + '. Choose how they pay it.');
+      payments.push({ method: x.method, amount: rest / 100, ref: x.ref });
+    }
+    if (!payments.length) payments.push({ method: 'cash', amount: 0 });
+    return completeSale(actor, { branchId: q.branch_id, customerId: q.customer_id, quoteId: q.id, lines, payments, tendered: x.tendered }, { layby: true });
+  }
   function getQuote(id) {
     const r = db.get('SELECT q.*, br.name AS branch, u.name AS cashier FROM quotes q JOIN branches br ON br.id=q.branch_id LEFT JOIN users u ON u.id=q.user_id WHERE q.id=? OR q.number=?', [id, id]);
     if (!r) fail('Unknown quotation.');
@@ -1374,13 +1465,17 @@ function createService(db, opts) {
     r.state = quoteState(r);
     r.customer_info = customerInfo(r.customer_id);
     if (r.sale_id) { const s = db.get('SELECT number FROM sales WHERE id=?', [r.sale_id]); r.sale_number = s ? s.number : null; }
+    if (r.layby) {
+      r.paid_cents = laybyPaid(r.id);
+      r.payments = db.all('SELECT p.number, p.at, p.method, p.ref, p.amount_cents, p.kind, u.name AS user FROM customer_payments p LEFT JOIN users u ON u.id=p.user_id WHERE p.quote_id=? ORDER BY p.at', [r.id]);
+    }
     return r;
   }
   function listQuotes(filter) {
     const f = filter || {};
     const where = [], args = [];
     if (f.branchId) { where.push('q.branch_id=?'); args.push(f.branchId); }
-    return db.all('SELECT q.id, q.number, q.at, q.customer, q.phone, q.valid_until, q.status, q.total_cents, q.sale_id, br.name AS branch, u.name AS cashier, (SELECT COUNT(*) FROM quote_lines l WHERE l.quote_id=q.id) AS items FROM quotes q JOIN branches br ON br.id=q.branch_id LEFT JOIN users u ON u.id=q.user_id' +
+    return db.all('SELECT q.layby, (SELECT COALESCE(SUM(CASE WHEN p.kind=\'refund\' THEN -p.amount_cents ELSE p.amount_cents END),0) FROM customer_payments p WHERE p.quote_id=q.id) AS paid_cents, q.id, q.number, q.at, q.customer, q.phone, q.valid_until, q.status, q.total_cents, q.sale_id, br.name AS branch, u.name AS cashier, (SELECT COUNT(*) FROM quote_lines l WHERE l.quote_id=q.id) AS items FROM quotes q JOIN branches br ON br.id=q.branch_id LEFT JOIN users u ON u.id=q.user_id' +
       (where.length ? ' WHERE ' + where.join(' AND ') : '') + ' ORDER BY q.at DESC LIMIT ' + Math.min(+f.limit || 300, 2000), args)
       .map(r => Object.assign(r, { state: quoteState(r) }));
   }
@@ -1405,6 +1500,9 @@ function createService(db, opts) {
     s.payments = db.all('SELECT method, amount_cents, ref FROM sale_payments WHERE sale_id=? ORDER BY line_no', [s.id]);
     if (!s.payments.length) s.payments = [{ method: s.payment, amount_cents: s.total_cents, ref: s.payment_ref }];
     s.returns = db.all('SELECT id, number, at, refund_method, refund_cents FROM returns WHERE sale_id=? ORDER BY at', [s.id]);
+    // A sale handed over from a lay-by: its account part was paid earlier, towards the lay-by.
+    const lb = db.get('SELECT number FROM quotes WHERE sale_id=? AND layby=1', [s.id]);
+    s.layby = lb ? lb.number : null;
     s.customer_info = customerInfo(s.customer_id);
     s.commissions = db.all('SELECT c.id, c.number, c.amount_cents, c.status, a.name AS agent FROM commissions c JOIN agents a ON a.id=c.agent_id WHERE c.sale_id=? ORDER BY c.number', [s.id]);
     s.returned = {};
@@ -1636,6 +1734,7 @@ function createService(db, opts) {
     db.run('INSERT INTO transfers(id, number, request_id, from_branch, to_branch, status, sent_at, sent_by, note) VALUES (?,?,?,?,?,?,?,?,?)',
       [id, number, r.id, r.branch_id, r.to_branch_id, 'in_transit', at, actor.id, r.reason]);
     let n = 0;
+    mustBeFree(r.lines.map(l => ({ code: l.code, qty: l.qty })), r.branch_id);
     r.lines.forEach(l => {
       allocate(l.code, r.branch_id, l.qty).forEach(pt => {
         n++;
@@ -2226,6 +2325,7 @@ function createService(db, opts) {
       const id = uuid(), number = nextNumber('job_moves', devicePrefix() + 'JS-'), at = now();
       db.run('INSERT INTO job_moves(id, number, job_id, at, kind, branch_id, user_id, note) VALUES (?,?,?,?,?,?,?,?)', [id, number, j.id, at, 'out', j.branch_id, actor.id, clean(x.note, 200) || null]);
       let total = 0;
+      mustBeFree(lines.map(l => ({ code: l.p.code, qty: l.qty })), j.branch_id);
       lines.forEach((l, i) => {
         const parts = allocate(l.p.code, j.branch_id, l.qty, null, 'job');
         let cost = 0;
@@ -2696,7 +2796,7 @@ function createService(db, opts) {
     listUsersForLogin, listUsers, addUser, updateUser, login, setMyPrefs, meInfo, requestAccount, listAccountRequests, decideAccount, approverByPin, userById, markTourDone, resetTour,
     upsertProduct, listProducts, productDetail, addSupplier, listSuppliers,
     openBatches, onHand, addOpeningStock,
-    createPO, listPOs, cancelPO, receiveGoods, listReceipts, returnToSupplier, whatToOrder, changeMark, stockSince, activitySince, hqCatalogue,
+    createPO, listPOs, cancelPO, receiveGoods, listReceipts, returnToSupplier, payLayby, collectLayby, reservedQty, whatToOrder, changeMark, stockSince, activitySince, hqCatalogue,
     productHistory, checkNumbers, supplierBalances, supplierStatement, paySupplier,
     quote, completeSale, getSale, listSales, salesBook, saveQuote, getQuote, listQuotes, cancelQuote, packsOf,
     takeOverShift, staffOverview,

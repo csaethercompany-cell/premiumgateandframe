@@ -11,7 +11,7 @@
  *    the cloud sync arrives in Phase 2. Human numbers (receipt numbers) are separate.
  *  - Money is whole cents. Quantities are REAL rounded to 3 decimals.
  */
-const SCHEMA_VERSION = 15;
+const SCHEMA_VERSION = 16;
 
 const SCHEMA = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -431,7 +431,17 @@ CREATE TRIGGER guard_supplier_return_line_edit BEFORE UPDATE ON supplier_return_
 CREATE TRIGGER guard_supplier_return_line_delete BEFORE DELETE ON supplier_return_lines BEGIN SELECT RAISE(ABORT, 'Refused: a line sent back to a supplier can never be deleted'); END;
 `);
 }
-const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 9: V9, 10: V10, 11: V11, 12: V12, 13: V13, 14: V14, 15: V15 };
+/* V16: lay-by. A quotation for a saved customer can set its goods aside (layby=1): while it is open nobody else can
+ * sell, send or move them, its prices are kept, and the customer pays towards it in parts (deposits that name it).
+ * Collecting it is an ordinary sale (the paid part comes from the deposits); cancelling it leaves the money on the
+ * customer's account to use or give back. */
+const V16 = `
+ALTER TABLE quotes ADD COLUMN layby INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE customer_payments ADD COLUMN quote_id TEXT;
+CREATE INDEX customer_payments_quote ON customer_payments(quote_id);
+CREATE INDEX quotes_layby ON quotes(layby, status, branch_id);
+`;
+const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 9: V9, 10: V10, 11: V11, 12: V12, 13: V13, 14: V14, 15: V15, 16: V16 };
 
 /* Runs after every open: (re)creates the triggers that record changes for the cloud. */
 function prepare(db) { require('./sync').installTriggers(db); }
