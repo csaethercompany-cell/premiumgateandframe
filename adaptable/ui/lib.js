@@ -17,6 +17,14 @@
 
   A.esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   A.money = (cents, cur) => (cur || 'KSh') + ' ' + (Math.round(cents) / 100).toLocaleString('en-KE', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  /* A product's size or colour (its variant) apart from the rest of its name: "V Groove Gate Rollers 30mm" with
+     variant "30mm" gives base "V Groove Gate Rollers". joined = the name ends with the size, so the till can show the
+     sizes of one item together and the product form can edit name and size apart, then put them back together. */
+  A.sizeSplit = p => {
+    const n = String((p && p.name) || '').trim(), v = String((p && p.variant) || '').trim();
+    if (v && n.length > v.length + 1 && n.toLowerCase().endsWith(' ' + v.toLowerCase())) return { base: n.slice(0, n.length - v.length).trim(), size: v, joined: true };
+    return { base: n, size: v, joined: false };
+  };
   A.qty = q => (Math.round(q * 1000) / 1000).toLocaleString('en-KE', { maximumFractionDigits: 3 });
   A.date = iso => iso ? new Date(iso).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
   /* A calendar day kept as YYYY-MM-DD (like a quotation's valid-until), shown without any time zone shift. */

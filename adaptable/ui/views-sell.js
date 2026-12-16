@@ -226,11 +226,39 @@
   }
   function stockHere(p) { return p.stock[A.branchId()] || 0; }
 
+  /* Sizes of one item (same name before the size, same category) share one tile while nothing is typed in the
+     search; typing shows every size on its own, so a size can still be found straight away. Each size stays its own
+     product with its own stock, price and batches: the family only changes how the till shows them. */
+  function groupSizes(list) {
+    const key = p => { const s = A.sizeSplit(p); return s.joined ? s.base.toLowerCase() + '|' + (p.category || '') : ''; };
+    const n = {}; list.forEach(p => { const k = key(p); if (k) n[k] = (n[k] || 0) + 1; });
+    const fams = {}, out = [];
+    list.forEach(p => {
+      const k = key(p);
+      if (!k || n[k] < 2) { out.push(p); return; }
+      if (!fams[k]) { fams[k] = { fam: true, base: A.sizeSplit(p).base, unit: p.unit, members: [] }; out.push(fams[k]); }
+      fams[k].members.push(p);
+    });
+    // Sizes in size order (1/2, 5/8, 3/4, 1, 1 1/4 inch; 30, 40, 100mm) when every size starts with a number;
+    // otherwise (colours, brands) in name order as listed.
+    out.forEach(g => { if (!g.fam) return; const v = g.members.map(p => sizeValue(A.sizeSplit(p).size)); if (v.every(x => x != null)) g.members = g.members.map((p, i) => [p, v[i]]).sort((a, b) => a[1] - b[1] || a[0].name.localeCompare(b[0].name)).map(x => x[0]); });
+    return out;
+  }
+  function sizeValue(s) {
+    const m = /^\s*(\d+(?:\.\d+)?)(?:\s+(\d+)\/(\d+)|\/(\d+))?/.exec(s || ''); if (!m) return null;
+    const a = parseFloat(m[1]);
+    return m[2] ? a + (+m[2]) / (+m[3] || 1) : m[4] ? a / (+m[4] || 1) : a;
+  }
+  const groupsOn = () => !(A.state.settings.sales && A.state.settings.sales.groupSizes === false);
+
   function tiles() {
-    const list = filtered().slice(0, 160);
+    const flat = filtered();
+    const list = (!sell.q.trim() && groupsOn() ? groupSizes(flat) : flat).slice(0, 160);
+    sell.fams = [];
     const el = A.$('#tiles'); if (!el) return;
     if (!sell.products.length) { el.innerHTML = '<div class="empty" style="grid-column:1/-1">' + A.icon('box', 40) + '<p>No products yet.' + (A.isManager(A.state.user) ? ' Add them on the Products screen.' : ' Ask an admin to add them.') + '</p></div>'; return; }
     el.innerHTML = (list.length ? '<div class="tiles-head" aria-hidden="true"><span>SKU</span><span>Item</span><span>In stock</span><span>Price</span></div>' : '') + list.map((p, i) => {
+      if (p.fam) return famTile(p, i);
       const q = stockHere(p);
       // A picture when the product has one; otherwise no placeholder, just name, price and the stock here.
       const img = p.img && !/^\.\.\//.test(p.img);
@@ -243,7 +271,37 @@
         '<span class="sku">' + A.esc(p.code) + '</span><span class="sq ' + state + '">' + A.qty(q) + '</span></button>';
     }).join('') || '<div class="empty" style="grid-column:1/-1">Nothing matches “' + A.esc(sell.q) + '”.</div>';
     A.$$('[data-add]', el).forEach(b => b.onclick = () => { add(b.dataset.add); b.classList.remove('added'); void b.offsetWidth; b.classList.add('added'); });
+    A.$$('[data-fam]', el).forEach(b => b.onclick = () => pickSize(sell.fams[+b.dataset.fam], b));
     markTiles();
+  }
+  function famTile(g, i) {
+    const q = g.members.reduce((t, p) => t + stockHere(p), 0);
+    const prices = g.members.map(p => p.priceCents).filter(c => c > 0);
+    const lo = prices.length ? Math.min.apply(null, prices) : 0, hi = prices.length ? Math.max.apply(null, prices) : 0;
+    const state = q <= 0 ? 'out' : g.members.some(p => p.reorderLevel > 0 && stockHere(p) <= p.reorderLevel) ? 'low' : 'ok';
+    const n = sell.fams.push(g) - 1;
+    const kinds = g.members.length + ' options';
+    return '<button class="tile fam noimg' + (q <= 0 ? ' dim' : '') + '" data-fam="' + n + '" aria-haspopup="dialog" ' + (i < 16 ? 'style="animation:enter var(--enter) var(--ease) both;animation-delay:' + i * 8 + 'ms"' : '') + '>' +
+      '<span class="flash"></span><span class="nm">' + A.esc(g.base) + '</span>' +
+      '<span class="pr">' + (!prices.length ? '<span class="warn small">No price</span>' : lo === hi ? A.money(lo) : '<span class="from">from</span> ' + A.money(lo)) + '</span>' +
+      '<span class="st"><i class="sd ' + state + '"></i>' + kinds + ' · ' + A.qty(q) + ' ' + A.esc(g.unit) + '</span>' +
+      '<span class="sku">' + kinds + '</span><span class="sq ' + state + '">' + A.qty(q) + '</span></button>';
+  }
+  /* The sizes of one tile, each with its price and stock here. A tap (or its number key) adds that size. */
+  function pickSize(g, tile) {
+    if (!g) return;
+    const m = A.modal('<div class="mh"><h2>' + A.esc(g.base) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<div class="fam-grid">' + g.members.map((p, i) => {
+        const q = stockHere(p), s = A.sizeSplit(p);
+        return '<button class="fam-pick' + (q <= 0 ? ' dim' : '') + '" data-pick="' + A.esc(p.code) + '">' + (i < 9 ? '<kbd>' + (i + 1) + '</kbd>' : '') +
+          '<b>' + A.esc(s.size) + '</b><span class="pr">' + (p.priceCents > 0 ? A.money(p.priceCents) : '<span class="warn small">No price</span>') + '</span>' +
+          '<span class="small muted">' + A.esc(p.code) + ' · ' + A.qty(q) + ' ' + A.esc(p.unit) + '</span></button>';
+      }).join('') + '</div>');
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    const take = code => { A.closeModal(); if (tile && tile.isConnected) { tile.classList.remove('added'); void tile.offsetWidth; tile.classList.add('added'); } add(code); };
+    A.$$('[data-pick]', m).forEach(b => b.onclick = () => take(b.dataset.pick));
+    m.addEventListener('keydown', e => { const k = +e.key; if (k >= 1 && k <= 9 && g.members[k - 1] && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); take(g.members[k - 1].code); } });
+    const first = A.$('[data-pick]', m); if (first) first.focus();
   }
 
   async function add(code, pack) {
@@ -310,7 +368,10 @@
   function markTiles() {
     const qty = {}; sell.cart.forEach(l => { qty[l.code] = Math.round(((qty[l.code] || 0) + l.qty) * 1000) / 1000; });
     // Only tiles whose count changed are touched, so a tap restyles one tile, not the whole grid.
-    A.$$('#tiles [data-add]').forEach(b => { const q = qty[b.dataset.add], v = q ? A.qty(q) : null; if (v === (b.getAttribute('data-n'))) return; if (v) b.setAttribute('data-n', v); else b.removeAttribute('data-n'); });
+    const mark = (b, q) => { const v = q ? A.qty(q) : null; if (v === b.getAttribute('data-n')) return; if (v) b.setAttribute('data-n', v); else b.removeAttribute('data-n'); };
+    A.$$('#tiles [data-add]').forEach(b => mark(b, qty[b.dataset.add]));
+    // A family tile counts every size of it on the sale.
+    A.$$('#tiles [data-fam]').forEach(b => { const g = sell.fams[+b.dataset.fam]; mark(b, g ? Math.round(g.members.reduce((t, p) => t + (qty[p.code] || 0), 0) * 1000) / 1000 : 0); });
     if (A.lookState.mode !== 'flow') return;
     // Liquid only: the panel knows how long the sale is, and the wave behind the screen shifts a little with each
     // change (one transform on one element, so nothing else on the page is restyled).

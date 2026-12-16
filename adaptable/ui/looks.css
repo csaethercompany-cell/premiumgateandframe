@@ -733,3 +733,15 @@ html[data-mode="normal"] .login-hero .lq-hl [stroke="#FF285A"], html[data-mode="
 html:not([data-mode="liquid"]) .ind::after, html:not([data-mode="liquid"]) .btn.primary::after, html:not([data-mode="liquid"]) .plate-dark::after,
 html:not([data-mode="liquid"]) .pays button::after, html:not([data-mode="liquid"]) .toast::after, html:not([data-mode="liquid"]) .user-tile::after, html:not([data-mode="liquid"]) .mode-card::after { display: none; }
 html:not([data-mode="liquid"]) .levelbar { display: none; }
+
+/* Functional on a laptop screen (768 px tall): the sale keeps room for at least three lines.
+   Payment buttons sit in one row of icon + word, the total is a little smaller and the head buttons share one row. */
+@media (min-width: 761px) and (max-height: 900px) {
+  html[data-mode="functional"] .cart .head .btn { min-height: 34px; padding: 2px 7px; font-size: 14px; }
+  html[data-mode="functional"] .cart .head h2 { font-size: 24px; }
+  html[data-mode="functional"] .pays { grid-template-columns: repeat(6, 1fr); gap: 4px; }
+  html[data-mode="functional"] .pays button { min-height: 44px; font-size: 14px; padding: 4px 2px; }
+  html[data-mode="functional"] .pays button svg { display: none; }
+  html[data-mode="functional"] .cart .totals .grand { font-size: 46px; }
+  html[data-mode="functional"] .cart .totals .grand > :first-child { font-size: 18px !important; }
+}

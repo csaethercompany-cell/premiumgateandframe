@@ -1090,3 +1090,14 @@ html[data-motion="off"] .login.depth .login-hero h1 .big { animation: none; }
 [data-mode="liquid"] .tile:hover { transform: translateY(-2px); }
 
 /* Aesthetic and the look previews now live in ui/looks.css (Design Law, 0.31). */
+
+/* 0.32 sizes of one item: the family tile's "from" price and the size pick (every look). */
+.tile .pr .from { font-size: .55em; font-weight: 500; opacity: .7; letter-spacing: .02em; }
+.fam-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; max-height: 62vh; overflow: auto; padding: 2px; }
+.fam-pick { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--panel); color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.fam-pick:hover, .fam-pick:focus-visible { border-color: var(--primary); outline: none; }
+.fam-pick b { font-size: 16px; padding-right: 22px; }
+.fam-pick .pr { font-variant-numeric: tabular-nums; }
+.fam-pick.dim { opacity: .55; }
+.fam-pick kbd { position: absolute; top: 8px; right: 10px; font: 11px/1 var(--mono, ui-monospace, monospace); opacity: .5; }

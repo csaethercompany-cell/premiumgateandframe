@@ -150,19 +150,27 @@
     el.innerHTML = '<div class="row" style="margin-bottom:14px"><div class="search grow">' + A.icon('search') + '<input id="pq" type="search" placeholder="Search products" value="' + A.esc(prodQ) + '"></div>' +
       '<button class="btn" id="labelsBtn" data-tip="Print barcode labels for shelves and products. Scanning one on the till adds the product.">' + A.icon('print') + ' Labels</button><button class="btn" id="imp">' + A.icon('upload') + ' Import</button><button class="btn" id="expzip">Export catalogue</button>' + A.previewButton('priceList', 'Price list') +
       (admin ? '<button class="btn" id="opening">Opening stock</button>' : '') + '<button class="btn primary" id="addp">' + A.icon('plus') + ' New product</button></div>' +
+      (admin ? '<label class="switch" style="margin:0 0 12px 4px" data-tip="Sizes or colours of one item (for example V Groove Gate Rollers 30mm, 40mm, 50mm) show as one tile on the till; a tap asks which size. Each size keeps its own stock and price."><input type="checkbox" id="pgroup"' +
+        (A.state.settings.sales && A.state.settings.sales.groupSizes === false ? '' : ' checked') + '><i></i> On the till, show the sizes of one item as one tile</label>' : '') +
       '<div class="card" style="padding:6px 8px"><table class="t" id="pt"></table></div>';
     A.wirePreview(el);
+    const pg = A.$('#pgroup');
+    if (pg) pg.onchange = async () => {
+      const r = await A.try('updateSettings', { sales: { groupSizes: pg.checked } });
+      if (r) { A.state.settings = r; A.toast(pg.checked ? 'Sizes of one item now share a tile on the till.' : 'Every size now has its own tile on the till.', 'ok'); } else pg.checked = !pg.checked;
+    };
     function draw() {
       const q = prodQ.trim().toLowerCase();
       const list = products.filter(p => !q || (p.name + ' ' + p.code + ' ' + (p.category || '')).toLowerCase().indexOf(q) >= 0);
       A.$('#pt').innerHTML = '<tr><th>Code</th><th>Name</th><th>Category</th><th>Unit</th><th class="num">Price</th><th>VAT</th><th class="num">Reorder at</th><th></th></tr>' +
-        (list.map(p => '<tr class="click" data-e="' + A.esc(p.code) + '"><td class="small">' + A.esc(p.code) + '</td><td><b>' + A.esc(p.name) + '</b></td><td class="small">' + A.esc(p.category || '') + '</td><td>' + A.esc(p.unit) + '</td>' +
+        (list.map(p => '<tr class="click" data-e="' + A.esc(p.code) + '"><td class="small">' + A.esc(p.code) + '</td><td><b>' + A.esc(p.name) + '</b>' + (p.variant && !A.sizeSplit(p).joined ? ' <span class="small muted">' + A.esc(p.variant) + '</span>' : '') + '</td><td class="small">' + A.esc(p.category || '') + '</td><td>' + A.esc(p.unit) + '</td>' +
           '<td class="num">' + (p.priceCents ? A.money(p.priceCents) : '<span class="warn">Not set</span>') + '</td><td class="small">' + p.vatClass + '</td><td class="num">' + A.qty(p.reorderLevel) + '</td><td>' + (p.active ? '' : '<span class="pill">Off</span>') + '</td></tr>').join('') ||
           '<tr><td colspan="8" class="empty">No products yet. Add one or import a spreadsheet.</td></tr>');
-      A.$$('[data-e]').forEach(r => r.onclick = () => editProduct(products.find(p => p.code === r.dataset.e)));
+      A.$$('[data-e]').forEach(r => r.onclick = () => editProduct(products.find(p => p.code === r.dataset.e), null, products));
     }
     A.$('#pq').oninput = e => { prodQ = e.target.value; draw(); };
-    A.$('#addp').onclick = () => editProduct(null);
+    A.$('#addp').onclick = () => editProduct(null, null, products);
+
     A.$('#labelsBtn').onclick = () => A.printLabels();
     A.$('#imp').onclick = () => {
       const opt = (k, t, d) => '<button class="feat" data-k="' + k + '" style="width:100%;text-align:left;margin-bottom:8px"><div><b>' + t + '</b><div class="d">' + d + '</div></div></button>';
@@ -177,13 +185,24 @@
     draw();
   };
 
-  function editProduct(p) {
+  /* The next free code in the same series: PGF-0004 -> PGF-0187 when that is the highest PGF code. */
+  function nextCode(code, all) {
+    const m = /^(.*?)(\d+)$/.exec(code || ''); if (!m) return '';
+    const max = all.reduce((t, x) => { const k = /^(.*?)(\d+)$/.exec(x.code); return k && k[1] === m[1] ? Math.max(t, +k[2]) : t; }, 0);
+    return m[1] + String(max + 1).padStart(m[2].length, '0');
+  }
+  /* from: a product whose new size is being added (copies its name, category, unit, VAT, supplier and reorder level). */
+  function editProduct(p, from, all) {
     const admin = A.isApprover(A.state.user);
-    const v = p || { code: '', name: '', variant: '', category: '', unit: 'pcs', price: '', vatClass: 'standard', reorderLevel: 0, reorderQty: 0, barcode: '', supplier: '', active: true };
-    const m = A.modal('<div class="mh"><h2>' + (p ? 'Edit product' : 'New product') + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
+    const v = p || (from ? { code: nextCode(from.code, all || []), name: A.sizeSplit(from).base, variant: '', category: from.category || '', unit: from.unit, price: '', vatClass: from.vatClass, reorderLevel: from.reorderLevel, reorderQty: from.reorderQty, barcode: '', supplier: from.supplier || '', active: true, packs: [] }
+      : { code: '', name: '', variant: '', category: '', unit: 'pcs', price: '', vatClass: 'standard', reorderLevel: 0, reorderQty: 0, barcode: '', supplier: '', active: true });
+    // Name and size are edited apart; a name that ends with its size is saved as name + size, as before.
+    const sz = from ? { base: v.name, size: '', joined: true } : p ? A.sizeSplit(p) : { base: '', size: '', joined: true };
+    const m = A.modal('<div class="mh"><h2>' + (p ? 'Edit product' : from ? 'New size of ' + A.esc(sz.base) : 'New product') + '</h2><button class="icon-btn" data-close>' + A.icon('close') + '</button></div>' +
       '<div class="cols-2"><label class="field"><span>Code</span><input id="f-code" type="text" value="' + A.esc(v.code) + '"' + (p ? ' disabled' : ' autofocus') + '></label>' +
       '<label class="field"><span>Barcode (optional)</span><input id="f-barcode" type="text" value="' + A.esc(v.barcode || '') + '"></label></div>' +
-      '<label class="field"><span>Name</span><input id="f-name" type="text" value="' + A.esc(v.name) + '"' + (p ? ' autofocus' : '') + '><span class="small warn hidden" id="f-same" role="status"></span></label>' +
+      '<div class="cols-2" style="grid-template-columns:2fr 1fr"><label class="field"><span>Name</span><input id="f-name" type="text" value="' + A.esc(sz.base) + '"' + (p ? ' autofocus' : '') + '><span class="small warn hidden" id="f-same" role="status"></span></label>' +
+      '<label class="field"><span>Size or colour (optional)</span><input id="f-size" type="text" value="' + A.esc(sz.size) + '" placeholder="e.g. 30mm, 1 inch, Black"' + (from ? ' autofocus' : '') + '></label></div>' +
       '<div class="cols-3"><label class="field"><span>Category</span><input id="f-category" type="text" value="' + A.esc(v.category || '') + '"></label>' +
       '<label class="field"><span>Unit</span><input id="f-unit" type="text" value="' + A.esc(v.unit) + '" placeholder="pcs, m, kg"></label>' +
       '<label class="field"><span>Selling price KSh</span><input id="f-price" type="text" inputmode="decimal" value="' + A.esc(p ? v.price : '') + '"' + (p && !admin ? ' disabled title="Only an admin can change a price"' : '') + '></label></div>' +
@@ -194,7 +213,9 @@
       '<label class="field"><span>Reorder when at</span><input id="f-rl" type="text" inputmode="decimal" value="' + A.esc(v.reorderLevel) + '"></label>' +
       '<label class="field"><span>Usual supplier</span><input id="f-sup" type="text" value="' + A.esc(v.supplier || '') + '"></label></div>' +
       '<label class="switch"><input type="checkbox" id="f-active"' + (v.active ? ' checked' : '') + '><i></i> Available for sale</label>' +
-      '<div class="row end" style="margin-top:16px"><button class="btn" data-close>Cancel</button><button class="btn primary" data-save>Save</button></div>', { wide: true });
+      '<div class="row end" style="margin-top:16px">' + (p ? '<button class="btn ghost" id="f-another" type="button" data-tip="A new product with the same name, category, unit and supplier. It gets its own code, price and stock.">' + A.icon('plus', 16) + ' Add another size</button><span class="grow"></span>' : '') +
+      '<button class="btn" data-close>Cancel</button><button class="btn primary" data-save>Save</button></div>', { wide: true });
+    const another = A.$('#f-another'); if (another) another.onclick = () => editProduct(null, p, all);
     const packs = (v.packs || []).map(k => ({ name: k.name, factor: k.factor, price: k.priceCents ? k.priceCents / 100 : '', barcode: k.barcode || '' }));
     const drawPacks = () => {
       const unit = A.$('#f-unit').value.trim() || 'units';
@@ -212,7 +233,7 @@
     A.$('#f-unit').addEventListener('change', drawPacks);
     // The same item entered twice under slightly different names splits its stock in two (the old POS
     // needed a "name cleanup" report for this). Liquid points out look-alikes while the name is typed.
-    if (!p) {
+    if (!p && !from) {
       let all = null, timer = 0;
       const norm = x => String(x || '').toLowerCase().replace(/(\d)\s*(mm|cm|m|kg|in|inch|inches|["”])(?![a-z])/g, '$1 $2').replace(/["”]|\binch(es)?\b|\bin\b/g, ' inch').replace(/[^a-z0-9]+/g, ' ').trim();
       A.$('#f-name').addEventListener('input', () => {
@@ -232,8 +253,16 @@
     const ap = A.$('#f-addpack'); if (ap) ap.onclick = () => { packs.push({ name: '', factor: '', price: '', barcode: '' }); drawPacks(); const last = A.$$('[data-pf="name"]', m).pop(); if (last) last.focus(); };
     m.querySelector('[data-save]').onclick = async () => {
       const g = id => A.$('#f-' + id).value;
-      const r = await A.try('upsertProduct', { code: p ? p.code : g('code').trim(), name: g('name'), barcode: g('barcode'), category: g('category'), unit: g('unit'),
-        price: A.$('#f-price').disabled ? v.price : g('price'), wholesalePrice: A.$('#f-wprice').disabled ? undefined : g('wprice'), vatClass: A.$('#f-vat').value, reorderLevel: A.num(g('rl')), reorderQty: v.reorderQty, supplier: g('sup'), img: v.img, variant: v.variant, active: A.$('#f-active').checked,
+      const base = g('name').trim(), size = g('size').trim();
+      // A new product must not take a code that is already used: saving would otherwise overwrite that product.
+      const taken = !p && (all || []).find(x => x.code.toLowerCase() === g('code').trim().toLowerCase());
+      if (taken) return A.toast('The code ' + taken.code + ' is already used by ' + taken.name + '. Choose another code.', 'err');
+      // A size added twice would split its stock in two.
+      const full = (sz.joined && size ? base + ' ' + size : base).toLowerCase();
+      const twin = from && (all || []).find(x => x.name.toLowerCase() === full);
+      if (twin) return A.toast(twin.name + ' is already in Liquid (' + twin.code + ').', 'err');
+      const r = await A.try('upsertProduct', { code: p ? p.code : g('code').trim(), name: sz.joined && size ? base + ' ' + size : base, barcode: g('barcode'), category: g('category'), unit: g('unit'),
+        price: A.$('#f-price').disabled ? v.price : g('price'), wholesalePrice: A.$('#f-wprice').disabled ? undefined : g('wprice'), vatClass: A.$('#f-vat').value, reorderLevel: A.num(g('rl')), reorderQty: v.reorderQty, supplier: g('sup'), img: v.img, variant: size, active: A.$('#f-active').checked,
         packs: admin ? packs.filter(k => String(k.name).trim() || String(k.factor).trim()).map(k => ({ name: k.name, factor: A.num(k.factor), price: k.price, barcode: k.barcode })) : undefined });
       if (r) { A.closeModal(); A.toast('Saved.', 'ok'); A.go('products'); }
     };
