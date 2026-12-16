@@ -768,6 +768,8 @@ table.hist tr.hist-change td { color: var(--muted); font-style: italic; }
   .more-it.on { background: var(--soft); box-shadow: inset 0 0 0 1.5px var(--primary); }
   .more-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
   .more-chips:empty { display: none; }
+  .more-hq { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 12px; justify-content: flex-start; text-align: left; flex-wrap: wrap; }
+  .more-hq .muted { flex-basis: 100%; margin-left: 28px; font-weight: 400; }
   /* Selling: products fill the screen, the sale is a sheet above the bottom bar. */
   .sell { display: block; height: auto; }
   .sell .left { padding-bottom: 84px; }
@@ -1101,3 +1103,6 @@ html[data-motion="off"] .login.depth .login-hero h1 .big { animation: none; }
 .fam-pick .pr { font-variant-numeric: tabular-nums; }
 .fam-pick.dim { opacity: .55; }
 .fam-pick kbd { position: absolute; top: 8px; right: 10px; font: 11px/1 var(--mono, ui-monospace, monospace); opacity: .5; }
+/* On a phone, a page's explanation above its buttons takes the whole width (it was squeezed into a thin
+   column beside them), and the buttons sit under it. */
+@media (max-width: 760px) { .view .row > p.grow { flex: 1 1 100%; } }

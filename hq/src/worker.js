@@ -72,6 +72,8 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (url.pathname.startsWith('/.well-known/')) { const r = wellKnown(url.pathname, env); if (r) return r; }
+    // Liquid's own screens live on the phone (sw.js); a phone without them yet is sent to Liquid HQ's page, which fetches them.
+    if (url.pathname.startsWith('/app/')) return new Response(null, { status: 302, headers: { Location: '/', 'Cache-Control': 'no-store' } });
     if (!url.pathname.startsWith('/api/')) return env.ASSETS ? env.ASSETS.fetch(req) : new Response('Not found', { status: 404 });
     const origin = req.headers.get('origin') || '';
     if (req.method === 'OPTIONS') {
@@ -132,7 +134,9 @@ export class Company extends DurableObject {
   /* ---------- sockets ---------- */
   sockets(role) { return this.ctx.getWebSockets(role).filter(ws => { const a = ws.deserializeAttachment(); return a && a.ok; }); }
   send(ws, value) { try { ws.send(typeof value === 'string' ? value : JSON.stringify(value)); } catch (e) { /* closed */ } }
-  toPhones(value) { const t = JSON.stringify(value); this.sockets('phone').forEach(ws => this.send(ws, t)); }
+  // A phone running the whole of Liquid (lite) only needs to know which computers are online; the rest is for HQ's own screens.
+  toPhones(value) { const t = JSON.stringify(value), any = value.t === 'online' || value.t === 'gone'; this.sockets('phone').forEach(ws => { if (any || !ws.deserializeAttachment().lite) this.send(ws, t); }); }
+  toPhone(cid, text) { let n = 0; this.sockets('phone').forEach(ws => { if (ws.deserializeAttachment().cid === cid) { this.send(ws, text); n++; } }); return n; }
   toComputer(device, value) { const t = JSON.stringify(value); let n = 0; this.sockets('computer').forEach(ws => { if (ws.deserializeAttachment().device === device) { this.send(ws, t); n++; } }); return n; }
   online(except) { return [...new Set(this.sockets('computer').filter(ws => ws !== except).map(ws => ws.deserializeAttachment().device))]; }
   subsForComputers() { return this.sql.exec('SELECT id, prefs FROM subs ORDER BY at').toArray(); }
@@ -225,12 +229,16 @@ export class Company extends DurableObject {
       const role = this.role(await sha256(x.token));
       const want = a.tag === 'computer' ? 'computer' : 'phone'; // the tag chosen when the socket opened
       if (role !== want || (role === 'computer' && !DEVICE.test(x.device || ''))) { this.send(ws, { t: 'error', code: 401, error: 'Not signed in.' }); ws.close(4001, 'Not signed in'); return; }
-      ws.serializeAttachment({ ok: true, role, device: role === 'computer' ? x.device : null, tag: a.tag });
+      // Each phone socket gets its own id, so a computer's answer to it goes to that phone only.
+      const cid = role === 'phone' ? hex(crypto.getRandomValues(new Uint8Array(12))) : null;
+      ws.serializeAttachment({ ok: true, role, device: role === 'computer' ? x.device : null, tag: a.tag, cid, lite: role === 'phone' && x.lite === true });
       if (role === 'computer') {
         this.send(ws, { t: 'hi', now, subs: this.subsForComputers() });
         const msgs = this.sql.exec('SELECT id, at, body FROM inbox WHERE device=? ORDER BY id LIMIT 100', x.device).toArray();
         if (msgs.length) this.send(ws, { t: 'msgs', messages: msgs });
         this.toPhones({ t: 'online', devices: this.online() });
+      } else if (x.lite === true) {
+        this.send(ws, { t: 'hi', now, online: this.online(), lite: true });
       } else {
         const since = Math.max(0, parseInt(x.since, 10) || 0);
         const feed = this.sql.exec('SELECT seq, device, at, kind, body FROM feed WHERE seq > ? ORDER BY seq DESC LIMIT 300', since).toArray().reverse();
@@ -246,12 +254,18 @@ export class Company extends DurableObject {
       else if (x.t === 'cat' && typeof x.body === 'string') this.storeCat(a.device, x.body, now);
       else if (x.t === 'feed' && Array.isArray(x.items)) await this.addFeed(a.device, x.items, now);
       else if (x.t === 'ack' && Number.isInteger(x.id)) this.sql.exec('DELETE FROM inbox WHERE device=? AND id=?', a.device, x.id);
+      // An answer for one phone running the whole of Liquid: handed on as it is, never kept.
+      else if (x.t === 'rpcr' && typeof x.to === 'string' && typeof x.body === 'string') this.toPhone(x.to, raw);
       return;
     }
     // A phone
     if (x.t === 'cmd' && DEVICE.test(x.device || '') && typeof x.body === 'string' && x.body.length <= MAX_MSG) {
       const r = this.queueMessage(x.device, x.body, now);
       this.send(ws, { t: 'queued', ref: String(x.ref || '').slice(0, 40), id: r.id || null, live: !!r.live, error: r.error || null });
+    } else if (x.t === 'rpc' && DEVICE.test(x.device || '') && typeof x.id === 'string' && x.id.length <= 40 && typeof x.body === 'string') {
+      // A question from the whole of Liquid on a phone, for one computer: handed on at once, never kept.
+      // If that computer is not online, the phone is told straight away.
+      if (!a.cid || !this.toComputer(x.device, { t: 'rpc', from: a.cid, id: x.id, body: x.body })) this.send(ws, { t: 'rpcr', id: x.id, error: 'offline' });
     } else if (x.t === 'sub') {
       const r = this.saveSub(x, now);
       this.send(ws, Object.assign({ t: 'sub', ref: String(x.ref || '').slice(0, 40) }, r));

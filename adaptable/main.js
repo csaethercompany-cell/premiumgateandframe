@@ -274,7 +274,7 @@ function hqStore() {
 }
 function startHq() {
   if (!hq && api) {
-    hq = createHq(api.service, { store: hqStore(), appVersion: app.getVersion(), mpesa: api.mpesa });
+    hq = createHq(api.service, { store: hqStore(), appVersion: app.getVersion(), mpesa: api.mpesa, api, uiDir: path.join(__dirname, 'ui') });
     // Every sale or change made here reaches the owner's phone within a moment.
     api.setOnChange(() => hq.poke());
     hq.startLoop();

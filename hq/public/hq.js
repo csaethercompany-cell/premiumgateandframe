@@ -235,7 +235,9 @@
       for (const c of x.cats || []) await takeCat(c);
       await takeFeed(x.feed || [], false);
       clearInterval(pingT); pingT = setInterval(() => { try { ws && ws.send('ping'); } catch (e) { /* closed */ } }, 25000);
-      saveCache(); render(); syncAlerts();
+      saveCache();
+      if (!decided) { if (decideStart(true)) return; showHq(); } else render();
+      syncAlerts();
     } else if (x.t === 'snap') { if (await takeSnap(x)) { pulse(); saveCache(); soon(); } }
     else if (x.t === 'cat') { if (await takeCat(x)) { saveCache(); soon(); } }
     else if (x.t === 'feed') { await takeFeed(x.items || [], true); saveCache(); soon(); }
@@ -390,7 +392,7 @@
     const bs = branches();
     if (!bs.length) return waitingEmpty();
     const tot = bs.reduce((t, b) => { const d = b.day; if (d) { t.cents += d.totalCents; t.sales += d.sales; t.profit += (d.split && d.split.profitCents) || 0; t.exp += d.expensesCents || 0; } return t; }, { cents: 0, sales: 0, profit: 0, exp: 0 });
-    let h = '<section class="card hero"><div class="eyebrow">Today, all branches</div><div class="big num" data-count="' + tot.cents + '">' + esc(money(tot.cents)) + '</div>' +
+    let h = fullCard() + '<section class="card hero"><div class="eyebrow">Today, all branches</div><div class="big num" data-count="' + tot.cents + '">' + esc(money(tot.cents)) + '</div>' +
       '<div class="muted small">' + tot.sales + (tot.sales === 1 ? ' sale' : ' sales') + '</div>' +
       '<div class="grid2"><div class="stat"><div class="k">Profit before expenses</div><div class="v num good">' + esc(money(tot.profit)) + '</div></div>' +
       '<div class="stat"><div class="k">Expenses paid</div><div class="v num">' + esc(money(tot.exp)) + '</div></div></div></section>';
@@ -655,7 +657,7 @@
   function viewMore() {
     const n = requests().length, e = expensesAsked().length, q = quotes().length;
     const row = (go, icon, title, sub, badge) => '<button class="mrow" data-go="' + go + '"><span class="mi">' + icon + '</span><span class="m"><b>' + title + '</b><span>' + sub + '</span></span>' + (badge ? '<span class="badge">' + badge + '</span>' : '') + I.chev + '</button>';
-    let h = '<h2>More</h2><div class="card list0">' +
+    let h = '<h2>More</h2>' + fullCard() + '<div class="card list0">' +
       row('approvals', I.ok, 'Approvals', n || e ? (n + e) + ' waiting for you' : 'Nothing waiting', n + e) +
       row('quotes', I.doc, 'Quotations', q ? q + ' open' : 'None open', 0) +
       row('move', I.swap, 'Move stock', 'Between branches, at once', 0) + '</div>';
@@ -828,6 +830,62 @@
   function unlock() { S.locked = false; pinStage = null; localStorage.setItem('lqhq-seen', String(Date.now())); render(); }
   function needsLock() { return !hasPin() || !S.me.name || Date.now() - (+localStorage.getItem('lqhq-seen') || 0) > LOCK_AFTER; }
 
+  /* ---------- the whole of Liquid (tunnel.js) ---------- */
+  // Opening Liquid HQ opens the whole of Liquid, exactly as on the shop computer. HQ's own screens (every shop
+  // live, alerts) are one tap away inside it (More, All shops live) and open here with ?hq=1.
+  const wantHq = /[?&]hq=1/.test(location.search);
+  if (wantHq) history.replaceState(null, '', '/');
+  const canFull = u => !!(u && u.can && u.can.app);
+  function fullComputers() { return updates().filter(canFull).sort((a, b) => (isOnline(b) - isOnline(a)) || ((b.branches || []).filter(x => x.sell).length - (a.branches || []).filter(x => x.sell).length)); }
+  function pickComputer() {
+    const saved = load('lqhq-app', null), list = fullComputers();
+    return (saved && list.find(u => u.device === saved.device && isOnline(u))) || list.find(isOnline) || null;
+  }
+  let opening = false;
+  function openingScreen(text, share) {
+    let el = $('.opening');
+    if (!el) { el = document.createElement('div'); el.className = 'opening'; el.innerHTML = '<div class="mark big">L</div><b class="ot"></b><div class="obar"><i></i></div><p class="muted small oh"></p>'; document.body.appendChild(el); }
+    el.querySelector('.ot').textContent = text;
+    el.querySelector('.obar i').style.transform = 'scaleX(' + Math.max(0.03, Math.min(1, share || 0)) + ')';
+    el.querySelector('.oh').textContent = share > 0.08 && share < 1 && /first time/.test(text) ? 'About 3 MB, once for each new version of Liquid. After this it opens at once.' : '';
+  }
+  async function openFull(u, auto) {
+    if (opening || !u) return;
+    if (!window.lqTunnel) return toast('Update this page: pull down to reload.', 'bad');
+    opening = true;
+    openingScreen('Opening Liquid', 0.03);
+    try {
+      const url = await window.lqTunnel.prepare(u.device, u.deviceName, openingScreen);
+      location.replace(url);
+    } catch (e) {
+      opening = false;
+      const el = $('.opening'); if (el) el.remove();
+      S.fullNote = e.message;
+      if (auto) { if (needsLock()) lock(); else render(); } else toast(e.message, 'bad');
+    }
+  }
+  /* On opening: decide once, from the last update kept on this phone, or from the first live one. */
+  let decided = wantHq || NATIVE;
+  function decideStart(final) {
+    if (decided) return false;
+    const u = pickComputer();
+    if (!u && !final) return true; // wait for the live connection
+    decided = true;
+    if (u) { openFull(u, true); return true; }
+    const any = fullComputers()[0];
+    S.fullNote = any ? (any.deviceName || 'The shop computer') + ' is offline, so the whole of Liquid cannot open. These are its last numbers.'
+      : updates().length ? 'To use the whole of Liquid here, update Liquid on the shop computer to the newest version.' : null;
+    return false;
+  }
+  function showHq() { const el = $('.opening'); if (el && !opening) el.remove(); if (needsLock()) lock(); else render(); }
+  function fullCard() {
+    const list = fullComputers();
+    if (!list.length) return S.fullNote ? '<div class="note">' + esc(S.fullNote) + '</div>' : '';
+    return (S.fullNote ? '<div class="note">' + esc(S.fullNote) + '</div>' : '') +
+      list.map(u => '<button class="card openfull" data-act="openFull" data-v="' + esc(u.device) + '"><span class="mi">' + I.pc + '</span><span class="m"><b>Open Liquid' + (list.length > 1 ? ' on ' + esc(u.deviceName || 'Computer') : '') + '</b><span>Everything the shop computer has: sell, stock, reports, settings</span></span>' +
+        '<span class="tag ' + (isOnline(u) ? 'in' : '') + '"><span class="dot ' + liveClass(u) + ' il"></span>' + (isOnline(u) ? 'Online' : 'Offline') + '</span></button>').join('');
+  }
+
   /* ---------- drawing ---------- */
   function go(view, v) { S.stack.push({ view, v }); render(); window.scrollTo(0, 0); }
   function current() {
@@ -896,6 +954,7 @@
     const a = t.dataset.act, v = t.dataset.v;
     if (a === 'back') { S.stack.pop(); render(); return; }
     if (a === 'lock') return lock();
+    if (a === 'openFull') return openFull(updates().find(u => u.device === v), false);
     if (a === 'forgot') { if (confirmLike(t, 'Tap again to forget this phone\'s link. You will need to scan the phone code again.')) { localStorage.clear(); sessionStorage.clear(); idb(st => st.clear()).catch(() => {}); location.replace('/'); } return; }
     if (a === 'pasteLink') { if (!takeLink(($('#plink').value || '').trim())) toast('That is not a Liquid HQ phone link. Copy it again from the shop computer.', 'bad'); return; }
     if (a === 'nameNext') { const n = ($('#pname1').value || '').trim(); if (!n) return toast('Type a name for this phone.', 'bad'); S.me.name = n.slice(0, 40); store('lqhq-me', S.me); pinStage = 'new'; return lockScreen(); }
@@ -1011,8 +1070,12 @@
   if (!NATIVE && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   if (!link) { welcome(); return; }
   fromCache().then(() => {
-    if (needsLock()) lock(); else render();
+    // The whole of Liquid opens first, with its own sign-in; HQ's PIN lock guards only HQ's own screens.
+    if (decideStart(false)) { if (!opening) openingScreen('Opening Liquid', 0.03); }
+    else if (needsLock()) lock(); else render();
     connect();
     setTimeout(() => { if (S.conn !== 'live' && !pollT) fallback(); }, 4000);
+    // No live answer in time (no internet): HQ's screens with the last numbers kept on this phone.
+    setTimeout(() => { if (!decided && !decideStart(true)) showHq(); }, 6000);
   });
 })();

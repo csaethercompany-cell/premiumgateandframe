@@ -33,11 +33,18 @@
   A.branchName = id => (A.state.branches.find(b => b.id === (id || A.branchId())) || {}).name || '';
 
   async function start() {
-    A.state.settings = await A.call('publicSettings');
-    A.state.device = await A.call('deviceInfo');
+    [A.state.settings, A.state.device] = await Promise.all([A.call('publicSettings'), A.call('deviceInfo')]);
     A.applyLook(A.state.settings.look);
     if (!A.state.settings.setUp) { A.startSetup(A.state.settings, afterSetup); return; }
     const opening = A.entrance ? A.entrance(A.state.settings) : null;
+    // Liquid HQ on a phone: the phone only reloaded the page (it was in use under 3 minutes ago), so whoever was
+    // signed in stays signed in. Opened afresh, everyone signs in again with their PIN, as at the computer.
+    if (window.lqTunnel) {
+      let me = null;
+      if (window.lqTunnel.recent()) { try { me = await A.call('me'); } catch (e) { me = null; } }
+      else A.call('logout').catch(() => {});
+      if (me) { A.state.user = me; if (opening) await opening; enterApp(); return; }
+    }
     await showLogin();
     if (opening) await opening;
   }
@@ -106,7 +113,7 @@
       if (!A.state.user) { clearInterval(cloudTimer); return; }
       const chip = A.$('#cloudChip');
       try {
-        const st = await A.call('syncStatus');
+        const [st, news] = await Promise.all([A.call('syncStatus'), A.call('takeEvents')]);
         A.state.cloud = st;
         if (chip) {
           chip.classList.toggle('hidden', !st.linked);
@@ -114,7 +121,6 @@
           chip.innerHTML = '<span class="dot ' + (bad ? 'off' : 'on') + '"></span>' + (bad ? 'Offline' : st.lastSyncAt ? 'Synced ' + new Date(st.lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Connecting');
           chip.title = bad ? st.lastError + ' Your work is saved here and goes up when the connection is back.' : 'Linked to the cloud as ' + (st.branchName || '') + '. Tap to sync now.';
         }
-        const news = await A.call('takeEvents');
         if (news.length) {
           news.slice(0, 3).forEach(e => A.toast(e.title + ': ' + e.body, /could not/.test(e.title) ? 'err' : 'ok'));
           A.refreshBadge();
@@ -144,8 +150,7 @@
 
   /* ---------- the app ---------- */
   async function enterApp() {
-    A.state.branches = await A.call('listBranches');
-    A.state.device = await A.call('deviceInfo');
+    [A.state.branches, A.state.device] = await Promise.all([A.call('listBranches'), A.call('deviceInfo')]);
     A.applyLook(A.state.settings.look);
     A.state.view = 'sell';
     shellAsked = false;
@@ -247,6 +252,7 @@
     const m = A.modal('<div class="mh"><h2>Liquid</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
       '<div class="more-grid">' + items.map(n => '<button class="more-it' + (A.state.view === n.id ? ' on' : '') + '" data-go="' + n.id + '">' + A.icon(n.icon, 24) + '<span>' + (n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '</span></button>').join('') + '</div>' +
       '<div class="more-chips" id="moreChips"></div>' +
+      (window.lqTunnel ? '<button class="btn wide more-hq" data-mm="hq">' + A.icon('reports', 18) + ' All shops, live<span class="muted small">Every branch now, alerts, this phone</span></button>' : '') +
       '<div class="row" style="margin-top:14px"><button class="btn" data-mm="search">' + A.icon('search', 18) + ' Search</button><button class="btn" data-mm="guide">' + A.icon('help', 18) + ' Guide</button><span class="grow"></span><button class="btn danger" data-mm="out">' + A.icon('out', 18) + ' Sign out</button></div>', { sheet: true });
     A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
     // The chips from the top bar (branch, cloud, licence) live here on a phone.
@@ -258,6 +264,7 @@
     });
     A.$$('[data-go]', m).forEach(b => b.onclick = () => { A.closeModal(); A.go(b.dataset.go); });
     A.$('[data-mm=search]', m).onclick = () => { A.closeModal(); A.openSearch(); };
+    const hqb = A.$('[data-mm=hq]', m); if (hqb) hqb.onclick = () => window.lqTunnel.toHq();
     A.$('[data-mm=guide]', m).onclick = () => { A.closeModal(); A.$('#guideBtn').click(); };
     A.$('[data-mm=out]', m).onclick = () => { A.closeModal(); A.logout(); };
   }
@@ -448,15 +455,15 @@
 
   A.refreshBadge = async function () {
     const b = A.$('#pendingBadge'); if (!b) return;
+    if (A.refreshExpenseBadge) A.refreshExpenseBadge(); // asked at the same moment as the rest
     try {
-      const pending = await A.call('listRequests', { status: 'pending' });
-      const accounts = A.isApprover(A.state.user) ? (await A.call('listAccountRequests')).length : 0;
+      const [pending, accountList, moving] = await Promise.all([A.call('listRequests', { status: 'pending' }), A.isApprover(A.state.user) ? A.call('listAccountRequests') : [], A.call('listTransfers', { status: 'in_transit' })]);
+      const accounts = accountList.length;
       const n = (A.isApprover(A.state.user) ? pending.length : pending.filter(r => r.requested_by === A.state.user.id).length) + accounts;
-      const incoming = (await A.call('listTransfers', { status: 'in_transit' })).filter(t => t.to_branch === A.branchId()).length;
+      const incoming = moving.filter(t => t.to_branch === A.branchId()).length;
       b.textContent = n; b.classList.toggle('hidden', !n);
       const b2 = A.$('#pendingBadge2'); if (b2) { b2.textContent = n; b2.classList.toggle('hidden', !n); }
       const tb = A.$('[data-nav=transfers]');
-      if (A.refreshExpenseBadge) A.refreshExpenseBadge();
       if (tb) { let x = tb.querySelector('.badge'); if (!x) { x = document.createElement('span'); x.className = 'badge'; tb.appendChild(x); } x.textContent = incoming; x.classList.toggle('hidden', !incoming); }
     } catch (e) { /* signed out */ }
   };

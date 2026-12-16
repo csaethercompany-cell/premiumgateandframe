@@ -22,6 +22,7 @@
  * computer was off) are refused, so a sale never happens hours after it was asked for; approvals keep. */
 const crypto = require('crypto');
 const { describe, wants } = require('./hq-events');
+const { createHqApp } = require('./hq-app');
 
 const VERSION = 2;
 const TICK_MS = 60 * 1000;          // without a live socket: look for phone orders and changes once a minute
@@ -127,7 +128,7 @@ function buildUpdate(service, user, device, deviceName, appVersion, decisions, c
     // The newest sale per branch: when two computers both hold a branch, HQ shows the one that is selling there.
     // sell: this computer moves that branch's stock, so the phone sends its orders for that branch here.
     branches: branches.map(b => ({ id: b.id, name: b.name, lastSaleAt: lastSale[b.id] || null, sell: s.ownsBranch(b.id) })),
-    can: { orders: ORDERS, mpesa: !!x.mpesa, live: true },
+    can: { orders: ORDERS, mpesa: !!x.mpesa, live: true, app: !!x.app },
     today,
     days: dayList, daily: branches.map(b => ({ branch: b.name, cents: dayList.map(d => days[b.name + '|' + d] || 0) })),
     sales: s.listSales({ from: dayStart.toISOString(), limit: 80 }).map(x => ({ number: x.number, at: x.at, branch: x.branch, cashier: x.cashier, payment: x.payment, cents: x.total_cents, status: x.status })),
@@ -156,6 +157,10 @@ function createHq(service, opts) {
   let sock = null, live = false, backoff = 1000, reconnectT = null, pingT = null, stopped = true;
   let soonT = null, firstPoke = 0;
   const working = {};          // orders being carried out now (M-Pesa prompts wait for the customer)
+  // The whole of Liquid on the phone (core/hq-app.js), when this computer was given its screens and its api.
+  const app = o.api && o.uiDir ? createHqApp({ api: o.api, uiDir: o.uiDir, appVersion: o.appVersion, seal, unseal,
+    key: () => key(), company: () => conf.company, device: () => conf.device, deviceName: () => conf.deviceName || 'Computer',
+    send: v => wsSend(v), sessions: { load: () => (conf && conf.appSessions) || {}, save: m => { if (conf) { conf.appSessions = m; save(); } } } }) : null;
 
   function save() { o.store.save(conf); }
   function key() { return unb64u(conf.key); }
@@ -243,6 +248,7 @@ function createHq(service, opts) {
     const t = token();
     await call('POST', '/api/c/' + conf.company + '/phone-token', conf.computerToken, JSON.stringify({ phoneHash: sha256(t) }));
     conf.phoneToken = t; save();
+    if (app) app.forget();
     service.auditNote(user, 'hq.phone-renew', null, null);
     return phoneLink();
   }
@@ -251,6 +257,7 @@ function createHq(service, opts) {
     try { await call('DELETE', '/api/c/' + conf.company + '/snap/' + conf.device, conf.computerToken); } catch (e) { /* offline: the relay keeps the last update */ }
     service.auditNote(user, 'hq.leave', null, { device: conf.device });
     disconnect();
+    if (app) app.forget();
     conf = null; save(); lastHash = null; lastMark = null; subs = [];
     return status();
   }
@@ -327,7 +334,7 @@ function createHq(service, opts) {
       const feed = feedItems();
       await sendFeed(feed);
       if (feed.length) save();
-      const update = buildUpdate(service, u, conf.device, conf.deviceName, o.appVersion || '', decisions, cache, { mpesa: !!(o.mpesa && o.mpesa.publicConfig().configured) });
+      const update = buildUpdate(service, u, conf.device, conf.deviceName, o.appVersion || '', decisions, cache, { mpesa: !!(o.mpesa && o.mpesa.publicConfig().configured), app: !!app });
       const h = sha256(JSON.stringify(Object.assign({}, update, { at: null })));
       if (force || h !== lastHash || Date.now() - lastSentMs > HEARTBEAT_MS) {
         await sendSnap(seal(key(), aadSnap(conf.company, conf.device), update));
@@ -534,6 +541,7 @@ function createHq(service, opts) {
       lastHash = null; // the relay may have restarted: send a fresh update
       poke();
     } else if (x.t === 'subs') setSubs(x.subs);
+    else if (x.t === 'rpc' && app) { app.onRpc(x).catch(() => { /* the phone asks again */ }); }
     else if (x.t === 'msgs') {
       let u; try { u = owner(); } catch (e) { st.lastError = e.message; return; }
       for (const m of x.messages || []) await onMessage(m, u);

@@ -8,9 +8,10 @@
   /* Search from anywhere (Ctrl+K) lands here with the product already found. */
   A.sellSearch = function (q) { sell.q = q || ''; sell.cat = ''; return A.go('sell'); };
   A.views.sell = async function (el) {
-    sell.products = await A.call('listProducts', {});
-    sell.mpesaReady = await A.call('mpesaReady');
-    sell.unused = sell.mpesaReady ? await A.call('mpesaUnused') : [];
+    // Asked together (one trip when Liquid runs on a phone through HQ).
+    const [products, ready, unused] = await Promise.all([A.call('listProducts', {}), A.call('mpesaReady'), A.call('mpesaUnused').catch(() => [])]);
+    sell.products = products; sell.mpesaReady = ready;
+    sell.unused = ready ? unused : [];
     const cats = Array.from(new Set(sell.products.map(p => p.category).filter(Boolean))).sort();
     // The looks that print the company above the products (Executive) read it from data-co.
     el.innerHTML = '<div class="sell" data-co="' + A.esc([A.state.settings.company.name, A.branchName()].filter(Boolean).join('  ·  ')) + '"><div class="left">' +
@@ -148,7 +149,7 @@
       sell.cart = d.cart; sell.split = null; sell.payment = 'cash';
       sell.customerId = ''; sell.customerName = ''; sell.deposit = 0; sell.commission = d.commission || null;
       if (d.customerId) { const c = (await A.call('listCustomers', {})).find(x => x.id === d.customerId); if (c) { sell.customerId = c.id; sell.customerName = c.name + (c.priceList === 'wholesale' ? ' · wholesale' : ''); sell.deposit = c.balanceCents < 0 ? -c.balanceCents : 0; } }
-      for (const l of sell.cart) await loadBatches(l.code);
+      await Promise.all(sell.cart.map(l => loadBatches(l.code)));
       A.go('sell');
     });
   }
@@ -227,7 +228,7 @@
     if (!sell.customerId && sell.customer) sell.customerName = sell.customer;
     A.closeModal();
     await A.go('sell');
-    for (const l of sell.cart) await loadBatches(l.code);
+    await Promise.all(sell.cart.map(l => loadBatches(l.code)));
     cart();
   };
 
@@ -346,8 +347,12 @@
     pack = pack || '';
     const line = sell.cart.find(l => l.code === code && !l.batchId && (l.pack || '') === pack);
     if (line) line.qty = Math.round((line.qty + 1) * 1000) / 1000; else sell.cart.push({ code, qty: 1, pack, discount: '', batchId: '' });
-    await loadBatches(code);
+    // The line shows at once; its deliveries and the new total are asked for together (one trip on a phone
+    // through HQ), and the line's delivery note is filled in when they arrive.
+    const loading = loadBatches(code);
     cart();
+    try { await loading; } catch (e) { return; }
+    cart(true);
   }
   async function loadBatches(code) { sell.batches[code] = await A.call('openBatches', { code, branchId: A.branchId() }); }
 
@@ -355,7 +360,8 @@
   function packOf(l) { const p = sell.products.find(x => x.code === l.code); return l.pack && p ? (p.packs || []).find(k => k.name === l.pack) : null; }
   function baseQty(l) { const k = packOf(l); return k ? Math.round(l.qty * k.factor * 1000) / 1000 : l.qty; }
   function batchNote(l) {
-    const bs = (sell.batches[l.code] || []);
+    if (!sell.batches[l.code]) return '';
+    const bs = sell.batches[l.code];
     if (!bs.length) return '<span class="bad">No stock at this branch</span>';
     if (l.batchId) { const b = bs.find(x => x.id === l.batchId); return b ? 'Chosen batch from ' + A.dateShort(b.received_at) : ''; }
     const need = baseQty(l);
@@ -367,7 +373,8 @@
       'From the ' + used.join(' and ') + ' deliver' + (used.length > 1 ? 'ies' : 'y');
   }
 
-  async function cart() {
+  /* noTotals: only the lines are redrawn (the total on screen is still right). */
+  async function cart(noTotals) {
     const el = A.$('#lines'); if (!el) return;
     const admin = A.isApprover(A.state.user);
     // Lines already on screen keep still when the cart is redrawn; only a new line rises in (see looks.css).
@@ -409,8 +416,13 @@
     A.$$('[data-pack]', el).forEach(s => s.onchange = () => { sell.cart[+s.dataset.pack].pack = s.value; cart(); });
     banner();
     markTiles();
+    // The count on the sale bar changes at once; the total follows when it is worked out.
+    const chC = A.$('#chCount'); if (chC) { const n = sell.cart.length; chC.textContent = n ? 'Sale · ' + n + (n === 1 ? ' item' : ' items') : 'Sale is empty'; }
+    if (noTotals && sell.quote && sell.quote.lines.length === sell.cart.length) { unitPrices(); return; }
     await totals();
   }
+  // The unit price on each line is the one charged (wholesale customers may pay less).
+  function unitPrices() { if (sell.quote) sell.quote.lines.forEach((l, i) => { const s = A.$('[data-unit="' + i + '"]'); if (s) s.innerHTML = A.money(l.priceCents) + (l.quoted ? ' <span class="pill info">Quoted</span>' : l.wholesale ? ' <span class="pill info">Wholesale</span>' : ''); }); }
   /* Products already on the sale carry their count on the tile (shown by the looks that use it, such as Functional). */
   function markTiles() {
     const qty = {}; sell.cart.forEach(l => { qty[l.code] = Math.round(((qty[l.code] || 0) + l.qty) * 1000) / 1000; });
@@ -448,8 +460,7 @@
         else err = e.message;
       }
     }
-    // The unit price on each line is the one charged (wholesale customers may pay less).
-    if (sell.quote) sell.quote.lines.forEach((l, i) => { const s = A.$('[data-unit="' + i + '"]'); if (s) s.innerHTML = A.money(l.priceCents) + (l.quoted ? ' <span class="pill info">Quoted</span>' : l.wholesale ? ' <span class="pill info">Wholesale</span>' : ''); });
+    unitPrices();
     if (sell.payment === 'split' && sell.split && sell.quote && sell.split.reduce((t, p) => t + Math.round(A.num(p.amount) * 100), 0) !== sell.quote.totalCents) { sell.split = null; sell.payment = 'cash'; }
     if (sell.payment === 'split' && !sell.split) sell.payment = 'cash';
     const q = sell.quote || { subtotalCents: 0, discountCents: 0, vatCents: 0, totalCents: 0 };

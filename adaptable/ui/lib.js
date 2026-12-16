@@ -2,10 +2,12 @@
 (function () {
   const A = window.A = {};
 
-  /* In the desktop app, calls go to the main process. In the development browser, to dev-server.js. */
+  /* In the desktop app, calls go to the main process. On the Liquid HQ phone app, sealed through HQ to the shop
+     computer (hq/public/tunnel.js). On a phone on the shop Wi-Fi and in the development browser, to the computer. */
   A.call = async function (method, args) {
     const res = window.adaptable
       ? await window.adaptable.call(method, args)
+      : window.lqTunnel ? await window.lqTunnel.call(method, args)
       : await (await fetch('api/' + encodeURIComponent(method), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args || {}) })).json();
     if (!res.ok) { const e = new Error(res.error); e.userError = true; throw e; }
     return res.value;

@@ -230,8 +230,10 @@ function createApi(db, opts) {
   }
 
   /* A separate sign-in for one phone. label says where it is from (shown in the activity record). */
-  function phoneSession(label) {
-    const st = { userId: null, phone: String(label || 'phone') };
+  function phoneSession(label, userId) {
+    // userId: a phone that was signed in before this computer restarted (Liquid HQ keeps it), if still active.
+    const u = userId && service.userById(userId);
+    const st = { userId: u && u.active ? u.id : null, phone: String(label || 'phone') };
     return { call: (m, a) => callAs(st, m, a), userId: () => st.userId };
   }
   return { call, phoneSession, service, importer, cloud, mpesa, signedInUserId: () => main.userId, setOnChange: fn => { onChange = fn; } };

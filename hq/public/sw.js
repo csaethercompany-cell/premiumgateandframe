@@ -2,17 +2,24 @@
  * An alert arrives sealed twice: by the push service's own encryption, and inside that with the company key,
  * which only this phone holds (kept in this phone's IndexedDB by the app). Neither the relay nor Apple or
  * Google can read it. */
-const CACHE = 'lqhq-v2';
-const SHELL = ['/', '/hq.js', '/hq.css', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png', '/badge-96.png', '/favicon.svg'];
+const CACHE = 'lqhq-v3';
+const APP = 'lq-app'; // the whole of Liquid, as sent by the shop computer (tunnel.js), under /app/<version>/
+const SHELL = ['/', '/hq.js', '/hq.css', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png', '/badge-96.png', '/favicon.svg', '/tunnel.js'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== APP).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 /* The app's own files: from this phone at once, refreshed from the network for next time. Never the data. */
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/')) return;
+  if (u.pathname.startsWith('/app/')) {
+    // Liquid's own screens: only from this phone. Missing (a new phone, cleared storage): the network sends Liquid HQ's page.
+    const p = u.pathname.endsWith('/') ? u.pathname + 'index.html' : u.pathname;
+    e.respondWith(caches.open(APP).then(c => c.match(p)).then(hit => hit || fetch(e.request)));
+    return;
+  }
   const path = e.request.mode === 'navigate' ? '/' : u.pathname;
   e.respondWith(caches.open(CACHE).then(async c => {
     const hit = await c.match(path);

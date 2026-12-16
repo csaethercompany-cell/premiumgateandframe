@@ -478,7 +478,7 @@
     if (purTab === 'owed') return owedToSuppliers(el);
     if (purTab === 'toorder') return whatToOrder(el);
     if (purTab === 'received') return received(el);
-    const [pos, products, suppliers] = [await A.call('listPOs'), await A.call('listProducts', {}), await A.call('listSuppliers')];
+    const [pos, products, suppliers] = await Promise.all([A.call('listPOs'), A.call('listProducts', {}), A.call('listSuppliers')]);
     const ST = { open: ['info', 'Waiting'], partial: ['low', 'Part delivered'], received: ['ok', 'Delivered'], cancelled: ['', 'Cancelled'] };
     el.innerHTML = purTabs() + '<div class="row" style="margin-bottom:14px"><p class="muted grow" style="margin:0">Every delivery becomes its own batch with its date and buying price, so profit is always worked out from what you really paid.</p>' +
       A.previewButton('purchaseOrders', 'Print orders') + '<button class="btn" id="newpo">' + A.icon('plus') + ' New order</button><button class="btn primary" id="direct">' + A.icon('box') + ' Receive a delivery</button></div>' +
@@ -540,7 +540,7 @@
 
   /* ================= TRANSFERS ================= */
   A.views.transfers = async function (el) {
-    const [transfers, products] = [await A.call('listTransfers', {}), await A.call('listProducts', {})];
+    const [transfers, products] = await Promise.all([A.call('listTransfers', {}), A.call('listProducts', {})]);
     const here = A.branchId(), admin = A.isApprover(A.state.user);
     const incoming = transfers.filter(t => t.status === 'in_transit' && t.to_branch === here);
     const shortOpen = transfers.filter(t => t.lines.some(l => l.shortfall_status === 'open'));
@@ -629,7 +629,7 @@
     A.$$('[data-job]').forEach(b => b.onclick = () => jobPage(el, b.dataset.job));
   };
   async function jobPage(el, id) {
-    const [j, products] = [await A.call('getJob', { id }), await A.call('listProducts', {})];
+    const [j, products] = await Promise.all([A.call('getJob', { id }), A.call('listProducts', {})]);
     const live = j.status === 'open';
     const KIND = { out: 'Sent to the job', back: 'Brought back' };
     el.innerHTML = '<div class="row" style="margin-bottom:12px"><button class="btn ghost" id="jback">' + A.icon('back', 18) + ' All jobs</button><div class="grow"></div>' +
@@ -698,9 +698,8 @@
   const RS = { pending: ['low', 'Waiting'], approved: ['ok', 'Approved'], rejected: ['out', 'Rejected'], cancelled: ['', 'Cancelled'] };
 
   A.views.approvals = async function (el) {
-    const all = await A.call('listRequests', {});
     const me = A.state.user, admin = A.isApprover(me);
-    const accounts = admin ? await A.call('listAccountRequests') : [];
+    const [all, accounts] = await Promise.all([A.call('listRequests', {}), admin ? A.call('listAccountRequests') : []]);
     const pending = all.filter(r => r.status === 'pending' && (admin || r.requested_by === me.id));
     const done = all.filter(r => r.status !== 'pending' && (admin || r.requested_by === me.id)).slice(0, 40);
     const ROLES = [['cashier', 'Cashier'], ['accountant', 'Accountant'], ['admin', 'Admin']].concat(me.role === 'owner' ? [['owner', 'Owner']] : []);

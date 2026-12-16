@@ -20,8 +20,8 @@
 
   A.views.reports = async function (el) {
     const r = range(), f = { from: r.from, to: r.to, branchId: rep.branch || undefined };
-    const [pl, sales, val, transit, shifts] = [await A.call('profitAndLoss', f), await A.call('listSales', Object.assign({ limit: 2000 }, f)), await A.call('stockValuation'), await A.call('inTransit'), await A.call('listShifts', { branchId: rep.branch || undefined })];
-    const expiring = (await A.call('expiryReport', { days: 90 })).filter(v => !rep.branch || v.branch_id === rep.branch);
+    const [pl, sales, val, transit, shifts, exp] = await Promise.all([A.call('profitAndLoss', f), A.call('listSales', Object.assign({ limit: 2000 }, f)), A.call('stockValuation'), A.call('inTransit'), A.call('listShifts', { branchId: rep.branch || undefined }), A.call('expiryReport', { days: 90 })]);
+    const expiring = exp.filter(v => !rep.branch || v.branch_id === rep.branch);
     const vatOn = A.state.settings.tax.vatRegistered, P = rep.showProfit;
     const valRows = val.filter(v => !rep.branch || v.branch_id === rep.branch);
     const valTotal = valRows.reduce((t, v) => t + v.value_cents, 0);

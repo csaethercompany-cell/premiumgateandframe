@@ -1,0 +1,145 @@
+'use strict';
+/* The whole of Liquid on the owner's phone, from anywhere, through Liquid HQ.
+ *
+ * The phone runs the very same screens as this computer (the files in ui/, sent from here once per version and
+ * kept on the phone), and every action they take is carried out here, exactly as if it were pressed on this
+ * computer: the same sign-in with a PIN, the same roles, the same rules. A person signed in on the phone has
+ * their own session, like a phone on the shop Wi-Fi (core/phone.js); things only the computer itself may do
+ * (linking the cloud, M-Pesa keys, importing a whole business) are refused on a phone, as there.
+ *
+ * Every question and answer is sealed with the company's HQ key (AES-256-GCM) before it leaves; the relay only
+ * hands sealed text from one socket to the other and keeps none of it. The aad ties each question to this
+ * company, this computer and its own id, and each answer to that question, so nothing can be swapped. A question
+ * is answered once: the same id again (the phone retrying after a lost connection) gets the same answer, without
+ * doing anything twice. A question more than 10 minutes old is refused, so an old one cannot be replayed.
+ *
+ *   phone -> relay -> here   { t: 'rpc', from, id, body: seal(aadAsk, { sid, name, ts, calls: [{ m, a }] }) }
+ *   here -> relay -> phone   { t: 'rpcr', to: from, id, i, n, body: part i of n of seal(aadAnswer, { r: [result] }) } */
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const MAX_AGE_MS = 10 * 60 * 1000;
+const IDLE_MS = 12 * 3600 * 1000;      // a phone left alone this long signs in again
+const KEEP_ANSWER_MS = 3 * 60 * 1000;  // a retried question within this time gets the same answer
+const PART = 600000;                   // characters per socket message (the relay takes up to 1,000,000)
+const MAX_CALLS = 40;
+
+const aadAsk = (company, device, id) => 'lq-hq1|' + company + '|rpc|' + device + '|' + id;
+const aadAnswer = (company, device, id) => 'lq-hq1|' + company + '|rpcr|' + device + '|' + id;
+const sha = s => crypto.createHash('sha256').update(s).digest('hex');
+
+/* Every file of the screens, with a short hash of each; version changes whenever any file does. */
+function uiManifest(uiDir, appVersion) {
+  const files = [];
+  const walk = rel => fs.readdirSync(path.join(uiDir, rel), { withFileTypes: true }).forEach(d => {
+    const r = rel ? rel + '/' + d.name : d.name;
+    if (d.isDirectory()) return walk(r);
+    if (!d.isFile() || /(^|\/)\./.test(r)) return;
+    const buf = fs.readFileSync(path.join(uiDir, r));
+    files.push([r, sha(buf).slice(0, 16), buf.length]);
+  });
+  walk('');
+  files.sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  return { version: String(appVersion || '0') + '-' + sha(JSON.stringify(files)).slice(0, 10), files };
+}
+
+/* o: { api, uiDir, appVersion, seal, unseal, key(), company(), device(), deviceName(), send(value) -> bool,
+ *      sessions: { load() -> {}, save(map) } } */
+function createHqApp(o) {
+  let manifest = null;
+  const sessions = new Map();   // sid -> { s, seen, label }
+  const done = new Map();       // id -> { at, parts|null }  (null while it is being worked on)
+  let kept = (o.sessions && o.sessions.load()) || {}; // sha(sid) -> { u, seen }: sign-ins that outlive a restart
+
+  function ui() { if (!manifest) manifest = uiManifest(o.uiDir, o.appVersion); return manifest; }
+  function files(list) {
+    const m = ui(), known = new Set(m.files.map(f => f[0]));
+    const out = {}; let size = 0;
+    (Array.isArray(list) ? list : []).slice(0, 400).forEach(p => {
+      if (typeof p !== 'string' || !known.has(p)) return;
+      const full = path.join(o.uiDir, p);
+      if (!full.startsWith(o.uiDir + path.sep)) return;
+      if (size > 12e6) return;
+      const b = fs.readFileSync(full); size += b.length;
+      out[p] = b.toString('base64');
+    });
+    return out;
+  }
+  function keep() {
+    const now = Date.now();
+    Object.keys(kept).forEach(k => { if (now - kept[k].seen > IDLE_MS) delete kept[k]; });
+    if (o.sessions) { try { o.sessions.save(kept); } catch (e) { /* kept in memory */ } }
+  }
+  function session(sid, name) {
+    const now = Date.now();
+    let x = sessions.get(sid);
+    if (x && now - x.seen > IDLE_MS) { sessions.delete(sid); x = null; }
+    if (!x) {
+      const h = sha(sid), was = kept[h] && now - kept[h].seen <= IDLE_MS ? kept[h].u : null;
+      x = { s: o.api.phoneSession('Liquid HQ phone' + (name ? ' (' + name + ')' : ''), was), seen: now, h };
+      sessions.set(sid, x);
+    }
+    x.seen = now;
+    return x;
+  }
+  /* Remember who is signed in on that phone (or that nobody is), so a restart of this computer keeps it. */
+  function remember(x) {
+    const u = x.s.userId();
+    const had = kept[x.h];
+    if (!u) { if (had) { delete kept[x.h]; keep(); } return; }
+    if (!had || had.u !== u || Date.now() - had.seen > 10 * 60 * 1000) { kept[x.h] = { u, seen: Date.now() }; keep(); }
+  }
+  async function run(ask) {
+    const x = session(ask.sid, String(ask.name || '').slice(0, 40));
+    const out = [];
+    for (const c of ask.calls.slice(0, MAX_CALLS)) {
+      const m = String((c && c.m) || '');
+      let r;
+      try {
+        if (m === '__ui') r = { ok: true, value: Object.assign({ device: o.device(), deviceName: o.deviceName() }, ui()) };
+        else if (m === '__files') r = { ok: true, value: files(c.a && c.a.paths) };
+        else if (m === '__ping') r = { ok: true, value: { at: Date.now(), signedIn: !!x.s.userId() } };
+        else r = await x.s.call(m, (c && c.a) || {});
+      } catch (e) { r = { ok: false, error: 'Something went wrong and nothing was saved. Details: ' + (e && e.message) }; }
+      out.push(r);
+    }
+    remember(x);
+    return out;
+  }
+  function sendParts(to, id, parts) {
+    parts.forEach((body, i) => o.send({ t: 'rpcr', to, id, i, n: parts.length, body }));
+  }
+  function tidy() {
+    const now = Date.now();
+    for (const [id, d] of done) {
+      if (d.parts && now - d.at > KEEP_ANSWER_MS) d.parts = []; // the answer is let go; the id stays known
+      if (now - d.at > MAX_AGE_MS + 60000) done.delete(id);
+    }
+  }
+  async function onRpc(x) {
+    const id = String(x.id || '');
+    if (!/^[A-Za-z0-9_-]{8,40}$/.test(id) || typeof x.body !== 'string' || typeof x.from !== 'string') return;
+    const d = done.get(id);
+    if (d) { if (d.parts && d.parts.length) sendParts(x.from, id, d.parts); return; } // asked again: same answer, nothing done twice
+    let ask;
+    try { ask = o.unseal(o.key(), aadAsk(o.company(), o.device(), id), x.body); } catch (e) { return; } // not from a phone with the key
+    if (!ask || typeof ask.sid !== 'string' || !/^[a-f0-9]{32}$/.test(ask.sid) || !Array.isArray(ask.calls)) return;
+    if (!(Math.abs(Date.now() - (+ask.ts || 0)) <= MAX_AGE_MS)) {
+      const parts = split(o.seal(o.key(), aadAnswer(o.company(), o.device(), id), { r: ask.calls.map(() => ({ ok: false, error: 'This phone\'s clock is more than 10 minutes away from the shop computer\'s. Set the phone to set its time automatically, then try again.' })) }));
+      return sendParts(x.from, id, parts);
+    }
+    done.set(id, { at: Date.now(), parts: null });
+    tidy();
+    const r = await run(ask);
+    const parts = split(o.seal(o.key(), aadAnswer(o.company(), o.device(), id), { r }));
+    done.set(id, { at: Date.now(), parts });
+    sendParts(x.from, id, parts);
+  }
+  function split(text) { const parts = []; for (let i = 0; i < text.length; i += PART) parts.push(text.slice(i, i + PART)); return parts.length ? parts : ['']; }
+  /* Signed out everywhere (the phone link was renewed or HQ was left). */
+  function forget() { sessions.clear(); done.clear(); kept = {}; keep(); }
+  return { onRpc, forget, manifest: ui, _sessions: () => sessions };
+}
+
+module.exports = { createHqApp, uiManifest, aadAsk, aadAnswer };
