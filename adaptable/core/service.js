@@ -38,6 +38,9 @@ const DEFAULT_SETTINGS = {
     fontSize: 'normal', logo: { show: true, size: 'M', image: '', style: 'bw' }, details: { tagline: false, address: true, phone: true, email: false, kraPin: true },
     socialsTitle: 'Follow us', socials: [], qrs: [], etr: { cuSerial: '', note: '' }, order: [], hidden: [] },
   sales: { allowNegativeStock: false, requireShift: false },
+  /* Loyalty points: a saved customer earns 1 point for every spendPerCents paid and can spend points at the till,
+   * each worth pointCents, once they have at least minPoints. Off until the owner switches it on. */
+  loyalty: { on: false, spendPerCents: 10000, pointCents: 100, minPoints: 100 },
   /* A4 invoices, quotations and delivery notes: how to pay (paybill, bank), terms, a bottom line, and the office printer. */
   invoice: { payDetails: '', terms: '', footer: '', printer: '', showLogo: true, labelPrinter: '' },
   /* Expenses are optional: a business that keeps them elsewhere can switch the section off. */
@@ -229,17 +232,27 @@ function createService(db, opts) {
   function publicSettings() {
     const s = getSettings();
     return { company: s.company, look: s.look, businessType: s.businessType, features: s.features, tax: s.tax,
-      receipt: s.receipt, invoice: s.invoice, sales: s.sales, expenses: s.expenses, website: s.website, currency: s.currency, setUp: isSetUp(), businessTypes: BUSINESS_TYPES,
+      receipt: s.receipt, invoice: s.invoice, sales: s.sales, loyalty: s.loyalty, expenses: s.expenses, website: s.website, currency: s.currency, setUp: isSetUp(), businessTypes: BUSINESS_TYPES,
       licence: isSetUp() ? licenceStatus() : null };
   }
 
   function updateSettings(actor, patch) {
     need(actor, APPROVERS, 'change settings');
     return db.tx(() => {
-      const allowed = ['company', 'look', 'businessType', 'features', 'tax', 'receipt', 'invoice', 'sales', 'website', 'expenses'];
+      const allowed = ['company', 'look', 'businessType', 'features', 'tax', 'receipt', 'invoice', 'sales', 'website', 'expenses', 'loyalty'];
       const p = {};
       allowed.forEach(k => { if (patch && patch[k] !== undefined) p[k] = patch[k]; });
       if (p.businessType && !BUSINESS_TYPES[p.businessType]) fail('Unknown business type.');
+      if (p.loyalty) {
+        const cur = getSettings().loyalty, x = p.loyalty;
+        const per = x.spendPer !== undefined ? M.toCents(x.spendPer) : cur.spendPerCents;
+        const val = x.pointValue !== undefined ? M.toCents(x.pointValue) : cur.pointCents;
+        const min = x.minPoints !== undefined && x.minPoints !== '' ? Number(x.minPoints) : cur.minPoints;
+        if (!(Number.isInteger(per) && per >= 100)) fail('Points: the amount to spend for one point must be at least KSh 1.');
+        if (!(Number.isInteger(val) && val >= 1 && val <= per)) fail('Points: one point must be worth at least KSh 0.01 and no more than what is spent to earn it.');
+        if (!(Number.isInteger(min) && min >= 1 && min <= 1000000)) fail('Points: the least a customer can use must be a whole number from 1.');
+        p.loyalty = { on: x.on !== undefined ? !!x.on : cur.on, spendPerCents: per, pointCents: val, minPoints: min };
+      }
       if (p.tax && p.tax.vatRate !== undefined) {
         const r = Number(p.tax.vatRate);
         if (!(r >= 0 && r <= 50)) fail('VAT rate must be between 0 and 50.');
@@ -880,6 +893,12 @@ function createService(db, opts) {
     add('Job cost and batch values differ', db.all(`SELECT jm.number, jl.product_code, jl.cost_cents, x.c FROM job_lines jl JOIN job_moves jm ON jm.id=jl.move_id
       JOIN (SELECT m.ref_id, m.product_code, SUM(ABS(m.qty) * b.unit_cost_cents) AS c, COUNT(*) AS n FROM movements m JOIN batches b ON b.id=m.batch_id WHERE m.ref_type='job' GROUP BY m.ref_id, m.product_code) x
       ON x.ref_id=jm.id AND x.product_code=jl.product_code WHERE ABS(jl.cost_cents - x.c) > x.n * 0.5 + 0.001 LIMIT 20`));
+    add('Points spent worth more than the sale\'s discounts', db.all("SELECT s.number, SUM(l.value_cents) AS v, MAX(s.discount_cents) AS d FROM loyalty l JOIN sales s ON s.id=l.sale_id WHERE l.kind='spend' GROUP BY s.id HAVING SUM(l.value_cents) > MAX(s.discount_cents) LIMIT 20"));
+    add('Points discount on the lines differs from points spent', db.all("SELECT s.number, COALESCE(x.v,0) AS spent, COALESCE(y.p,0) AS lines FROM sales s LEFT JOIN (SELECT sale_id, SUM(value_cents) AS v FROM loyalty WHERE kind='spend' GROUP BY sale_id) x ON x.sale_id=s.id LEFT JOIN (SELECT sale_id, SUM(points_cents) AS p FROM sale_lines GROUP BY sale_id) y ON y.sale_id=s.id WHERE COALESCE(x.v,0) <> COALESCE(y.p,0) LIMIT 20"));
+    add('Voided sale still moves points', db.all("SELECT s.number, SUM(l.points) AS p FROM loyalty l JOIN sales s ON s.id=l.sale_id WHERE s.status='voided' GROUP BY s.id HAVING SUM(l.points) <> 0 LIMIT 20"));
+    add('Points on a sale for someone else', db.all("SELECT s.number FROM loyalty l JOIN sales s ON s.id=l.sale_id WHERE l.customer_id IS NOT s.customer_id LIMIT 20"));
+    add('Points spent with the wrong sign', db.all("SELECT l.id FROM loyalty l WHERE (l.kind='spend' AND (l.points >= 0 OR l.value_cents <= 0)) OR (l.kind='earn' AND l.points <= 0) OR (l.kind='return' AND l.points >= 0) LIMIT 20"));
+    add('More points taken back than earned', db.all("SELECT s.number FROM loyalty l JOIN sales s ON s.id=l.sale_id WHERE l.kind IN ('earn','return') GROUP BY s.id HAVING SUM(l.points) < 0 LIMIT 20"));
     add('Lay-by paid more than its total', db.all(`SELECT q.number, q.total_cents, x.p FROM quotes q JOIN (SELECT quote_id, SUM(CASE WHEN kind='refund' THEN -amount_cents ELSE amount_cents END) AS p FROM customer_payments WHERE quote_id IS NOT NULL GROUP BY quote_id) x
       ON x.quote_id=q.id WHERE x.p > q.total_cents OR q.layby<>1 LIMIT 20`));
     add('Lay-by collected with different goods', db.all(`SELECT q.number FROM quotes q JOIN sales s ON s.id=q.sale_id WHERE q.layby=1 AND q.status='sold' AND (
@@ -1271,7 +1290,62 @@ function createService(db, opts) {
       return { code: p.code, name: p.name, unit: p.unit, qty: q, packName: pk ? pk.name : null, packQty: pk ? n : null, packFactor: pk ? pk.factor : null,
         priceCents: unit, wholesale: !quoted && !(pk && pk.price_cents > 0) && base !== p.price_cents, quoted, discountCents: disc, vatRate: rate, vatCents: v, totalCents: total, batchId: l.batchId || null };
     });
-    return { lines: out, subtotalCents: subtotal, discountCents: discount, vatCents: vat, totalCents: subtotal - discount, priceList: wholesale ? 'wholesale' : 'retail' };
+    // Points spent at the till: a discount worth points x pointCents, spread over the lines by their size. The cents
+    // left over by rounding go to the lines with the biggest remainders, so the parts add up to the value exactly.
+    const pts = opts && opts.points ? Number(opts.points) : 0;
+    let pointsCents = 0;
+    if (pts) {
+      if (!(Number.isInteger(pts) && pts > 0)) fail('Points must be a whole number.');
+      const per = settings.loyalty.pointCents;
+      pointsCents = pts * per;
+      const tot = out.reduce((t, l) => t + l.totalCents, 0);
+      if (pointsCents > tot) fail(pts + ' points are worth ' + M.format(pointsCents) + ', more than this sale. Use at most ' + Math.floor(tot / per) + ' points.');
+      const T = BigInt(tot), X = BigInt(pointsCents);
+      let given = 0;
+      const share = out.map((l, i) => { const a = X * BigInt(l.totalCents); const x = Number(a / T); given += x; return { i, x, r: a % T }; });
+      share.slice().sort((a, b) => (b.r > a.r ? 1 : b.r < a.r ? -1 : a.i - b.i)).forEach(sh => { if (given < pointsCents && sh.r > 0n) { sh.x++; given++; } });
+      if (given !== pointsCents) fail('Could not spread the points over the sale.');
+      vat = 0;
+      share.forEach(sh => {
+        const l = out[sh.i];
+        l.discountCents += sh.x; l.totalCents -= sh.x; l.pointsCents = sh.x;
+        l.vatCents = M.vatInclusive(l.totalCents, l.vatRate);
+        vat += l.vatCents;
+      });
+      discount += pointsCents;
+    }
+    return { lines: out, subtotalCents: subtotal, discountCents: discount, vatCents: vat, totalCents: subtotal - discount, priceList: wholesale ? 'wholesale' : 'retail', points: pts, pointsCents };
+  }
+  /* A customer's loyalty points: the sum of their rows. */
+  function pointsOf(customerId) { return db.get('SELECT COALESCE(SUM(points),0) AS p FROM loyalty WHERE customer_id=?', [customerId]).p || 0; }
+  function addPoints(r) {
+    db.run('INSERT INTO loyalty(id, at, customer_id, kind, points, value_cents, sale_id, return_id, user_id, note) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      [uuid(), r.at || now(), r.customerId, r.kind, r.points, r.valueCents || 0, r.saleId || null, r.returnId || null, r.userId || null, r.note || null]);
+  }
+  function customerPoints(actor, input) {
+    need(actor, ROLES, 'see points');
+    const c = customerRow(input && input.id);
+    const L = getSettings().loyalty;
+    const rows = db.all('SELECT l.at, l.kind, l.points, l.value_cents, l.note, s.number AS sale, r.number AS ret, u.name AS user FROM loyalty l LEFT JOIN sales s ON s.id=l.sale_id LEFT JOIN returns r ON r.id=l.return_id LEFT JOIN users u ON u.id=l.user_id WHERE l.customer_id=? ORDER BY l.at, l.rowid', [c.id]);
+    let run = 0;
+    rows.forEach(r => { run += r.points; r.balance = run; });
+    const have = pointsOf(c.id);
+    return { customer: c.name, points: have, worthCents: Math.max(0, have) * L.pointCents, minPoints: L.minPoints, on: L.on, rows: rows.reverse() };
+  }
+  /* A manager puts a customer's points right (cards from an old system, a goodwill gift, a mistake), always with a reason. */
+  function adjustPoints(actor, input) {
+    need(actor, APPROVERS, 'change points');
+    const c = customerRow(input.customerId);
+    const n = Number(input.points);
+    if (!(Number.isInteger(n) && n !== 0 && Math.abs(n) <= 10000000)) fail('Type the points to add, or minus points to take off, as a whole number.');
+    const note = clean(input.note, 200);
+    if (!note) fail('Please say why the points change.');
+    return db.tx(() => {
+      if (pointsOf(c.id) + n < 0) fail(c.name + ' has ' + pointsOf(c.id) + ' points; you cannot take off more than that.');
+      addPoints({ customerId: c.id, kind: 'adjust', points: n, userId: actor.id, note });
+      audit(actor, 'points.adjust', c.id, { points: n, note });
+      return customerPoints(actor, { id: c.id });
+    });
   }
 
   function completeSale(actor, input, how) {
@@ -1295,7 +1369,17 @@ function createService(db, opts) {
       if (input.quoteId && !fromQuote) fail('Unknown quotation.');
       if (fromQuote && fromQuote.status !== 'open') fail('Quotation ' + fromQuote.number + ' is already ' + (fromQuote.status === 'sold' ? 'sold' : 'cancelled') + '.');
       if (fromQuote && fromQuote.layby && !(how && how.layby)) fail(fromQuote.number + ' is a lay-by. Collect it from Quotations > Lay-by, so its payments count.');
-      const q = quote(input.lines, { customerId: cust && cust.id, quoteId: fromQuote && fromQuote.id });
+      const L = getSettings().loyalty;
+      const usePts = input.points ? Number(input.points) : 0;
+      if (usePts) {
+        if (!L.on) fail('Loyalty points are switched off in Settings.');
+        if (!cust) fail('Points belong to a saved customer. Choose the customer first.');
+        if (!(Number.isInteger(usePts) && usePts > 0)) fail('Points must be a whole number.');
+        if (usePts < L.minPoints) fail('Points can be used from ' + L.minPoints + ' points.');
+        const have = pointsOf(cust.id);
+        if (usePts > have) fail(cust.name + ' has ' + have + ' points.');
+      }
+      const q = quote(input.lines, { customerId: cust && cust.id, quoteId: fromQuote && fromQuote.id, points: usePts });
       mustBeFree(q.lines.map(l => ({ code: l.code, qty: l.qty })), branch.id, fromQuote && fromQuote.layby ? fromQuote.id : null);
       // One payment, or several that add up to the total exactly (a split payment).
       let pays;
@@ -1345,9 +1429,14 @@ function createService(db, opts) {
           cost += M.lineCents(pt.unit_cost_cents, pt.qty);
           addMovement({ at, branch_id: branch.id, product_code: l.code, batch_id: pt.batch_id, qty: -pt.qty, kind: 'sale', ref_type: 'sale', ref_id: id, user_id: actor.id });
         });
-        db.run('INSERT INTO sale_lines(sale_id, line_no, product_code, name, qty, price_cents, discount_cents, vat_rate, vat_cents, total_cents, cost_cents, batch_chosen_by, pack_name, pack_qty) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-          [id, i + 1, l.code, l.name, l.qty, l.priceCents, l.discountCents, l.vatRate, l.vatCents, l.totalCents, cost, l.batchId ? actor.id : null, l.packName, l.packQty]);
+        db.run('INSERT INTO sale_lines(sale_id, line_no, product_code, name, qty, price_cents, discount_cents, vat_rate, vat_cents, total_cents, cost_cents, batch_chosen_by, pack_name, pack_qty, points_cents) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+          [id, i + 1, l.code, l.name, l.qty, l.priceCents, l.discountCents, l.vatRate, l.vatCents, l.totalCents, cost, l.batchId ? actor.id : null, l.packName, l.packQty, l.pointsCents || 0]);
       });
+      if (usePts) addPoints({ at, customerId: cust.id, kind: 'spend', points: -usePts, valueCents: q.pointsCents, saleId: id, userId: actor.id });
+      if (cust && L.on) {
+        const earn = Math.floor(q.totalCents / L.spendPerCents);
+        if (earn > 0) addPoints({ at, customerId: cust.id, kind: 'earn', points: earn, saleId: id, userId: actor.id });
+      }
       if (input.commission && (input.commission.agentId || clean(input.commission.agentName))) addCommissionRow(actor, Object.assign({}, input.commission, { saleId: id }));
       if (fromQuote) {
         db.run("UPDATE quotes SET status='sold', sale_id=?, closed_at=?, closed_by=? WHERE id=?", [id, at, actor.id, fromQuote.id]);
@@ -1505,6 +1594,12 @@ function createService(db, opts) {
     s.layby = lb ? lb.number : null;
     s.customer_info = customerInfo(s.customer_id);
     s.commissions = db.all('SELECT c.id, c.number, c.amount_cents, c.status, a.name AS agent FROM commissions c JOIN agents a ON a.id=c.agent_id WHERE c.sale_id=? ORDER BY c.number', [s.id]);
+    const pr = db.all('SELECT kind, points, value_cents FROM loyalty WHERE sale_id=?', [s.id]);
+    if (pr.length) {
+      const sp = pr.filter(r => r.kind === 'spend'), er = pr.filter(r => r.kind === 'earn');
+      s.loyalty = { used: -sp.reduce((t, r) => t + r.points, 0), usedCents: sp.reduce((t, r) => t + r.value_cents, 0), earned: er.reduce((t, r) => t + r.points, 0),
+        balance: s.customer_id ? pointsOf(s.customer_id) : 0 };
+    }
     s.returned = {};
     db.all('SELECT rl.sale_line_no, SUM(rl.qty) AS q FROM return_lines rl JOIN returns r ON r.id=rl.return_id WHERE r.sale_id=? GROUP BY rl.sale_line_no', [s.id]).forEach(r => { s.returned[r.sale_line_no] = round3(r.q); });
     return s;
@@ -1722,6 +1817,10 @@ function createService(db, opts) {
     db.all("SELECT * FROM movements WHERE ref_type='sale' AND ref_id=? AND kind='sale'", [saleId]).forEach(m =>
       addMovement({ at, branch_id: m.branch_id, product_code: m.product_code, batch_id: m.batch_id, qty: -m.qty, kind: 'void', ref_type: 'sale', ref_id: saleId, user_id: actor.id }));
     db.run("UPDATE sales SET status='voided', voided_at=?, voided_by=?, void_request_id=? WHERE id=?", [at, actor.id, r.id, saleId]);
+    // Points earned on it are taken back and points spent on it are given back.
+    db.all('SELECT customer_id, SUM(points) AS p FROM loyalty WHERE sale_id=? GROUP BY customer_id', [saleId]).forEach(x => {
+      if (x.p) addPoints({ at, customerId: x.customer_id, kind: 'void', points: -x.p, saleId, userId: actor.id, note: 'Sale voided' });
+    });
     // Commission not paid yet falls away with the sale. Paid commission stays and shows on the Commission screen.
     db.run("UPDATE commissions SET status='cancelled', changed_by=?, changed_at=?, reason='Sale voided' WHERE sale_id=? AND status='owed'", [actor.id, at, saleId]);
     return saleId;
@@ -2437,7 +2536,9 @@ function createService(db, opts) {
   }
   function listCustomers(filter) {
     const f = filter || {};
-    return db.all('SELECT * FROM customers' + (f.includeInactive ? '' : ' WHERE active=1') + ' ORDER BY name').map(publicCustomer);
+    const pts = {};
+    db.all('SELECT customer_id, SUM(points) AS p FROM loyalty GROUP BY customer_id').forEach(r => { pts[r.customer_id] = r.p; });
+    return db.all('SELECT * FROM customers' + (f.includeInactive ? '' : ' WHERE active=1') + ' ORDER BY name').map(c => Object.assign(publicCustomer(c), { points: pts[c.id] || 0 }));
   }
   function saveCustomer(actor, input) {
     need(actor, ROLES, 'add customers');
@@ -2645,6 +2746,15 @@ function createService(db, opts) {
         [id, x.n, x.sl.line_no, x.sl.product_code, x.qty, x.m.refund, x.m.vat, x.m.cost]);
       x.back.forEach(b => addMovement({ at, branch_id: sale.branch_id, product_code: x.sl.product_code, batch_id: b.batch_id, qty: b.qty, kind: 'return', ref_type: 'sale', ref_id: sale.id, user_id: actor.id }));
     });
+    // Points earned on the sale shrink with what came back: the customer keeps the points of what they kept.
+    const earned = db.get("SELECT customer_id, COALESCE(SUM(points),0) AS p FROM loyalty WHERE sale_id=? AND kind='earn'", [sale.id]);
+    if (earned && earned.p > 0) {
+      const takenBack = -db.get("SELECT COALESCE(SUM(points),0) AS p FROM loyalty WHERE sale_id=? AND kind='return'", [sale.id]).p;
+      const refunded = db.get('SELECT COALESCE(SUM(refund_cents),0) AS c FROM returns WHERE sale_id=?', [sale.id]).c;
+      const keep = sale.total_cents > 0 ? Number(BigInt(earned.p) * BigInt(Math.max(0, sale.total_cents - refunded)) / BigInt(sale.total_cents)) : 0;
+      const back = earned.p - takenBack - keep;
+      if (back > 0) addPoints({ at, customerId: earned.customer_id, kind: 'return', points: -back, saleId: sale.id, returnId: id, userId: actor.id });
+    }
     return id;
   }
 
@@ -2796,7 +2906,7 @@ function createService(db, opts) {
     listUsersForLogin, listUsers, addUser, updateUser, login, setMyPrefs, meInfo, requestAccount, listAccountRequests, decideAccount, approverByPin, userById, markTourDone, resetTour,
     upsertProduct, listProducts, productDetail, addSupplier, listSuppliers,
     openBatches, onHand, addOpeningStock,
-    createPO, listPOs, cancelPO, receiveGoods, listReceipts, returnToSupplier, payLayby, collectLayby, reservedQty, whatToOrder, changeMark, stockSince, activitySince, hqCatalogue,
+    createPO, listPOs, cancelPO, receiveGoods, listReceipts, returnToSupplier, payLayby, collectLayby, reservedQty, customerPoints, adjustPoints, whatToOrder, changeMark, stockSince, activitySince, hqCatalogue,
     productHistory, checkNumbers, supplierBalances, supplierStatement, paySupplier,
     quote, completeSale, getSale, listSales, salesBook, saveQuote, getQuote, listQuotes, cancelQuote, packsOf,
     takeOverShift, staffOverview,

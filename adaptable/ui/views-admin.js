@@ -126,7 +126,7 @@
   let setTab = 'business';
   A.views.settings = async function (el) {
     const s = A.state.settings = await A.call('publicSettings');
-    const TABS = [['business', 'Business'], ['look', 'Look'], ['receipt', 'Receipt'], ['invoice', 'Invoices'], ['tax', 'VAT'], ['pay', 'Payments'], ['expenses', 'Expenses'], ['users', 'Staff'], ['branches', 'Branches'], ['cloud', 'Cloud'], ['backup', 'Backup'], ['phone', 'Phone'], ['hq', 'HQ'], ['licence', 'Licence'], ['log', 'Activity']];
+    const TABS = [['business', 'Business'], ['look', 'Look'], ['receipt', 'Receipt'], ['invoice', 'Invoices'], ['tax', 'VAT'], ['pay', 'Payments'], ['expenses', 'Expenses'], ['points', 'Points'], ['users', 'Staff'], ['branches', 'Branches'], ['cloud', 'Cloud'], ['backup', 'Backup'], ['phone', 'Phone'], ['hq', 'HQ'], ['licence', 'Licence'], ['log', 'Activity']];
     el.innerHTML = '<div class="tabs">' + TABS.map(t => '<button data-st="' + t[0] + '" class="' + (t[0] === setTab ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div><div id="sbody" class="enter"></div>';
     A.$$('[data-st]').forEach(b => b.onclick = () => { setTab = b.dataset.st; A.go('settings'); });
     await SET[setTab](A.$('#sbody'), s);
@@ -446,6 +446,23 @@
         '<p class="small muted">Renaming a category here does not change expenses already recorded under the old name.</p>' +
         '<button class="btn primary" id="x-save">Save</button></div>';
       A.$('#x-save').onclick = async () => { if (await saveSettings({ expenses: { on: A.$('#x-on').checked, categories: A.$('#x-cats').value.split('\n') } })) A.renderShell(); };
+    },
+    points(el, s) {
+      const L = s.loyalty || { on: false, spendPerCents: 10000, pointCents: 100, minPoints: 100 };
+      const ksh = c => String(c / 100);
+      el.innerHTML = '<div class="card" style="max-width:620px"><h3>Loyalty points</h3><p class="muted">Saved customers earn points on what they buy and use them on a later sale as money off. Points come off the price like a discount, so VAT and profit stay exact. A return takes back the points of what came back; a void undoes them all.</p>' +
+        '<label class="switch"><input type="checkbox" id="lo-on"' + (L.on ? ' checked' : '') + '><i></i> Customers earn and use points</label>' +
+        '<div class="cols-2" style="margin-top:14px"><label class="field"><span>One point for every KSh</span><input id="lo-per" type="text" inputmode="decimal" value="' + ksh(L.spendPerCents) + '"></label>' +
+        '<label class="field"><span>One point is worth KSh</span><input id="lo-val" type="text" inputmode="decimal" value="' + ksh(L.pointCents) + '"></label></div>' +
+        '<label class="field" style="max-width:290px"><span>Points can be used from</span><input id="lo-min" type="text" inputmode="numeric" value="' + L.minPoints + '"></label>' +
+        '<p class="small muted" id="lo-say"></p>' +
+        '<button class="btn primary" id="lo-save">Save</button></div>';
+      const say = () => {
+        const per = A.num(A.$('#lo-per').value), val = A.num(A.$('#lo-val').value);
+        A.$('#lo-say').textContent = per > 0 && val > 0 ? 'A customer who spends ' + A.money(Math.round(per * 100 * 100)) + ' earns 100 points, worth ' + A.money(Math.round(val * 100 * 100)) + ' off a later sale (' + (Math.round(val / per * 10000) / 100) + '% back).' : '';
+      };
+      ['#lo-per', '#lo-val'].forEach(q => A.$(q).oninput = say); say();
+      A.$('#lo-save').onclick = () => saveSettings({ loyalty: { on: A.$('#lo-on').checked, spendPer: A.$('#lo-per').value, pointValue: A.$('#lo-val').value, minPoints: A.num(A.$('#lo-min').value) } });
     },
     tax(el, s) {
       el.innerHTML = '<div class="card" style="max-width:620px"><h3>VAT</h3><p class="muted">Prices are entered including VAT. When VAT is on, Liquid works out the VAT inside each sale and shows it on receipts and reports.</p>' +

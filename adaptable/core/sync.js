@@ -49,7 +49,8 @@ const TABLES = {
   agents: { pk: ['id'] },
   commissions: { pk: ['id'] },
   supplier_returns: { pk: ['id'] },
-  supplier_return_lines: { pk: ['return_id', 'line_no'] }
+  supplier_return_lines: { pk: ['return_id', 'line_no'] },
+  loyalty: { pk: ['id'] }
 };
 /* Order used when copying everything up for the first time, parents before children. */
 const ORDER = Object.keys(TABLES);

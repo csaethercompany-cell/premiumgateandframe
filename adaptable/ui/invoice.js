@@ -63,15 +63,16 @@
       (doc.note ? '<div class="note"><div class="eyebrow">Note</div><div class="pre">' + esc(doc.note) + '</div></div>' : '');
 
     // The items.
-    const hasDisc = prices && lines.some(l => l.discount_cents);
+    const own = l => (l.discount_cents || 0) - (l.points_cents || 0);   // money off typed on the line; points are shown under the totals
+    const hasDisc = prices && lines.some(l => own(l));
     const showVat = prices && vatOn;
     const th = '<tr><th class="n">#</th><th>Item</th><th class="r">Qty</th>' + (prices ? '<th class="r">Unit price</th>' + (hasDisc ? '<th class="r">Discount</th>' : '') + (showVat ? '<th class="r">VAT</th>' : '') + '<th class="r">Amount</th>' : '<th class="r">Received</th>') + '</tr>';
     const rows = lines.map((l, i) => {
       const back = doc.returned && doc.returned[l.line_no];
       return '<tr><td class="n">' + (i + 1) + '</td><td>' + esc(l.name) + (l.product_code ? '<div class="code">' + esc(l.product_code) + '</div>' : '') +
         (back && k === 'invoice' ? '<div class="code">' + qty(back) + ' returned</div>' : '') + '</td><td class="r">' + shownQty(l) + '</td>' +
-        (prices ? '<td class="r">' + money(l.price_cents) + '</td>' + (hasDisc ? '<td class="r">' + (l.discount_cents ? '-' + money(l.discount_cents) : '') + '</td>' : '') +
-          (showVat ? '<td class="r">' + (l.vat_rate ? l.vat_rate + '%' : 'Exempt') + '</td>' : '') + '<td class="r">' + money(l.total_cents) + '</td>' : '<td class="r blank"></td>') + '</tr>';
+        (prices ? '<td class="r">' + money(l.price_cents) + '</td>' + (hasDisc ? '<td class="r">' + (own(l) ? '-' + money(own(l)) : '') + '</td>' : '') +
+          (showVat ? '<td class="r">' + (l.vat_rate ? l.vat_rate + '%' : 'Exempt') + '</td>' : '') + '<td class="r">' + money(l.total_cents + (l.points_cents || 0)) + '</td>' : '<td class="r blank"></td>') + '</tr>';
     }).join('');
     const items = '<table class="items"><thead>' + th + '</thead><tbody>' + rows + '</tbody></table>';
 
@@ -82,7 +83,8 @@
       const total = doc.total_cents, vat = lines.reduce((t, l) => t + (l.vat_cents || 0), 0);
       const tr = (a, b, cls) => '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td>' + a + '</td><td class="r">' + b + '</td></tr>';
       let t = '';
-      if (d) t += tr('Before discounts', money(g)) + tr('Discounts', '-' + money(d));
+      const pts = k === 'invoice' && doc.loyalty ? doc.loyalty.usedCents || 0 : 0;
+      if (d) t += tr('Before discounts', money(g)) + (d - pts ? tr('Discounts', '-' + money(d - pts)) : '') + (pts ? tr('Points used (' + doc.loyalty.used.toLocaleString('en-KE') + ')', '-' + money(pts)) : '');
       if (vatOn) t += tr('Total before VAT', money(total - vat)) + tr('VAT', money(vat));
       t += tr('Total KSh', money(total), 'grand');
       if (k === 'invoice') {

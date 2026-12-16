@@ -18,11 +18,12 @@
     const draw = () => {
       const t = custQ.toLowerCase();
       const rows = list.filter(c => !t || (c.name + ' ' + (c.phone || '')).toLowerCase().indexOf(t) >= 0);
-      A.$('#ctab').innerHTML = '<tr><th>Name</th><th>Phone</th><th>Prices</th><th class="num">Credit limit</th><th class="num">Owes</th><th></th></tr>' +
+      const lo = A.state.settings.loyalty && A.state.settings.loyalty.on;
+      A.$('#ctab').innerHTML = '<tr><th>Name</th><th>Phone</th><th>Prices</th><th class="num">Credit limit</th>' + (lo ? '<th class="num">Points</th>' : '') + '<th class="num">Owes</th><th></th></tr>' +
         (rows.map(c => '<tr class="click" data-c="' + c.id + '"><td><b>' + A.esc(c.name) + '</b>' + (c.active ? '' : ' <span class="pill">Off</span>') + '</td><td>' + A.esc(c.phone || '') + '</td>' +
-          '<td>' + (c.priceList === 'wholesale' ? '<span class="pill info">Wholesale</span>' : 'Retail') + '</td><td class="num">' + (c.creditLimitCents ? A.money(c.creditLimitCents) : '<span class="muted">No limit</span>') + '</td>' +
+          '<td>' + (c.priceList === 'wholesale' ? '<span class="pill info">Wholesale</span>' : 'Retail') + '</td><td class="num">' + (c.creditLimitCents ? A.money(c.creditLimitCents) : '<span class="muted">No limit</span>') + '</td>' + (lo ? '<td class="num">' + A.int(c.points || 0) + '</td>' : '') +
           '<td class="num ' + (c.balanceCents > 0 ? 'warn' : '') + '">' + (c.balanceCents < 0 ? '<span class="pill ok">Deposit ' + A.money(-c.balanceCents) + '</span>' : A.money(c.balanceCents)) + '</td><td class="num"><button class="btn small" data-edit="' + c.id + '">Edit</button></td></tr>').join('') ||
-          '<tr><td colspan="6" class="empty">' + (list.length ? 'No customer matches.' : 'No customers yet. Press New customer, or add one from the till.') + '</td></tr>');
+          '<tr><td colspan="7" class="empty">' + (list.length ? 'No customer matches.' : 'No customers yet. Press New customer, or add one from the till.') + '</td></tr>');
       A.$$('[data-c]').forEach(r => r.onclick = e => { if (e.target.closest('[data-edit]')) return; statement(r.dataset.c); });
       A.$$('[data-edit]').forEach(b => b.onclick = () => A.customerForm(list.find(c => c.id === b.dataset.edit), () => A.go('customers')));
     };
@@ -61,13 +62,16 @@
   async function statement(id) {
     const st = await A.call('customerStatement', { id });
     const c = st.customer;
+    const pt = await A.try('customerPoints', { id });
     const d = A.drawer('<div class="row"><h2 class="grow" style="margin:0">' + A.esc(c.name) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
       '<p class="muted">' + A.esc([c.phone, c.priceList === 'wholesale' ? 'Wholesale prices' : 'Retail prices', c.creditLimitCents ? 'Limit ' + A.money(c.creditLimitCents) : ''].filter(Boolean).join(' · ')) + '</p>' +
-      '<div class="kpis"><div class="kpi"><div class="l">' + (c.balanceCents < 0 ? 'Deposit held for them' : 'Owes now') + '</div><div class="v ' + (c.balanceCents > 0 ? 'warn' : 'good') + '">' + A.money(Math.abs(c.balanceCents)) + '</div></div></div>' +
+      '<div class="kpis"><div class="kpi"><div class="l">' + (c.balanceCents < 0 ? 'Deposit held for them' : 'Owes now') + '</div><div class="v ' + (c.balanceCents > 0 ? 'warn' : 'good') + '">' + A.money(Math.abs(c.balanceCents)) + '</div></div>' +
+        (pt && (pt.on || pt.points) ? '<div class="kpi"><div class="l">Loyalty points</div><div class="v">' + A.int(pt.points) + '</div><div class="small muted">worth ' + A.money(pt.worthCents) + '</div></div>' : '') + '</div>' +
       (c.balanceCents < 0 ? '<p class="small muted">On the till, pick ' + A.esc(c.name) + ' and choose Credit (on account): the sale is taken from this deposit first.</p>' : '') +
       '<div class="row wrap" style="margin:12px 0">' + (c.balanceCents > 0 ? '<button class="btn primary" id="cpay">' + A.icon('cash', 18) + ' Receive payment</button>' : '') +
         '<button class="btn" id="cdep" data-tip="Money paid before buying, such as a deposit on a gate being made. It stays on their account until a sale uses it.">' + A.icon('wallet', 18) + ' Take a deposit</button>' +
         (c.balanceCents < 0 && A.isManager(A.state.user) ? '<button class="btn" id="cback">Give deposit back</button>' : '') +
+        (pt && (pt.on || pt.points || pt.rows.length) ? '<button class="btn" id="cpts">Points history</button>' : '') +
         '<button class="btn" id="cprint">' + A.icon('print', 18) + ' Receipt printer</button>' + A.exportButtons('customerStatement') + '</div>' +
       '<table class="t"><tr><th>Date</th><th>What</th><th class="num">Amount</th><th class="num">Balance</th></tr>' +
       (st.rows.map(r => '<tr><td class="small">' + A.date(r.at) + '</td><td>' + A.esc(r.what) + '</td><td class="num">' + A.money(r.cents) + '</td><td class="num">' + A.money(r.balanceCents) + '</td></tr>').join('') || '<tr><td colspan="4" class="empty">Nothing on credit yet.</td></tr>') + '</table>');
@@ -76,7 +80,30 @@
     A.$('#cdep').onclick = () => receivePayment(c, 'deposit');
     const bk = A.$('#cback'); if (bk) bk.onclick = () => receivePayment(c, 'refund');
     A.$('#cprint').onclick = () => A.printHtml(statementHtml(st));
+    const cp = A.$('#cpts'); if (cp) cp.onclick = () => { A.closeDrawer(); pointsHistory(c); };
     A.wireExport(d, { customerId: c.id });
+  }
+
+  /* Every change to a customer's points, newest first, with who and why. Managers can put points right with a reason. */
+  const PKIND = { earn: 'Earned', spend: 'Used', return: 'Return', void: 'Sale voided', adjust: 'Put right' };
+  async function pointsHistory(c) {
+    const pt = await A.try('customerPoints', { id: c.id });
+    if (!pt) return;
+    const boss = A.isApprover(A.state.user);
+    const m = A.modal('<div class="mh"><h2>Points: ' + A.esc(c.name) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<div class="kpis" style="margin-bottom:12px"><div class="kpi"><div class="l">Points now</div><div class="v">' + A.int(pt.points) + '</div></div><div class="kpi"><div class="l">Worth</div><div class="v">' + A.money(pt.worthCents) + '</div></div></div>' +
+      '<div style="max-height:46vh;overflow:auto"><table class="t"><tr><th>Date</th><th>What</th><th>Sale</th><th>By</th><th class="num">Points</th><th class="num">After</th></tr>' +
+      (pt.rows.map(r => '<tr><td class="small">' + A.time(r.at) + '</td><td>' + A.esc(PKIND[r.kind] || r.kind) + (r.kind === 'spend' ? ' <span class="small muted">' + A.money(r.value_cents) + ' off</span>' : '') + (r.note ? '<div class="small muted">' + A.esc(r.note) + '</div>' : '') + '</td>' +
+        '<td class="small">' + A.esc(r.ret || r.sale || '') + '</td><td class="small">' + A.esc(r.user || '') + '</td><td class="num ' + (r.points < 0 ? 'warn' : 'good') + '">' + (r.points > 0 ? '+' : '') + A.int(r.points) + '</td><td class="num">' + A.int(r.balance) + '</td></tr>').join('') ||
+        '<tr><td colspan="6" class="empty">No points yet. They are earned on sales to ' + A.esc(c.name) + '.</td></tr>') + '</table></div>' +
+      (boss ? '<div class="row" style="margin-top:12px;gap:8px;align-items:flex-end"><label class="field" style="margin:0;max-width:150px"><span>Add or take off</span><input id="pa-n" type="text" inputmode="numeric" placeholder="e.g. 500 or -200"></label>' +
+        '<label class="field grow" style="margin:0"><span>Why</span><input id="pa-why" type="text" placeholder="e.g. Points card from the old system"></label><button class="btn" id="pa-go">Put right</button></div>' : '') +
+      '<div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button></div>');
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    const go = A.$('#pa-go'); if (go) go.onclick = async () => {
+      const r = await A.try('adjustPoints', { customerId: c.id, points: Math.trunc(Number(String(A.$('#pa-n').value).replace(/[ ,]/g, ''))), note: A.$('#pa-why').value });
+      if (r) { A.toast(c.name + ' now has ' + A.int(r.points) + ' points.', 'ok'); pointsHistory(c); }
+    };
   }
 
   /* kind: payment (paying what they owe), deposit (paying before buying) or refund (a deposit given back). */

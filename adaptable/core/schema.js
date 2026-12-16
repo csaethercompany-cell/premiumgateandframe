@@ -11,7 +11,7 @@
  *    the cloud sync arrives in Phase 2. Human numbers (receipt numbers) are separate.
  *  - Money is whole cents. Quantities are REAL rounded to 3 decimals.
  */
-const SCHEMA_VERSION = 16;
+const SCHEMA_VERSION = 17;
 
 const SCHEMA = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -441,7 +441,24 @@ ALTER TABLE customer_payments ADD COLUMN quote_id TEXT;
 CREATE INDEX customer_payments_quote ON customer_payments(quote_id);
 CREATE INDEX quotes_layby ON quotes(layby, status, branch_id);
 `;
-const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 9: V9, 10: V10, 11: V11, 12: V12, 13: V13, 14: V14, 15: V15, 16: V16 };
+/* V17: loyalty points. One row per change to a customer's points: earned on a sale, spent at the till (a discount
+ * worth value_cents), taken back on a return, undone by a void, or put right by a manager with a reason.
+ * A customer's points are the sum of their rows. Rows are never changed or deleted. Each sale line keeps its share of
+ * the points discount (points_cents, part of its discount_cents), so papers show money off and points apart. */
+const V17 = `
+CREATE TABLE loyalty (
+  id TEXT PRIMARY KEY, at TEXT NOT NULL, customer_id TEXT NOT NULL REFERENCES customers(id),
+  kind TEXT NOT NULL CHECK (kind IN ('earn','spend','return','void','adjust')),
+  points INTEGER NOT NULL, value_cents INTEGER NOT NULL DEFAULT 0 CHECK (value_cents >= 0),
+  sale_id TEXT, return_id TEXT, user_id TEXT, note TEXT
+);
+ALTER TABLE sale_lines ADD COLUMN points_cents INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX loyalty_customer ON loyalty(customer_id, at);
+CREATE INDEX loyalty_sale ON loyalty(sale_id);
+CREATE TRIGGER guard_loyalty_edit BEFORE UPDATE ON loyalty BEGIN SELECT RAISE(ABORT, 'Refused: loyalty points can never be changed'); END;
+CREATE TRIGGER guard_loyalty_delete BEFORE DELETE ON loyalty BEGIN SELECT RAISE(ABORT, 'Refused: loyalty points can never be deleted'); END;
+`;
+const MIGRATIONS = { 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 9: V9, 10: V10, 11: V11, 12: V12, 13: V13, 14: V14, 15: V15, 16: V16, 17: V17 };
 
 /* Runs after every open: (re)creates the triggers that record changes for the cloud. */
 function prepare(db) { require('./sync').installTriggers(db); }

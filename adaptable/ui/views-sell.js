@@ -73,6 +73,7 @@
   function setCustomer(c) {
     sell.customerId = c ? c.id : ''; sell.customerName = c ? c.name + (c.priceList === 'wholesale' ? ' · wholesale' : '') : '';
     sell.deposit = c && c.balanceCents < 0 ? -c.balanceCents : 0;
+    sell.custPoints = c ? c.points || 0 : 0; sell.points = 0;
     const n = A.$('#custName'); if (n) n.textContent = sell.customerName || 'Add customer';
     cart();
   }
@@ -421,8 +422,13 @@
     const items = sell.cart.length;
     sell.quote = null; let err = '';
     if (sell.cart.length) {
-      try { sell.quote = await A.call('quote', { customerId: sell.customerId || undefined, quoteId: sell.quoteId || undefined, lines: sell.cart.map(l => ({ code: l.code, qty: l.qty, pack: l.pack || undefined, discount: l.discount || 0 })) }); }
-      catch (e) { err = e.message; }
+      const ask = () => A.call('quote', { customerId: sell.customerId || undefined, quoteId: sell.quoteId || undefined, points: sell.points || undefined, lines: sell.cart.map(l => ({ code: l.code, qty: l.qty, pack: l.pack || undefined, discount: l.discount || 0 })) });
+      try { sell.quote = await ask(); }
+      catch (e) {
+        // Points chosen for a bigger sale: drop them and show the sale without, with the reason.
+        if (sell.points) { err = e.message; sell.points = 0; try { sell.quote = await ask(); } catch (e2) { err = e2.message; } }
+        else err = e.message;
+      }
     }
     // The unit price on each line is the one charged (wholesale customers may pay less).
     if (sell.quote) sell.quote.lines.forEach((l, i) => { const s = A.$('[data-unit="' + i + '"]'); if (s) s.innerHTML = A.money(l.priceCents) + (l.quoted ? ' <span class="pill info">Quoted</span>' : l.wholesale ? ' <span class="pill info">Wholesale</span>' : ''); });
@@ -435,7 +441,10 @@
     const chC = A.$('#chCount'), chT = A.$('#chTotal');
     if (chC) { chC.textContent = items ? 'Sale · ' + items + (items === 1 ? ' item' : ' items') : 'Sale is empty'; chT.textContent = items ? A.money(q.totalCents) : ''; }
     el.innerHTML = (err ? '<div class="bad small" style="margin-bottom:6px">' + A.esc(err) + '</div>' : '') +
-      (q.discountCents ? '<div class="r"><span>Discounts</span><span>−' + A.money(q.discountCents) + '</span></div>' : '') +
+      (q.discountCents - (q.pointsCents || 0) ? '<div class="r"><span>Discounts</span><span>−' + A.money(q.discountCents - (q.pointsCents || 0)) + '</span></div>' : '') +
+      (q.pointsCents ? '<div class="r"><span>Points used (' + A.int(q.points) + ') <a href="#" id="noPts" class="small">Remove</a></span><span>−' + A.money(q.pointsCents) + '</span></div>' :
+        loyal() && sell.customerId && sell.custPoints > 0 && sell.cart.length ? '<div class="r small"><span class="muted">' + A.int(sell.custPoints) + ' points, worth ' + A.money(sell.custPoints * loyal().pointCents) + '</span>' +
+          (sell.custPoints >= loyal().minPoints ? '<a href="#" id="usePts">Use points</a>' : '<span class="muted">usable from ' + A.int(loyal().minPoints) + '</span>') + '</div>' : '') +
       (vatOn ? '<div class="r"><span>VAT included</span><span>' + A.money(q.vatCents) + '</span></div>' : '') +
       '<div class="grand"><span style="font-size:16px;color:var(--muted)">Total</span><span>' + A.money(q.totalCents) + '</span></div>' +
       '<div class="pays" data-tour="pay">' + PAYS.map(p => '<button data-pay="' + p[0] + '" class="' + (p[0] === sell.payment ? 'on' : '') + '">' + A.icon(p[2], 18) + p[1] + '</button>').join('') + '</div>' +
@@ -451,6 +460,8 @@
         (sell.payment === 'mpesa' && sell.mpesaReady && !sell.mpesaManual ? (sell.paid && sell.quote && sell.paid.amountCents === sell.quote.totalCents ? ' Finish paid sale' : sell.waiting && sell.quote && sell.waiting.amountCents === sell.quote.totalCents ? ' Check payment' : ' Send M-Pesa prompt') : ' Complete sale') + '</button>';
     A.$$('[data-pay]', el).forEach(b => b.onclick = () => { if (b.dataset.pay === 'split') { splitPay(); return; } sell.payment = b.dataset.pay; sell.split = null; totals(); });
     const rs = A.$('#resplit'); if (rs) rs.onclick = e => { e.preventDefault(); splitPay(); };
+    const up = A.$('#usePts'); if (up) up.onclick = e => { e.preventDefault(); usePoints(); };
+    const np = A.$('#noPts'); if (np) np.onclick = e => { e.preventDefault(); sell.points = 0; totals(); };
     const nc = A.$('#needCust'); if (nc) nc.onclick = e => { e.preventDefault(); pickCustomer(); };
     const t = A.$('#tend'); if (t) { t.oninput = () => { sell.tendered = t.value; }; t.onchange = totals; t.onkeydown = e => { if (e.key === 'Enter') { sell.tendered = t.value; complete(); } }; }
     const r = A.$('#ref'); if (r) r.oninput = () => { sell.ref = r.value; };
@@ -458,6 +469,26 @@
     A.$$('[data-useq]', el).forEach(b => b.onclick = () => finish(b.dataset.useq));
     const mn = A.$('#manual'); if (mn) mn.onclick = e => { e.preventDefault(); sell.mpesaManual = true; totals(); };
     A.$('#complete').onclick = complete;
+  }
+
+  /* Loyalty points: the customer spends points as money off this sale. */
+  function loyal() { const L = A.state.settings.loyalty; return L && L.on ? L : null; }
+  function usePoints() {
+    const L = loyal(); if (!L || !sell.quote) return;
+    const most = Math.min(sell.custPoints, Math.floor(sell.quote.totalCents / L.pointCents));
+    if (most < L.minPoints) { A.toast('This sale is too small for ' + A.int(L.minPoints) + ' points.', 'err'); return; }
+    const m = A.modal('<div class="mh"><h2>Use points</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<p class="muted small" style="margin-top:0">' + A.esc(sell.customerName.replace(/ · wholesale$/, '')) + ' has <b>' + A.int(sell.custPoints) + '</b> points. Each point is ' + A.money(L.pointCents) + ' off. Up to ' + A.int(most) + ' can be used on this sale.</p>' +
+      '<label class="field"><span>Points to use</span><input id="ptn" type="text" inputmode="numeric" value="' + most + '" autofocus></label>' +
+      '<p class="small" id="ptw"></p>' +
+      '<div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ptgo">' + A.icon('check', 18) + ' Use points</button></div>');
+    A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
+    const n = () => Math.floor(A.num(A.$('#ptn').value));
+    const say = () => { const v = n(); A.$('#ptw').innerHTML = v >= L.minPoints && v <= most ? A.money(v * L.pointCents) + ' off. ' + A.int(sell.custPoints - v) + ' points left.' : '<span class="bad">Use from ' + A.int(L.minPoints) + ' to ' + A.int(most) + ' points.</span>'; };
+    A.$('#ptn').oninput = say; say();
+    const go = () => { const v = n(); if (!(v >= L.minPoints && v <= most)) return say(); sell.points = v; A.closeModal(); totals(); };
+    A.$('#ptgo').onclick = go;
+    A.$('#ptn').onkeydown = e => { if (e.key === 'Enter') go(); };
   }
 
   /* M-Pesa prompt: send it, then ask every 3 seconds for up to 2 minutes whether the customer paid. */
@@ -502,13 +533,13 @@
       quoteId: sell.quoteId || undefined,
       payment: sell.payment === 'split' ? undefined : sell.payment, payments: sell.payment === 'split' ? sell.split : undefined,
       tendered: sell.payment === 'cash' || sell.payment === 'split' ? sell.tendered : '', paymentRef: checkoutId ? '' : sell.ref,
-      mpesaCheckoutId: checkoutId || undefined,
+      mpesaCheckoutId: checkoutId || undefined, points: sell.points || undefined,
       commission: sell.commission ? { agentId: sell.commission.agentId || undefined, agentName: sell.commission.agentId ? undefined : sell.commission.agentName, phone: sell.commission.phone, amount: sell.commission.amount || undefined } : undefined,
       lines: sell.cart.map(l => ({ code: l.code, qty: l.qty, pack: l.pack || undefined, discount: l.discount || 0, batchId: l.batchId || undefined }))
     });
     if (!sale) { if (btn) btn.disabled = false; if (sell.mpesaReady) sell.unused = await A.call('mpesaUnused'); totals(); return; }
     const sold = Array.from(new Set(sell.cart.map(c => c.code)));
-    Object.assign(sell, { quoteId: '', quoteNumber: '', quoteUntil: '', cart: [], tendered: '', ref: '', customer: '', customerId: '', customerName: '', deposit: 0, split: null, payment: 'cash', batches: {}, phone: '', mpesaManual: false, paid: null, waiting: null, commission: null });
+    Object.assign(sell, { quoteId: '', quoteNumber: '', quoteUntil: '', cart: [], tendered: '', ref: '', customer: '', customerId: '', customerName: '', deposit: 0, points: 0, custPoints: 0, split: null, payment: 'cash', batches: {}, phone: '', mpesaManual: false, paid: null, waiting: null, commission: null });
     setCommission(null);
     const cn = A.$('#custName'); if (cn) cn.textContent = 'Add customer';
     if (A.motion) A.motion.success();

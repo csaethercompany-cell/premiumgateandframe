@@ -67,6 +67,7 @@
     const hidden = Array.isArray(r.hidden) ? r.hidden : [];
     const when = new Date(sale.at);
     const qt = !!(opts && opts.quote);
+    const ptsOff = !qt && sale.loyalty ? sale.loyalty.usedCents || 0 : 0;
     const vatLines = {};
     (sale.lines || []).forEach(l => { const k = l.vat_rate || 0; vatLines[k] = vatLines[k] || { base: 0, vat: 0 }; vatLines[k].base += l.total_cents - l.vat_cents; vatLines[k].vat += l.vat_cents; });
     const logoSrc = lg.image || co.logo;
@@ -103,20 +104,21 @@
         ${(sale.lines || []).map(l => `
           <tr><td colspan="2">${esc(l.name)}</td></tr>
           <tr><td>&nbsp;${l.pack_name ? qty(l.pack_qty) + ' ' + esc(l.pack_name) : qty(l.qty)} x ${money(l.price_cents)}${tax.vatRegistered && l.vat_rate ? ' A' : ''}</td><td class="r">${money(Math.round((l.pack_name ? l.pack_qty : l.qty) * l.price_cents))}</td></tr>
-          ${l.discount_cents ? `<tr><td>&nbsp;Discount</td><td class="r">-${money(l.discount_cents)}</td></tr>` : ''}`).join('')}
+          ${l.discount_cents - (l.points_cents || 0) ? `<tr><td>&nbsp;Discount</td><td class="r">-${money(l.discount_cents - (l.points_cents || 0))}</td></tr>` : ''}`).join('')}
       </table>`,
       totals: () => qt ? `<hr><table>
         ${sale.discount_cents ? `<tr><td>Discounts</td><td class="r">-${money(sale.discount_cents)}</td></tr>` : ''}
         <tr class="tot"><td>TOTAL KSh</td><td class="r">${money(sale.total_cents)}</td></tr>
         ${sale.layby && sale.status === 'open' ? `<tr><td>Paid so far</td><td class="r">${money(sale.paid_cents || 0)}</td></tr><tr><td class="b">Left to pay</td><td class="r b">${money(Math.max(0, sale.total_cents - (sale.paid_cents || 0)))}</td></tr>` : ''}
         </table><div class="c small" style="margin-top:1mm">${sale.layby && sale.status === 'cancelled' ? 'This lay-by was cancelled.' : sale.layby ? `Goods held until ${esc(dayText(sale.valid_until))}. Collect when fully paid.` : `Prices held until ${esc(dayText(sale.valid_until))}. This is not a receipt.`}</div>` : `<hr><table>
-        ${sale.discount_cents ? `<tr><td>Discounts</td><td class="r">-${money(sale.discount_cents)}</td></tr>` : ''}
+        ${sale.discount_cents - ptsOff ? `<tr><td>Discounts</td><td class="r">-${money(sale.discount_cents - ptsOff)}</td></tr>` : ''}
+        ${ptsOff ? `<tr><td>Points used (${sale.loyalty.used.toLocaleString('en-KE')})</td><td class="r">-${money(ptsOff)}</td></tr>` : ''}
         <tr class="tot"><td>TOTAL KSh</td><td class="r">${money(sale.total_cents)}</td></tr>
         ${sale.payments && sale.payments.length > 1
           ? sale.payments.map(p => `<tr><td>${sale.layby && p.method === 'credit' ? 'Paid on lay-by' : `Paid ${PAY[p.method] || esc(p.method)}${p.ref ? ' ' + esc(p.ref) : ''}`}</td><td class="r">${money(p.amount_cents)}</td></tr>`).join('')
           : `<tr><td>Paid by</td><td class="r">${PAY[sale.payment] || esc(sale.payment)}${sale.payment_ref ? ' ' + esc(sale.payment_ref) : ''}</td></tr>`}
         ${sale.tendered_cents != null ? `<tr><td>Cash given</td><td class="r">${money(sale.tendered_cents)}</td></tr><tr><td>Change</td><td class="r">${money(sale.change_cents)}</td></tr>` : ''}
-      </table>`,
+      </table>${sale.loyalty && (sale.loyalty.earned || sale.loyalty.used) ? `<div class="c small" style="margin-top:1mm">${sale.loyalty.earned ? 'Points earned ' + sale.loyalty.earned.toLocaleString('en-KE') + '. ' : ''}Points now ${sale.loyalty.balance.toLocaleString('en-KE')}</div>` : ''}`,
       vat: () => tax.vatRegistered && r.showVatSummary !== false ? `<hr><table><tr><td>VAT</td><td class="r">Net</td><td class="r">Tax</td></tr>
         ${Object.keys(vatLines).map(k => `<tr><td>${k > 0 ? 'A ' + k + '%' : 'Exempt/zero'}</td><td class="r">${money(vatLines[k].base)}</td><td class="r">${money(vatLines[k].vat)}</td></tr>`).join('')}
         </table>` : '',
