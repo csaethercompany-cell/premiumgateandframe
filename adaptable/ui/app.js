@@ -20,7 +20,7 @@
     { id: 'design', label: 'Design', icon: 'brush', roles: ['owner', 'admin', 'accountant', 'cashier'] },
     { id: 'settings', label: 'Settings', icon: 'settings', roles: ['owner', 'admin'] }
   ];
-  const TITLES = { design: 'Design', sell: 'Sell', quotes: 'Quotations', customers: 'Customers', stock: 'Stock', products: 'Products', purchases: 'Deliveries', transfers: 'Transfers', jobs: 'Jobs', approvals: 'Approvals', expenses: 'Expenses', commission: 'Commission', reports: 'Reports', settings: 'Settings' };
+  const TITLES = { design: 'Design', sell: 'Sell', quotes: 'Quotations', customers: 'Customers', stock: 'Stock', products: 'Products', purchases: 'Deliveries', transfers: 'Transfers', jobs: 'Jobs', approvals: 'Approvals', expenses: 'Expenses', commission: 'Commission', reports: 'Reports', settings: 'Settings', about: 'About Liquid' };
 
   /* This computer's branch. Kept on the computer, since each shop has its own computer. */
   A.branchId = function () {
@@ -364,6 +364,7 @@
       mgr && { label: 'Number check', hint: 'Checks every count and total', kw: 'check numbers accuracy wrong stock audit verify', icon: 'check', run: repTab('check') },
       { label: 'Customers and who owes money', hint: 'Credit, statements', kw: 'debt debtors owes credit unpaid balance statement customer', icon: 'users', run: () => A.go('customers') },
       { label: 'Open the guide', hint: 'Help for this screen (F1)', kw: 'help how manual explain lost', icon: 'help', run: () => A.openGuide() },
+      { label: 'About Liquid', hint: 'Version and who made it', kw: 'about version liquid made', icon: 'help', run: () => A.go('about') },
       { label: 'Get help or report a problem', hint: 'Contact Liquid support', kw: 'problem issue bug error broken support contact help call email whatsapp not working', icon: 'help', run: () => A.openHelpDesk() },
       { label: 'Design: themes, colours, look and logo', hint: 'Change how Liquid looks', kw: 'design colour color theme logo dark light font look style appearance executive functional', icon: 'brush', run: () => A.go('design') },
       { label: 'My look and animations', hint: 'Liquid, Executive, Aesthetic, Functional, Professional or Normal', kw: 'my look animation motion still', icon: 'user', run: userMenu },

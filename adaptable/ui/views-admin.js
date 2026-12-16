@@ -34,8 +34,9 @@
       (P ? kpi('Cost of goods sold', A.money(pl.costCents)) + kpi('Gross profit', A.money(pl.grossProfitCents), pl.grossProfitCents < 0 ? 'bad' : 'good') + kpi('Expenses', A.money(pl.expensesCents)) + (pl.stockLostCents || pl.stockFoundCents ? kpi('Stock counts: lost / found', A.money(pl.stockLostCents) + ' / ' + A.money(pl.stockFoundCents), pl.stockLostCents > pl.stockFoundCents ? 'warn' : '') : '') + (pl.jobMaterialsCents ? kpi('Materials used on jobs', A.money(pl.jobMaterialsCents)) : '') + kpi('Net profit', A.money(pl.netProfitCents), pl.netProfitCents < 0 ? 'bad' : 'good') : '') +
       (P ? kpi('Stock value at buying price', A.money(valTotal)) : '') + '</div>' +
       '<p class="small muted">' + (P ? 'Cost of goods uses the real buying price of each delivery the stock came from. Net profit also takes off stock found missing at counts or lost on the way between branches, and adds stock that turned up, at buying price. Materials used on jobs are taken off too.' : 'Profit and buying prices are hidden, so this view can be shared.') + '</p>' +
-      salesChart(sales, r) +
+      (sales.length ? salesChart(sales, r) : '<div class="card lq-empty"><div id="emptyDrop"></div><div><b>No sales in this period yet</b><p class="small muted" style="margin:4px 0 0">Each sale shows here the moment it is made.</p></div></div>') +
       '<div class="tabs" id="rtabs"><button data-t="sales" class="on">Sales</button><button data-t="stock">Stock value</button><button data-t="transit">On the way</button><button data-t="day">Day sheet</button><button data-t="shifts">Shifts (Z reports)</button><button data-t="check">Number check</button>' + (A.usesExpiry() || expiring.length ? '<button data-t="expiry">Expiring' + (expiring.length ? ' (' + expiring.length + ')' : '') + '</button>' : '') + '<button data-t="all">' + A.icon('print', 16) + ' All reports</button></div><div id="rbody"></div>';
+    if (!sales.length && A.$('#emptyDrop')) A.droplet.idle(A.$('#emptyDrop'), 'empty-state', 96);
     const bar = id => '<div class="row end" style="margin-bottom:8px">' + A.exportButtons(id) + '</div>';
     const bodies = {
       all: () => '<div id="rxall"></div>',
@@ -810,7 +811,7 @@
         (window.adaptable ? '<button class="btn primary" id="bk">Save a backup copy</button>' : '<p class="warn">Backups work in the desktop app.</p>') +
         (window.adaptable && A.state.user.role === 'owner' ? '<h3 style="margin-top:22px">Put a backup back</h3><p class="small muted">Only if something went wrong. Pick a backup copy (from a USB drive, or one of the daily copies). Liquid shows what is in it before anything changes, keeps today\'s data as a separate copy first, then restarts on the backup.</p><button class="btn" id="rs">Choose a backup to put back</button>' : '') +
         '<p class="small muted" style="margin-top:14px">Online backup to the Liquid cloud comes in a later update.</p></div>';
-      const b = A.$('#bk'); if (b) b.onclick = async () => { const r = await window.adaptable.backupNow(); if (r && r.ok) A.toast('Backup saved to ' + r.path, 'ok'); else if (r && r.error) A.toast(r.error, 'err'); };
+      const b = A.$('#bk'); if (b) b.onclick = async () => { const r = await window.adaptable.backupNow(); if (r && r.ok) { A.toast('Backup saved to ' + r.path, 'ok'); let s = A.$('#bkDone'); if (!s) { s = document.createElement('div'); s.id = 'bkDone'; b.after(s); } A.droplet.once(s, 'backup-complete', 'Backup saved.'); } else if (r && r.error) A.toast(r.error, 'err'); };
       const rs = A.$('#rs'); if (rs) rs.onclick = async () => {
         const p = await window.adaptable.restorePick();
         if (!p || !p.ok) { if (p && p.error) A.toast(p.error, 'err'); return; }

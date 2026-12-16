@@ -169,7 +169,7 @@
       ['#rxx', '#rxd', '#rxpr'].forEach(s => { A.$(s).disabled = true; });
       try {
         f.branch = f.branchId ? A.branchName(f.branchId) : (A.state.branches.length > 1 ? 'All branches' : (A.state.branches[0] || {}).name || '');
-        const r = await make(id, f);
+        const r = await A.droplet.wait(box, 'reports-loading', make(id, f), 'Building the report');
         if (mine !== n || !box.isConnected) return;
         cur = r;
         const wide = landscape(r.html), W = wide ? 1123 : 794;

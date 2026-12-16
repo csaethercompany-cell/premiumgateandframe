@@ -350,7 +350,7 @@
       '<p class="g-what">' + A.esc(g.what) + '</p>' +
       '<h3>Step by step</h3><ol class="g-steps">' + g.steps.map(s => '<li>' + A.esc(s) + '</li>').join('') + '</ol>' +
       '<h3>Good to know</h3><ul class="g-good">' + g.good.map(s => '<li>' + A.esc(s) + '</li>').join('') + '</ul>' +
-      '<div class="row" style="margin:18px 0 8px"><button class="btn primary" id="gTour">' + A.icon('sell', 18) + ' Show me around</button><button class="btn" id="gHelp">' + A.icon('help', 18) + ' Get help or report a problem</button></div>' +
+      '<div class="row" style="margin:18px 0 8px"><button class="btn primary" id="gTour">' + A.icon('sell', 18) + ' Show me around</button><button class="btn" id="gAbout">About Liquid</button><button class="btn" id="gHelp">' + A.icon('help', 18) + ' Get help or report a problem</button></div>' +
       '<div class="card g-prefs"><h3>Guide settings for this computer</h3>' +
       '<div class="g-pref"><div><b>Hover tips</b><div class="small muted">Short explanations when you rest the pointer on a button.</div></div>' + seg('tips', [[true, 'On'], [false, 'Off']], p.tips) + '</div>' +
       '<div class="g-pref"><div><b>How fast tips appear</b></div>' + seg('tipWait', [['quick', 'Quick'], ['normal', 'Normal'], ['slow', 'Slow']], p.tipWait) + '</div>' +
@@ -359,6 +359,7 @@
       '<p class="small muted">Tip: press F1 on any screen to open this guide.</p></div>');
     d.querySelector('#gTour').onclick = () => { A.closeDrawer(); A.startTour(true); };
     d.querySelector('#gHelp').onclick = () => { A.closeDrawer(); A.openHelpDesk(); };
+    d.querySelector('#gAbout').onclick = () => { A.closeDrawer(); A.go('about'); };
     d.querySelectorAll('.seg[data-gk] button').forEach(b => b.onclick = () => {
       const k = b.parentNode.dataset.gk, raw = b.dataset.v;
       const val = raw === 'true' ? true : raw === 'false' ? false : /^\d+$/.test(raw) ? +raw : raw;

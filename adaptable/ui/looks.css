@@ -925,3 +925,16 @@ html[data-mode="functional"] .login .login-hero h1, html[data-mode="professional
 .tb-mark { display: none; }
 @media (max-width: 760px) { html:not([data-mode="liquid"]) .tb-mark { display: inline-flex; flex: none; margin-right: 10px; align-self: center; } }
 @media (max-width: 760px) { html[data-mode="normal"] .topbar .title { font-size: 19px; } }
+
+/* Charles's droplet (ui/liquid-droplet.js) in its allowed places. */
+.lq-drop { display: grid; justify-items: center; align-content: center; gap: 10px; padding: 28px 0; text-align: center; }
+.rx-prev > .lq-drop { min-height: 100%; }
+.lq-drop > p { margin: -26px 0 0; }
+.lq-drop canvas { display: block; }
+.lq-drop.lq-drop-done { animation: lqDropFold .5s ease .2s forwards; }
+@keyframes lqDropFold { to { opacity: 0; height: 0; padding: 0; overflow: hidden; } }
+#bkDone .lq-drop { justify-items: start; padding: 16px 0 0; }
+.lq-empty { display: flex; align-items: center; gap: 18px; padding: 14px 18px; margin: 12px 0 18px; }
+.lq-empty #emptyDrop { flex: none; }
+.about-liquid { display: flex; align-items: center; gap: 28px; max-width: 720px; padding: 28px; }
+@media (max-width: 760px) { .about-liquid { flex-direction: column; text-align: center; } .about-liquid .row { justify-content: center; } }
