@@ -1,5 +1,5 @@
 # Liquid HQ store apps: the Google Play app (hq/android) and the App Store app (hq/iphone).
-# Runs on every push that changes hq/, and from Actions, "Liquid HQ store apps", "Run workflow".
+# The Play app builds on every push that changes hq/; both build from Actions, "Liquid HQ store apps", "Run workflow".
 #
 # Google Play. The app opens the Liquid HQ relay, so it needs its address. It is read from the repository
 # variable LIQUID_HQ_HOST if there is one, otherwise from Cloudflare with the relay's own two secrets.
@@ -26,12 +26,12 @@ on:
 permissions:
   contents: write
   actions: write
-concurrency:
-  group: liquid-hq-apps-${{ github.ref }}
-  cancel-in-progress: false
 jobs:
   android:
     runs-on: ubuntu-latest
+    concurrency:
+      group: liquid-hq-android-${{ github.ref }}
+      cancel-in-progress: false
     defaults:
       run:
         working-directory: hq/android
@@ -114,7 +114,9 @@ jobs:
           path: ${{ runner.temp }}/LiquidHQ-*
           if-no-files-found: error
 
+  # Mac minutes count 10 times on a private repository, so the iPhone app builds only on "Run workflow".
   iphone:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     defaults:
       run:
