@@ -77,6 +77,24 @@ function dailyBackup() {
   } catch (e) { console.error('[adaptable] daily backup failed', e); }
 }
 
+// Right-click gives the usual Cut, Copy, Paste and Select all, as in any Windows program. The app has no menu bar,
+// and Electron shows no right-click menu of its own, so without this nothing happens on a right-click.
+// Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A and Ctrl+Z already work in every box without it.
+function editMenu(wc) {
+  wc.on('context-menu', (e, p) => {
+    const f = p.editFlags || {}, hasText = !!(p.selectionText && p.selectionText.trim());
+    const items = [];
+    if (p.isEditable) {
+      items.push({ label: 'Undo', role: 'undo', enabled: f.canUndo }, { label: 'Redo', role: 'redo', enabled: f.canRedo }, { type: 'separator' },
+        { label: 'Cut', role: 'cut', enabled: f.canCut }, { label: 'Copy', role: 'copy', enabled: f.canCopy },
+        { label: 'Paste', role: 'paste', enabled: f.canPaste }, { type: 'separator' }, { label: 'Select all', role: 'selectAll' });
+    } else if (hasText) {
+      items.push({ label: 'Copy', role: 'copy' }, { type: 'separator' }, { label: 'Select all', role: 'selectAll' });
+    } else return;
+    Menu.buildFromTemplate(items).popup({ window: BrowserWindow.fromWebContents(wc) || undefined });
+  });
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1366, height: 820, minWidth: 1024, minHeight: 640, show: false, backgroundColor: '#f6f7f9',
@@ -84,6 +102,7 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false }
   });
   win.removeMenu();
+  editMenu(win.webContents);
   // Keep the profile name in the title bar so test windows are easy to tell apart.
   if (profile) win.on('page-title-updated', e => e.preventDefault());
   win.once('ready-to-show', () => { win.maximize(); win.show(); });
@@ -410,6 +429,7 @@ async function startCloud() {
   win = new BrowserWindow({ width: 1100, height: 800, title: 'Liquid Cloud', icon: path.join(__dirname, 'ui', 'brand', 'hairline', 'icon-512.png'),
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
   win.removeMenu();
+  editMenu(win.webContents);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(base + '/')) e.preventDefault(); });
   win.loadURL(base + '/operator');
