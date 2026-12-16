@@ -114,10 +114,11 @@ jobs:
           path: ${{ runner.temp }}/LiquidHQ-*
           if-no-files-found: error
 
-  # Mac minutes count 10 times on a private repository, so the iPhone app builds only on "Run workflow".
+  # Mac minutes count 10 times on a private repository, so the iPhone app builds only on "Run workflow"
+  # (or a push whose message says [iphone]).
   iphone:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-26
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[iphone]')
+    runs-on: macos-latest
     defaults:
       run:
         working-directory: hq/iphone
