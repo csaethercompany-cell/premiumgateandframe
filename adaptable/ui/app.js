@@ -168,6 +168,8 @@
     A.state.view = 'sell';
     shellAsked = false;
     renderShell();
+    // On a phone, signing in opens Liquid like unlocking an iPhone: the app settles in from slightly larger.
+    if (A.phone && A.phone()) { const ap = A.$('.app'); if (ap) ap.classList.add('unlock'); }
     if (A.motion) setTimeout(() => A.motion.pour(), 450);
     watchCloud();
     if (!A.state.user.tourDone) setTimeout(() => A.startTour(), 700);
@@ -460,19 +462,33 @@
     if (A.guideViewChanged) A.guideViewChanged();
     // Each visit draws into a fresh page. A slower earlier page (two taps in a row) then finishes into a page that
     // is no longer on screen, instead of over the one just chosen.
+    const phone = A.phone && A.phone();
+    // A page still being drawn from an earlier tap is let go; the one on screen stays until the new one is ready.
+    if (phone) A.$$('.view.pending').forEach(v => v.remove());
     const old = A.$('#view'), el = old.cloneNode(false);
-    old.replaceWith(el);
-    const token = ++goToken, mainEl = A.$('.main'); if (mainEl) mainEl.scrollTop = 0;
-    el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter');
+    el.classList.remove('enter', 'pending');
+    const token = ++goToken, mainEl = A.$('.main');
+    let shown = false;
+    // On a phone the old page stays on screen while the new one is drawn (hidden, in front of it, so the page's own
+    // look-ups find the new one), then the new one takes its place in one step: never a blank screen in between,
+    // like switching tabs on an iPhone. Elsewhere the new page replaces the old one at once, as before.
+    const show = () => {
+      if (shown || token !== goToken) return; shown = true;
+      if (phone) { el.classList.remove('pending'); if (old.isConnected) old.remove(); }
+      if (mainEl) mainEl.scrollTop = 0;
+      void el.offsetWidth; el.classList.add('enter');
+    };
+    if (phone) { el.classList.add('pending'); old.before(el); } else { old.replaceWith(el); show(); }
     const tun = window.lqTunnel;
     // On a phone through HQ: the page is drawn at once from the answers kept on the phone, then checked with the
     // shop computer and drawn again quietly if anything changed. With nothing kept yet, a calm placeholder shows.
-    const sk = tun ? setTimeout(() => { if (token === goToken && !el.childElementCount) el.innerHTML = SKELETON; }, 90) : null;
+    const sk = (tun || phone) ? setTimeout(() => { if (token === goToken && !el.childElementCount) el.innerHTML = SKELETON; show(); }, 90) : null;
     let read = null;
     try {
       if (tun) read = await tun.page(() => A.views[view](el)); else await A.views[view](el);
+      show();
       if (A.state.view === view && token === goToken) A.reveal(el);
-    } catch (e) { if (token === goToken) el.innerHTML = '<div class="card bad">' + A.esc(e.message) + '</div>'; if (/sign in/i.test(e.message)) A.logout(); }
+    } catch (e) { if (token === goToken) el.innerHTML = '<div class="card bad">' + A.esc(e.message) + '</div>'; show(); if (/sign in/i.test(e.message)) A.logout(); }
     clearTimeout(sk);
     const left = el.querySelector(':scope > .skel'); if (left) left.remove();
     A.refreshBadge();

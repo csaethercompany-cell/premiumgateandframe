@@ -79,7 +79,8 @@
     if (!box) { box = document.createElement('div'); box.className = 'toasts'; document.body.appendChild(box); }
     const t = document.createElement('div'); t.className = 'toast ' + (kind || ''); t.textContent = msg; box.appendChild(t);
     if (kind === 'err' && A.motion) A.motion.error();
-    setTimeout(() => t.remove(), kind === 'err' ? 6000 : 3200);
+    // It leaves the way it came (a phone: back up under the top edge), never just vanishes.
+    setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 320); }, kind === 'err' ? 6000 : 3200);
   };
   A.touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   /* On a phone or tablet Liquid behaves like an app, not a web page:
@@ -97,8 +98,11 @@
       if (keep.length) r.selectorText = keep.join(','); else (r.parentRule || r.parentStyleSheet).deleteRule(i); } };
     Array.from(document.styleSheets).forEach(sh => { try { strip(sh.cssRules); } catch (e) { /* not ours */ } });
   }
+  // A phone held upright: dialogs are sheets, and pages and sheets move like iPhone's own (looks.css, ON A PHONE).
+  A.phone = () => A.touch && innerWidth <= 760;
+  const sheetState = () => document.documentElement.classList.toggle('sheet-open', !!A.$('#overlay'));
   A.modal = function (html, opts) {
-    A.closeModal();
+    A.closeModal(true); // one sheet in place of another: the old one goes at once, the new one rises
     const o = document.createElement('div'); o.className = 'overlay'; o.id = 'overlay';
     o.innerHTML = '<div class="modal ' + ((opts && opts.wide) ? 'wide' : '') + ((opts && opts.sheet) ? ' sheet' : '') + '" role="dialog" aria-modal="true">' + html + '</div>';
     o.addEventListener('mousedown', e => { if (e.target === o && !(opts && opts.sticky)) A.closeModal(); });
@@ -107,7 +111,7 @@
     // On a phone, focusing a box pops up the keyboard over the form, so only buttons get focus there.
     if (f && !(A.touch && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName))) setTimeout(() => f.focus(), 30);
     A.$$('[data-close]', o).forEach(b => b.addEventListener('click', A.closeModal));
-    if (A.touch && innerWidth <= 760) sheetDrag(o, o.firstChild, !(opts && opts.sticky));
+    if (A.phone()) { sheetDrag(o, o.firstChild, !(opts && opts.sticky)); sheetState(); }
     return o.firstChild;
   };
   /* On a phone a dialog is a sheet from the bottom: a grabber on top, and pulled down from its top it follows the
@@ -130,11 +134,26 @@
       y0 = null;
       m.style.transition = 'transform .32s cubic-bezier(.2,.9,.25,1)';
       const fast = dy / Math.max(1, Date.now() - t0) > 0.6;
-      if (canClose && (dy > 110 || (fast && dy > 30))) { m.style.transform = 'translateY(110%)'; o.style.transition = 'opacity .28s'; o.style.opacity = '0'; setTimeout(() => { if (o.isConnected) { o.remove(); } }, 260); }
-      else m.style.transform = '';
+      if (canClose && (dy > 110 || (fast && dy > 30))) {
+        // Flicked or pulled far enough: it carries on down from where the finger let go, at the finger's speed.
+        m.style.transition = 'transform ' + (fast ? '.24s' : '.32s') + ' cubic-bezier(.32,.72,0,1)';
+        m.style.transform = 'translateY(105%)';
+        leave(o, true);
+      } else { m.style.transition = 'transform .5s cubic-bezier(.32,.72,0,1)'; m.style.transform = ''; }
     });
   }
-  A.closeModal = function () { const o = A.$('#overlay'); if (o) o.remove(); };
+  /* Closing: on a phone the sheet slides back down and the page behind settles back in place; elsewhere it goes at once.
+     The overlay stops being "the dialog" at once (no id, no taps), so a new one can open while this one leaves. */
+  function leave(o, dragged) {
+    o.removeAttribute('id'); o.classList.add('closing'); if (dragged) o.classList.add('dragged');
+    sheetState();
+    setTimeout(() => o.remove(), 340);
+  }
+  A.closeModal = function (instant) {
+    const o = A.$('#overlay'); if (!o) return;
+    if (instant === true || !A.phone() || document.documentElement.dataset.motion === 'off') { o.remove(); sheetState(); return; }
+    leave(o);
+  };
   A.modalOpen = () => !!A.$('#overlay');
   /* Kenyan date, YYYY-MM-DD, same rule as the business rules use. */
   A.today = () => new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
@@ -425,6 +444,13 @@
   A.reveal = function (root) {
     const fx = FX[A.lookState && A.lookState.fx];
     if (!root || !fx) return;
+    // On a phone, like iPhone's own apps: figures and rows are simply there (no counting up, no rows rising one by
+    // one, which reads as a web page loading); only charts draw themselves in.
+    if (A.phone && A.phone()) {
+      root.querySelectorAll('.chart-card').forEach(c => { c.classList.remove('rv-chart'); void c.offsetWidth; c.classList.add('rv-chart'); });
+      root.querySelectorAll('.bars .bar').forEach((b, n) => { b.classList.add('rv-bar'); b.style.setProperty('--i', n); });
+      return;
+    }
     let i = 0;
     root.querySelectorAll('table.t tr').forEach(tr => {
       if (tr.querySelector('th') || i >= fx.rows) return;

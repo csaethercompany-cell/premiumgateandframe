@@ -1028,3 +1028,56 @@ html.touch .tile:active, html.touch .user-tile:active { transform: scale(.975); 
   /* Stock on a phone: name and the count per branch; the category is in the product's own sheet. */
   #stt tr > :nth-child(2) { display: none; }
 }
+
+/* ---------------- ON A PHONE, PART 2: MOVING LIKE IPHONE'S OWN APPS (0.39) ----------------
+   One curve for everything that moves, the one iPhone uses for its sheets: quick to start, long soft stop.
+   Only transform and opacity move (and the dim behind a sheet), so every frame is drawn by the graphics chip. */
+:root { --ios: cubic-bezier(.32,.72,0,1); }
+@media (max-width: 760px) {
+  /* Sheets: the page behind dims (no blur: blur is slow on phones and iPhone does not blur behind a sheet). Only the
+     dim fades; the sheet itself is solid from the first frame, so nothing looks see-through while it moves. */
+  html.touch body .overlay { background: rgba(0,0,0,.36); }
+  html.touch .overlay { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; animation: lqDimIn .45s var(--ios) both !important; }
+  html.touch .overlay > .modal { animation: lqSheetUp .5s var(--ios) both !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+  html.touch .overlay.closing { pointer-events: none; animation: lqDimOut .34s var(--ios) both !important; }
+  html.touch .overlay.closing > .modal { animation: lqSheetDown .34s var(--ios) both !important; }
+  html.touch .overlay.closing.dragged > .modal { animation: none !important; } /* already on its way down from the finger */
+  @keyframes lqDimIn { from { background-color: rgba(0,0,0,0); } }
+  @keyframes lqDimOut { to { background-color: rgba(0,0,0,0); } }
+  @keyframes lqSheetDown { to { transform: translateY(105%); } }
+
+  /* The page behind a sheet steps back, like a card under the sheet on iPhone. */
+  html.touch #root { transition: transform .5s var(--ios), border-radius .5s var(--ios); transform-origin: 50% 0; }
+  html.touch.sheet-open #root { transform: translateY(calc(env(safe-area-inset-top, 0px) + 8px)) scale(.94); border-radius: 14px; overflow: hidden; }
+
+  /* Pages: the new one replaces the old in one step (app.js keeps the old one showing until the new is ready), with
+     the lightest settle, as when switching tabs on an iPhone. */
+  html.touch .view.pending { position: absolute !important; left: 0; right: 0; top: 0; visibility: hidden; pointer-events: none; animation: none !important; }
+  html.touch .view.enter { animation: lqPageIn .26s var(--ios) both !important; }
+  @keyframes lqPageIn { from { opacity: .35; transform: translateY(6px); } }
+  /* Inside a page nothing rises in one by one (cards, figures, rows): the page arrives whole, as in iPhone's apps. */
+  html.touch .view :is(.card, .kpi, table.t tr) { animation: none !important; }
+
+  /* The tab just chosen answers with a small spring of its icon. */
+  html.touch .tabbar .tb.on svg { animation: lqTabPop .5s var(--ios); }
+  @keyframes lqTabPop { 0% { transform: scale(.82); } 55% { transform: scale(1.06); } 100% { transform: none; } }
+
+  /* Signing in: Liquid settles in from slightly larger, like the home screen after unlocking. */
+  html.touch .app.unlock { animation: lqUnlock .55s var(--ios) both; }
+  @keyframes lqUnlock { from { opacity: 0; transform: scale(1.06); } }
+
+  /* Messages drop in from the top edge, like iPhone's own banners, and go back up. */
+  html.touch .toasts { top: calc(env(safe-area-inset-top, 0px) + 8px); bottom: auto; width: min(92vw, 420px); pointer-events: none; }
+  html.touch .toasts .toast { width: 100%; text-align: center; border-radius: 18px; animation: lqToastIn .5s var(--ios) both !important; }
+  html.touch .toasts .toast::after { display: none; }
+  html.touch .toasts .toast.out { animation: lqToastOut .32s var(--ios) both !important; }
+  @keyframes lqToastIn { from { transform: translateY(calc(-100% - 30px)); } }
+  @keyframes lqToastOut { to { transform: translateY(calc(-100% - 30px)); opacity: 0; } }
+
+  /* Presses: down at once, back with the same soft stop. */
+  html.touch :is(.btn, .chip, .tile, .user-tile, .more-it, .tb, .pays button, .tabs button, .seg button, .cats button, .icon-btn, .qty button, .ppin-pad button) {
+    transition: transform .45s var(--ios), opacity .45s var(--ios), background-color .25s; }
+
+  html.touch[data-motion="off"] :is(.overlay, .overlay > .modal, .view.enter, .app.unlock, .toast, .tabbar .tb.on svg) { animation: none !important; }
+  html.touch[data-motion="off"] #root { transition: none; }
+}
