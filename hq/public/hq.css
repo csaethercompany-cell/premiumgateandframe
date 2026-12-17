@@ -229,3 +229,14 @@ button, a, .card, .mrow, .pr { touch-action: manipulation; -webkit-user-select: 
 .pad button { transition: transform .28s cubic-bezier(.2,.8,.2,1), background .28s; }
 .pad button:active { transition-duration: .05s; }
 .pins i.on { transform: scale(1.05); }
+
+/* Scanning the phone code inside the app */
+.lock .btn.primary.wide { margin-top: 18px; }
+.pastebox { margin-top: 14px; text-align: left; color: var(--muted); font-size: 14px; }
+.pastebox summary { cursor: pointer; text-align: center; padding: 8px; }
+.pastebox .field { margin: 8px 0; }
+.scanbox { position: fixed; inset: 0; z-index: 45; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px; color: #fff; text-align: center; }
+.scanbox video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.scanbox .scanframe { position: relative; width: min(68vw, 280px); aspect-ratio: 1; border: 2px solid rgba(255,255,255,.9); border-radius: 22px; box-shadow: 0 0 0 100vmax rgba(0,0,0,.45); }
+.scanbox p, .scanbox .btn { position: relative; }
+.scanbox .btn { color: #fff; border-color: rgba(255,255,255,.5); background: rgba(0,0,0,.35); }

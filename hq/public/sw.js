@@ -2,7 +2,7 @@
  * An alert arrives sealed twice: by the push service's own encryption, and inside that with the company key,
  * which only this phone holds (kept in this phone's IndexedDB by the app). Neither the relay nor Apple or
  * Google can read it. */
-const CACHE = 'lqhq-v5';
+const CACHE = 'lqhq-v6';
 const APP = 'lq-app'; // the whole of Liquid, as sent by the shop computer (tunnel.js), under /app/<version>/
 const SHELL = ['/', '/hq.js', '/hq.css', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png', '/badge-96.png', '/favicon.svg', '/tunnel.js'];
 

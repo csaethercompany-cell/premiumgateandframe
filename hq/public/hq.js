@@ -93,6 +93,8 @@
   function takeLink(url) {
     const p = parseLink(url);
     if (!p) return false;
+    // A link for another relay (a browser or the Play app): open it there.
+    if (!NATIVE) { try { const u = new URL(String(url)); if (u.origin !== location.origin) { location.href = u.href; return true; } } catch (e) { return false; } }
     if (link && link.c === p.c && link.t === p.t && link.o === p.o) return true;
     keepLink(p); location.reload(); return true;
   }
@@ -944,7 +946,12 @@
       '<ol class="steps"><li>On the shop computer, open Liquid, then <b>Settings</b>, <b>HQ</b>, <b>Show the phone code</b>.</li>' +
       (NATIVE ? '<li>Scan the code with the iPhone camera, open the link, then tap <b>Open in the app</b>. Or copy the link and paste it below.</li></ol>' +
         '<div class="field"><label>Phone link</label><input id="plink" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://..."></div><button class="btn primary wide" data-act="pasteLink">Open</button>'
-        : '<li>Scan the code with this phone\'s camera and open the link.</li>' + (inApp ? '' : '<li>Put it on the home screen (Share, Add to Home Screen on iPhone; Install app on Android).</li>') + '</ol>') +
+        : inApp
+          // The home-screen app keeps its own storage, apart from Safari, so the code is scanned here, inside the app.
+          ? '<li>Tap <b>Scan the code</b> below and point this phone at it.</li></ol>' +
+            '<button class="btn primary wide" data-act="scanLink">Scan the code</button>' +
+            '<details class="pastebox"><summary>No camera? Paste the phone link</summary><div class="field"><input id="plink" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://..."></div><button class="btn ghost wide" data-act="pasteLink">Open</button></details>'
+          : '<li>Scan the code with this phone\'s camera and open the link.</li><li>Put it on the home screen (Share, Add to Home Screen on iPhone; Install app on Android). Then open it from the home screen and scan the code once more there.</li></ol>') +
       '<p class="brandline">Powered by Liquid<br>Made by C\'saether Vision</p></div>';
   }
   // iPhone Safari with the link: offer to hand it to the App Store app (it holds the link from then on).
@@ -953,6 +960,49 @@
     const p = { ...link }; delete p.o;
     const href = 'liquidhq://open?h=' + encodeURIComponent(location.host) + '#p=' + bytesB64u(enc.encode(JSON.stringify(p)));
     return '<a class="btn ghost wide" href="' + esc(href) + '">Have the Liquid HQ app? Open in the app</a>';
+  }
+  /* Scan the phone code with the camera, inside the home-screen app (iPhone keeps that app's storage apart
+   * from Safari, so a code opened in Safari does not link the app). jsQR is loaded only here. */
+  let scan = null;
+  function loadJsqr() {
+    if (window.jsQR) return Promise.resolve();
+    return new Promise((res, rej) => { const s = document.createElement('script'); s.src = '/jsqr.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+  }
+  function stopScan() {
+    if (!scan) return; const s = scan; scan = null;
+    clearTimeout(s.t); s.stream && s.stream.getTracks().forEach(t => t.stop()); s.box.remove();
+  }
+  async function scanLink() {
+    if (scan) return;
+    const box = document.createElement('div'); box.className = 'scanbox';
+    box.innerHTML = '<video playsinline muted autoplay></video><div class="scanframe"></div><p>Point the camera at the phone code on the shop computer.</p><button class="btn ghost" data-act="stopScan">Cancel</button>';
+    document.body.appendChild(box);
+    scan = { box };
+    try {
+      const [stream] = await Promise.all([navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }), loadJsqr()]);
+      if (!scan) { stream.getTracks().forEach(t => t.stop()); return; }
+      scan.stream = stream;
+      const v = box.querySelector('video'); v.srcObject = stream; await v.play().catch(() => {});
+      const c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true });
+      const tick = () => {
+        if (!scan) return;
+        if (v.videoWidth) {
+          const k = Math.min(1, 720 / Math.max(v.videoWidth, v.videoHeight));
+          c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
+          x.drawImage(v, 0, 0, c.width, c.height);
+          const r = window.jsQR(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height, { inversionAttempts: 'dontInvert' });
+          if (r && r.data) {
+            if (parseLink(r.data)) { stopScan(); takeLink(r.data); return; }
+            toast('That code is not a Liquid HQ phone code. Use Settings, HQ, Show the phone code.', 'bad');
+          }
+        }
+        scan.t = setTimeout(tick, 160);
+      };
+      tick();
+    } catch (e) {
+      stopScan();
+      toast(e && e.name === 'NotAllowedError' ? 'Camera not allowed. Allow the camera for this app in Settings, or paste the phone link.' : 'The camera could not start. Paste the phone link instead.', 'bad');
+    }
   }
   let toastT = null;
   function toast(text, tone) {
@@ -970,6 +1020,8 @@
     if (a === 'lock') return lock();
     if (a === 'openFull') return openFull(updates().find(u => u.device === v), false);
     if (a === 'forgot') { if (confirmLike(t, 'Tap again to forget this phone\'s link. You will need to scan the phone code again.')) { localStorage.clear(); sessionStorage.clear(); idb(st => st.clear()).catch(() => {}); location.replace('/'); } return; }
+    if (a === 'scanLink') return scanLink();
+    if (a === 'stopScan') return stopScan();
     if (a === 'pasteLink') { if (!takeLink(($('#plink').value || '').trim())) toast('That is not a Liquid HQ phone link. Copy it again from the shop computer.', 'bad'); return; }
     if (a === 'nameNext') { const n = ($('#pname1').value || '').trim(); if (!n) return toast('Type a name for this phone.', 'bad'); S.me.name = n.slice(0, 40); store('lqhq-me', S.me); pinStage = 'new'; return lockScreen(); }
     if (a === 'filter') { S.feedFilter = v; render(); return; }
