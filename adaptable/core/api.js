@@ -208,9 +208,19 @@ function createApi(db, opts) {
   }
   // Linking or joining the cloud changes the whole computer, so it is only done at the computer itself.
   const COMPUTER_ONLY = ['cloudJoin', 'cloudActivate', 'cloudJoinCode', 'mpesaSave', 'mpesaClear', 'importLegacy', 'importCatalogue'];
+  // The company design (look, colours, logo, name on receipts) is set on the shop computer only, so every
+  // phone shows what the main computer chose. Each person still picks their own look (setMyPrefs).
+  const DESIGN_KEYS = ['look', 'company', 'receipt', 'invoice'];
   function callAs(st, method, args) {
     cur = st;
     if (st.phone && COMPUTER_ONLY.indexOf(method) >= 0) return { ok: false, error: 'This can only be done on the computer itself, not on a phone.' };
+    if (st.phone && method === 'updateSettings' && args && DESIGN_KEYS.some(k => args[k] !== undefined)) return { ok: false, error: 'The company design is changed on the main shop computer only. Your own look is under Design, My look.' };
+    if (st.onlyUser) {
+      // An employee's own phone: only that person signs in on it, and it cannot set Liquid up or change settings.
+      if (method === 'login' && (args || {}).userId !== st.onlyUser) return { ok: false, error: 'This phone belongs to ' + ((service.userById(st.onlyUser) || {}).name || 'someone else') + '. Only they can sign in on it.' };
+      if (method === 'setup' || method === 'updateSettings' || method === 'requestAccount') return { ok: false, error: 'This is done on the main shop computer.' };
+      if (method === 'listUsersForLogin') { const r = call1(method, args); if (r.ok) r.value = r.value.filter(u => u.id === st.onlyUser); return r; }
+    }
     return call1(method, args);
   }
   function call(method, args) { return callAs(main, method, args); }
@@ -230,10 +240,12 @@ function createApi(db, opts) {
   }
 
   /* A separate sign-in for one phone. label says where it is from (shown in the activity record). */
-  function phoneSession(label, userId) {
+  function phoneSession(label, userId, opts) {
     // userId: a phone that was signed in before this computer restarted (Liquid HQ keeps it), if still active.
-    const u = userId && service.userById(userId);
-    const st = { userId: u && u.active ? u.id : null, phone: String(label || 'phone') };
+    // opts.onlyUser: an employee's own phone, where only that person can sign in.
+    const only = opts && opts.onlyUser ? String(opts.onlyUser) : null;
+    const u = userId && (!only || userId === only) && service.userById(userId);
+    const st = { userId: u && u.active ? u.id : null, phone: String(label || 'phone'), onlyUser: only };
     return { call: (m, a) => callAs(st, m, a), userId: () => st.userId };
   }
   return { call, phoneSession, service, importer, cloud, mpesa, signedInUserId: () => main.userId, setOnChange: fn => { onChange = fn; } };

@@ -14,7 +14,11 @@
  * doing anything twice. A question more than 10 minutes old is refused, so an old one cannot be replayed.
  *
  *   phone -> relay -> here   { t: 'rpc', from, id, body: seal(aadAsk, { sid, name, ts, calls: [{ m, a }] }) }
- *   here -> relay -> phone   { t: 'rpcr', to: from, id, i, n, body: part i of n of seal(aadAnswer, { r: [result] }) } */
+ *   here -> relay -> phone   { t: 'rpcr', to: from, id, i, n, body: part i of n of seal(aadAnswer, { r: [result] }) }
+ *
+ * An employee's phone (Settings, Staff, Phone link) works the same way with three differences: it has its own key
+ * (never the company's), only that one person can sign in on it, and it never gets the copy of the data. Its
+ * questions arrive with x.staff (the relay adds it), and o.staff(id) gives its key and person. */
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -27,6 +31,9 @@ const MAX_CALLS = 40;
 
 const aadAsk = (company, device, id) => 'lq-hq1|' + company + '|rpc|' + device + '|' + id;
 const aadAnswer = (company, device, id) => 'lq-hq1|' + company + '|rpcr|' + device + '|' + id;
+const staffTail = staff => (staff ? '|staff|' + staff : '');
+// What an employee's phone may never ask for: the whole data (its copy) is for the owner's phone only.
+const STAFF_REFUSED = ['__db'];
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 
 /* Every file of the screens, with a short hash of each; version changes whenever any file does. */
@@ -50,7 +57,8 @@ function uiManifest(uiDir, appVersion, extra) {
  *      sessions: { load() -> {}, save(map) },
  *      extra() -> { path: Buffer } (more files for the phone), copy(userId, have) -> Promise (core/offline-pack.js),
  *      ops: { load() -> {}, save(map) } (actions made on the phone while this computer was off, already carried out),
- *      shopPrint(saleId, { auto, manual, copy }) -> { state }, printStatus(saleId) -> { state, reason } (receipts printed here) } */
+ *      shopPrint(saleId, { auto, manual, copy }) -> { state }, printStatus(saleId) -> { state, reason } (receipts printed here),
+ *      staff(id) -> { key: Buffer, userId, name } | null (employee phones) } */
 function createHqApp(o) {
   let manifest = null;
   const sessions = new Map();   // sid -> { s, seen, label }
@@ -79,14 +87,15 @@ function createHqApp(o) {
     Object.keys(kept).forEach(k => { if (now - kept[k].seen > IDLE_MS) delete kept[k]; });
     if (o.sessions) { try { o.sessions.save(kept); } catch (e) { /* kept in memory */ } }
   }
-  function session(sid, name) {
-    const now = Date.now();
-    let x = sessions.get(sid);
-    if (x && now - x.seen > IDLE_MS) { sessions.delete(sid); x = null; }
+  function session(sid, name, st) {
+    const now = Date.now(), k = (st ? st.id + ':' : '') + sid;
+    let x = sessions.get(k);
+    if (x && now - x.seen > IDLE_MS) { sessions.delete(k); x = null; }
     if (!x) {
-      const h = sha(sid), was = kept[h] && now - kept[h].seen <= IDLE_MS ? kept[h].u : null;
-      x = { s: o.api.phoneSession('Liquid HQ phone' + (name ? ' (' + name + ')' : ''), was), seen: now, h };
-      sessions.set(sid, x);
+      const h = sha(k), was = kept[h] && now - kept[h].seen <= IDLE_MS ? kept[h].u : null;
+      x = st ? { s: o.api.phoneSession((st.name || 'Employee') + '\'s phone', was, { onlyUser: st.userId }), seen: now, h, staff: st.id }
+        : { s: o.api.phoneSession('Liquid HQ phone' + (name ? ' (' + name + ')' : ''), was), seen: now, h };
+      sessions.set(k, x);
     }
     x.seen = now;
     return x;
@@ -98,14 +107,15 @@ function createHqApp(o) {
     if (!u) { if (had) { delete kept[x.h]; keep(); } return; }
     if (!had || had.u !== u || Date.now() - had.seen > 10 * 60 * 1000) { kept[x.h] = { u, seen: Date.now() }; keep(); }
   }
-  async function run(ask) {
-    const x = session(ask.sid, String(ask.name || '').slice(0, 40));
+  async function run(ask, st) {
+    const x = session(ask.sid, String(ask.name || '').slice(0, 40), st);
     const out = [];
     for (const c of ask.calls.slice(0, MAX_CALLS)) {
       const m = String((c && c.m) || '');
       let r;
       try {
-        if (m === '__ui') r = { ok: true, value: Object.assign({ device: o.device(), deviceName: o.deviceName() }, ui()) };
+        if (st && STAFF_REFUSED.indexOf(m) >= 0) r = { ok: false, error: 'Not on an employee\'s phone.' };
+        else if (m === '__ui') r = { ok: true, value: Object.assign({ device: o.device(), deviceName: o.deviceName() }, ui()) };
         else if (m === '__files') r = { ok: true, value: files(c.a && c.a.paths) };
         else if (m === '__ping') r = { ok: true, value: { at: Date.now(), signedIn: !!x.s.userId() } };
         // A receipt printed at the shop computer's receipt printer (core/hq-app.js o.shopPrint, main.js).
@@ -149,25 +159,34 @@ function createHqApp(o) {
     if (!/^[A-Za-z0-9_-]{8,40}$/.test(id) || typeof x.body !== 'string' || typeof x.from !== 'string') return;
     const d = done.get(id);
     if (d) { if (d.parts && d.parts.length) sendParts(x.from, id, d.parts); return; } // asked again: same answer, nothing done twice
+    // An employee's phone: its own key, known to this computer only while its link is on.
+    const st = x.staff ? (o.staff ? o.staff(String(x.staff)) : null) : null;
+    if (x.staff && !st) return;
+    const k = st ? st.key : o.key(), tail = staffTail(st && st.id);
     let ask;
-    try { ask = o.unseal(o.key(), aadAsk(o.company(), o.device(), id), x.body); } catch (e) { return; } // not from a phone with the key
+    try { ask = o.unseal(k, aadAsk(o.company(), o.device(), id) + tail, x.body); } catch (e) { return; } // not from a phone with the key
     if (!ask || typeof ask.sid !== 'string' || !/^[a-f0-9]{32}$/.test(ask.sid) || !Array.isArray(ask.calls)) return;
     if (!(Math.abs(Date.now() - (+ask.ts || 0)) <= MAX_AGE_MS)) {
-      const parts = split(o.seal(o.key(), aadAnswer(o.company(), o.device(), id), { r: ask.calls.map(() => ({ ok: false, error: 'This phone\'s clock is more than 10 minutes away from the shop computer\'s. Set the phone to set its time automatically, then try again.' })) }));
+      const parts = split(o.seal(k, aadAnswer(o.company(), o.device(), id) + tail, { r: ask.calls.map(() => ({ ok: false, error: 'This phone\'s clock is more than 10 minutes away from the shop computer\'s. Set the phone to set its time automatically, then try again.' })) }));
       return sendParts(x.from, id, parts);
     }
     done.set(id, { at: Date.now(), parts: null });
     tidy();
-    const r = await run(ask);
-    const parts = split(o.seal(o.key(), aadAnswer(o.company(), o.device(), id), { r }));
+    const r = await run(ask, st);
+    const parts = split(o.seal(k, aadAnswer(o.company(), o.device(), id) + tail, { r }));
     done.set(id, { at: Date.now(), parts });
     sendParts(x.from, id, parts);
   }
   function split(text) { const parts = []; for (let i = 0; i < text.length; i += PART) parts.push(text.slice(i, i + PART)); return parts.length ? parts : ['']; }
   /* Signed out everywhere (the phone link was renewed or HQ was left). */
   function forget() { sessions.clear(); done.clear(); kept = {}; keep(); }
+  /* One employee's phone switched off: signed out at once. */
+  function forgetStaff(id) {
+    for (const [k, x] of sessions) if (x.staff === id) { sessions.delete(k); delete kept[x.h]; }
+    keep();
+  }
   // (ops are kept: an action already carried out must never be carried out again, whatever the link.)
-  return { onRpc, forget, manifest: ui, _sessions: () => sessions };
+  return { onRpc, forget, forgetStaff, manifest: ui, _sessions: () => sessions };
 }
 
 module.exports = { createHqApp, uiManifest, aadAsk, aadAnswer };

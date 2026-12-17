@@ -141,13 +141,16 @@
     let s = null;
     try { s = await A.call('shiftStatus', { branchId: A.branchId() }); } catch (e) { chip.classList.add('hidden'); return; }
     const me = A.state.user, mine = s && s.openedById === me.id;
+    // Shifts off (a shop): no chip, unless one is still open from before and needs closing.
+    const on = !!(A.state.settings.sales && A.state.settings.sales.shiftsOn);
+    if (!on && !s) { chip.classList.add('hidden'); return; }
     chip.classList.remove('hidden');
     chip.innerHTML = A.icon('cash', 16) + (!s ? 'Start shift' : mine ? 'My shift' : A.esc(s.openedBy) + '\'s shift');
     chip.classList.toggle('on', !!mine);
     chip.classList.toggle('other', !!s && !mine);
     chip.onclick = () => !s ? openShift() : mine ? closeShift(s) : takeOver(s);
     // When every sale must belong to a shift, ask right away after signing in.
-    if (ask && A.state.settings.sales && A.state.settings.sales.requireShift && !mine && !A.$('.modal')) chip.onclick();
+    if (ask && on && A.state.settings.sales.requireShift && !mine && !A.$('.modal')) chip.onclick();
   };
 
   function openShift() {

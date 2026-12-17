@@ -75,6 +75,11 @@
   function keepLink(p) {
     const old = JSON.parse(localStorage.getItem('lqhq') || 'null');
     if (old && old.c !== p.c) ['lqhq-cache2', 'lqhq-orders', 'lqhq-alerts'].forEach(k => localStorage.removeItem(k));
+    // From the owner's link to an employee's (or back, or another employee's): nothing of the last one stays.
+    if (old && (old.c !== p.c || (old.s || '') !== (p.s || ''))) {
+      ['lqhq-cache2', 'lqhq-orders', 'lqhq-alerts', 'lqhq-copy', 'lqhq-rc', 'lqhq-q', 'lqhq-app', 'lqhq-pin', 'lqhq-me', 'lqhq-cart'].forEach(k => localStorage.removeItem(k));
+      try { indexedDB.deleteDatabase('lq-copy'); } catch (e) { /* none */ }
+    }
     localStorage.setItem('lqhq', JSON.stringify(p));
   }
   function readLink() {
@@ -880,6 +885,27 @@
       if (auto) { if (needsLock()) lock(); else render(); } else toast(e.message, 'bad');
     }
   }
+  /* An employee's own phone (made in Settings, Staff, Phone link on the shop computer): Liquid's till opens
+   * straight away, for that one person, from the computer that made the link. No HQ screens, no feed, no alerts. */
+  function staffStart() {
+    const pick = load('lqhq-app', null);
+    const q = window.lqTunnel && pick && pick.device === link.d ? window.lqTunnel.quickOpen() : Promise.resolve(null);
+    q.then(url => { if (url) location.replace(url); else openStaff(); }).catch(() => openStaff());
+  }
+  async function openStaff() {
+    if (opening) return;
+    if (!window.lqTunnel) return toast('Update this page: pull down to reload.', 'bad');
+    opening = true;
+    openingScreen('Opening Liquid', 0.03);
+    try { location.replace(await window.lqTunnel.prepare(link.d, '', openingScreen)); }
+    catch (e) {
+      opening = false;
+      const el = $('.opening'); if (el) el.remove();
+      app.innerHTML = '<div class="lock"><div class="mark big">' + esc(((link.n || 'L').trim().charAt(0) || 'L').toUpperCase()) + '</div><h1>' + esc(link.n || 'Liquid') + '</h1>' +
+        '<p class="muted">' + esc(link.w ? link.w + '\'s phone' : 'Employee phone') + '</p><div class="note">' + esc(e.message) + '</div>' +
+        '<button class="btn primary wide" data-act="staffRetry">Try again</button><button class="link faint" data-act="forgot">Forget this phone</button></div>';
+    }
+  }
   /* On opening: decide once, from the last update kept on this phone, or from the first live one. */
   let decided = wantHq || NATIVE;
   function decideStart(final) {
@@ -1019,6 +1045,7 @@
     if (a === 'back') { S.stack.pop(); render(); return; }
     if (a === 'lock') return lock();
     if (a === 'openFull') return openFull(updates().find(u => u.device === v), false);
+    if (a === 'staffRetry') { openStaff(); return; }
     if (a === 'forgot') { if (confirmLike(t, 'Tap again to forget this phone\'s link. You will need to scan the phone code again.')) { localStorage.clear(); sessionStorage.clear(); idb(st => st.clear()).catch(() => {}); location.replace('/'); } return; }
     if (a === 'scanLink') return scanLink();
     if (a === 'stopScan') return stopScan();
@@ -1135,6 +1162,7 @@
 
   if (!NATIVE && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   if (!link) { welcome(); return; }
+  if (link.s) { staffStart(); return; }
   // Opening again: Liquid as kept on this phone opens at once (it checks for a newer version by itself).
   const quick = !wantHq && !NATIVE && window.lqTunnel ? window.lqTunnel.quickOpen() : Promise.resolve(null);
   quick.then(url => { if (url) { location.replace(url); return new Promise(() => {}); } }).catch(() => {}).then(() => fromCache()).then(() => {

@@ -313,6 +313,8 @@ ipcMain.handle('hq', async (e, action, arg) => {
     if (action === 'computerCode') { api.service.auditNote(who, 'hq.computer-code-shown', null, null); return { ok: true, value: h.computerCode() }; }
     if (action === 'renewPhone') return { ok: true, value: await h.renewPhone(who) };
     if (action === 'leave') return { ok: true, value: await h.leave(who) };
+    if (action === 'staffLink') return { ok: true, value: await h.staffLink(who, { userId: x.userId, renew: !!x.renew }) };
+    if (action === 'staffOff') return { ok: true, value: await h.staffOff(who, { userId: x.userId }) };
     if (action === 'sendNow') return { ok: true, value: await h.tick(true) };
     return { ok: true, value: h.status() };
   } catch (err) { return { ok: false, error: err.userError ? err.message : 'Liquid HQ: ' + err.message }; }

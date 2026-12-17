@@ -15,6 +15,7 @@ on:
       - claude/project-thread-9ua1h3
       - claude/project-thread-t9onmd
       - claude/project-thread-rsj044
+      - claude/project-thread-anvllx
     paths:
       - 'hq/**'
       - '.github/workflows/liquid-hq.yml'

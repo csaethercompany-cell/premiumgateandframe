@@ -37,7 +37,7 @@ const DEFAULT_SETTINGS = {
   receipt: { width: 80, header: '', footer: 'Thank you for your business', showCashier: true, showVatSummary: true, printer: '',
     fontSize: 'normal', logo: { show: true, size: 'M', image: '', style: 'bw' }, details: { tagline: false, address: true, phone: true, email: false, kraPin: true },
     socialsTitle: 'Follow us', socials: [], qrs: [], etr: { cuSerial: '', note: '' }, order: [], hidden: [] },
-  sales: { allowNegativeStock: false, requireShift: false },
+  sales: { allowNegativeStock: false, requireShift: false, useShifts: null },
   /* Loyalty points: a saved customer earns 1 point for every spendPerCents paid and can spend points at the till,
    * each worth pointCents, once they have at least minPoints. Off until the owner switches it on. */
   loyalty: { on: false, spendPerCents: 10000, pointCents: 100, minPoints: 100 },
@@ -227,12 +227,15 @@ function createService(db, opts) {
   function saveSettingsObj(s) {
     Object.keys(s).forEach(k => db.run('INSERT INTO settings(key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', [k, JSON.stringify(s[k])]));
   }
+  /* Shifts are for bars, clubs and restaurants, where the drawer changes hands. A shop does not need them:
+   * every sale already says who sold it. useShifts null follows the business type; true or false is the admin's choice. */
+  function shiftsOn(s) { s = s || getSettings(); const u = s.sales && s.sales.useShifts; return u === true || u === false ? u : (s.businessType === 'bar' || s.businessType === 'restaurant'); }
   function isSetUp() { return !!db.get("SELECT 1 AS x FROM users WHERE role='owner' AND active=1"); }
 
   function publicSettings() {
     const s = getSettings();
     return { company: s.company, look: s.look, businessType: s.businessType, features: s.features, tax: s.tax,
-      receipt: s.receipt, invoice: s.invoice, sales: s.sales, loyalty: s.loyalty, expenses: s.expenses, website: s.website, currency: s.currency, setUp: isSetUp(), businessTypes: BUSINESS_TYPES,
+      receipt: s.receipt, invoice: s.invoice, sales: Object.assign({}, s.sales, { shiftsOn: shiftsOn(s) }), loyalty: s.loyalty, expenses: s.expenses, website: s.website, currency: s.currency, setUp: isSetUp(), businessTypes: BUSINESS_TYPES,
       licence: isSetUp() ? licenceStatus() : null };
   }
 
@@ -243,6 +246,11 @@ function createService(db, opts) {
       const p = {};
       allowed.forEach(k => { if (patch && patch[k] !== undefined) p[k] = patch[k]; });
       if (p.businessType && !BUSINESS_TYPES[p.businessType]) fail('Unknown business type.');
+      if (p.sales) {
+        const x = Object.assign({}, p.sales); delete x.shiftsOn; // worked out from the business type, never stored
+        if (x.useShifts !== undefined && x.useShifts !== null) x.useShifts = !!x.useShifts;
+        p.sales = x;
+      }
       if (p.loyalty) {
         const cur = getSettings().loyalty, x = p.loyalty;
         const per = x.spendPer !== undefined ? M.toCents(x.spendPer) : cur.spendPerCents;
@@ -1358,7 +1366,7 @@ function createService(db, opts) {
     const METHODS = ['cash', 'mpesa', 'card', 'bank', 'credit'];
     const cust = input.customerId ? customerRow(input.customerId) : null;
     if (cust && !cust.active) fail(cust.name + ' is switched off.');
-    if (getSettings().sales.requireShift && !remote) {
+    if (getSettings().sales.requireShift && shiftsOn() && !remote) {
       // Every sale belongs to the person whose shift is open, so each person's takings are clear.
       const sh = currentShift(branch.id);
       if (!sh) fail('Start your shift first: press Start shift at the top.');

@@ -5,6 +5,9 @@
  * Two tokens per company, kept here only as SHA-256 hashes:
  *   computer token: send this computer's update and activity, read and clear messages addressed to it
  *   phone token:    read every update and the activity feed, leave a message (an order) for one computer
+ * and one staff token per employee phone (made by a computer, kept as a hash too): that phone can only ask the
+ * computer that made it questions over the live socket (it runs Liquid's till as that one person). It never
+ * gets an update, the activity feed, the price list or alerts, and it has its own key, not the company's.
  * A company can only be registered with the relay's setup key (secret HQ_SETUP_KEY).
  *
  * Live: computers and phones keep one WebSocket open to their company. A sale on a till reaches every open
@@ -20,6 +23,7 @@ import { encryptPush, newVapid, vapidHeader } from './push.js';
 
 const HEX32 = /^[a-f0-9]{32}$/, HEX64 = /^[a-f0-9]{64}$/, DEVICE = /^[a-f0-9]{16,32}$/, SUBID = /^[a-f0-9]{24}$/;
 const MAX_SNAP = 1500000, MAX_WS = 1000000, MAX_MSG = 20000, MAX_DEVICES = 50, MAX_INBOX = 500, INBOX_DAYS = 30;
+const MAX_STAFF = 200;
 const MAX_FEED = 3000, FEED_DAYS = 8, MAX_SUBS = 40, MAX_SOCKETS = 200, MAX_PUSH = 3000;
 // Push services the relay will post to. Nothing else, so a phone token cannot make the relay call other sites.
 const PUSH_HOSTS = /^(fcm\.googleapis\.com|android\.googleapis\.com|web\.push\.apple\.com|[a-z0-9-]+\.push\.apple\.com|updates\.push\.services\.mozilla\.com|[a-z0-9.-]+\.notify\.windows\.com)$/;
@@ -130,6 +134,10 @@ export class Company extends DurableObject {
     if (sameHex(hash, this.meta('phone') || '')) return 'phone';
     return null;
   }
+  /* Employee phones: { staffId: { h: token hash, d: the computer that made it } }. */
+  staffMap() { try { return JSON.parse(this.meta('staff') || '{}') || {}; } catch (e) { return {}; } }
+  staffOf(hash) { const m = this.staffMap(); for (const id of Object.keys(m)) if (sameHex(hash, m[id].h)) return { id, device: m[id].d }; return null; }
+  dropStaffSockets(id) { this.ctx.getWebSockets('phone').forEach(ws => { const a = ws.deserializeAttachment() || {}; if (a.staff === id) { this.send(ws, { t: 'error', code: 401, error: 'This phone was switched off.' }); try { ws.close(4001, 'Switched off'); } catch (e) { /* closed */ } } }); }
 
   /* ---------- sockets ---------- */
   sockets(role) { return this.ctx.getWebSockets(role).filter(ws => { const a = ws.deserializeAttachment(); return a && a.ok; }); }
@@ -226,18 +234,22 @@ export class Company extends DurableObject {
     const now = Date.now();
     if (!a.ok) {
       if (!x || x.t !== 'hi' || typeof x.token !== 'string' || x.token.length > 100) { ws.close(4001, 'Not signed in'); return; }
-      const role = this.role(await sha256(x.token));
+      const th = await sha256(x.token);
+      let role = this.role(th);
       const want = a.tag === 'computer' ? 'computer' : 'phone'; // the tag chosen when the socket opened
-      if (role !== want || (role === 'computer' && !DEVICE.test(x.device || ''))) { this.send(ws, { t: 'error', code: 401, error: 'Not signed in.' }); ws.close(4001, 'Not signed in'); return; }
+      const staff = !role && want === 'phone' ? this.staffOf(th) : null;
+      if (staff) role = 'staff';
+      if ((role !== want && role !== 'staff') || (role === 'computer' && !DEVICE.test(x.device || ''))) { this.send(ws, { t: 'error', code: 401, error: 'Not signed in.' }); ws.close(4001, 'Not signed in'); return; }
       // Each phone socket gets its own id, so a computer's answer to it goes to that phone only.
-      const cid = role === 'phone' ? hex(crypto.getRandomValues(new Uint8Array(12))) : null;
-      ws.serializeAttachment({ ok: true, role, device: role === 'computer' ? x.device : null, tag: a.tag, cid, lite: role === 'phone' && x.lite === true });
+      const cid = role !== 'computer' ? hex(crypto.getRandomValues(new Uint8Array(12))) : null;
+      // An employee phone is always lite: it only hears which computers are online.
+      ws.serializeAttachment({ ok: true, role, device: role === 'computer' ? x.device : staff ? staff.device : null, staff: staff ? staff.id : null, tag: a.tag, cid, lite: role === 'staff' || (role === 'phone' && x.lite === true) });
       if (role === 'computer') {
         this.send(ws, { t: 'hi', now, subs: this.subsForComputers() });
         const msgs = this.sql.exec('SELECT id, at, body FROM inbox WHERE device=? ORDER BY id LIMIT 100', x.device).toArray();
         if (msgs.length) this.send(ws, { t: 'msgs', messages: msgs });
         this.toPhones({ t: 'online', devices: this.online() });
-      } else if (x.lite === true) {
+      } else if (role === 'staff' || x.lite === true) {
         this.send(ws, { t: 'hi', now, online: this.online(), lite: true });
       } else {
         const since = Math.max(0, parseInt(x.since, 10) || 0);
@@ -256,6 +268,13 @@ export class Company extends DurableObject {
       else if (x.t === 'ack' && Number.isInteger(x.id)) this.sql.exec('DELETE FROM inbox WHERE device=? AND id=?', a.device, x.id);
       // An answer for one phone running the whole of Liquid: handed on as it is, never kept.
       else if (x.t === 'rpcr' && typeof x.to === 'string' && typeof x.body === 'string') this.toPhone(x.to, raw);
+      return;
+    }
+    // An employee phone: questions for the one computer that made its link, nothing else.
+    if (a.role === 'staff') {
+      if (x.t === 'rpc' && typeof x.id === 'string' && x.id.length <= 40 && typeof x.body === 'string') {
+        if (!this.staffMap()[a.staff] || !this.toComputer(a.device, { t: 'rpc', from: a.cid, staff: a.staff, id: x.id, body: x.body })) this.send(ws, { t: 'rpcr', id: x.id, error: 'offline' });
+      }
       return;
     }
     // A phone
@@ -372,6 +391,20 @@ export class Company extends DurableObject {
       this.sockets('phone').forEach(ws => { this.send(ws, { t: 'error', code: 401, error: 'Not signed in.' }); try { ws.close(4001, 'Replaced'); } catch (e) { /* closed */ } });
       this.sql.exec('DELETE FROM subs');
       this.sockets('computer').forEach(ws => this.send(ws, { t: 'subs', subs: [] }));
+      return json(200, { ok: true });
+    }
+    // An employee phone's link, made or switched off by the computer it will talk to.
+    if ((m = /^\/staff\/([a-f0-9]{16})$/.exec(p)) && (req.method === 'PUT' || req.method === 'DELETE')) {
+      if (who !== 'computer') return json(403, { error: 'Not allowed.' });
+      const map = this.staffMap();
+      if (req.method === 'PUT') {
+        let x; try { x = JSON.parse((await bodyText(req, 500)) || '{}'); } catch (e) { return json(400, { error: 'Bad request.' }); }
+        if (!HEX64.test(x.hash || '') || !DEVICE.test(x.device || '')) return json(400, { error: 'Bad request.' });
+        if (!map[m[1]] && Object.keys(map).length >= MAX_STAFF) return json(409, { error: 'Too many employee phones. Switch off phones that are no longer used.' });
+        if (map[m[1]]) this.dropStaffSockets(m[1]);
+        map[m[1]] = { h: x.hash, d: x.device };
+      } else { delete map[m[1]]; this.dropStaffSockets(m[1]); }
+      this.setMeta('staff', JSON.stringify(map));
       return json(200, { ok: true });
     }
     // A computer leaving HQ removes its own update.

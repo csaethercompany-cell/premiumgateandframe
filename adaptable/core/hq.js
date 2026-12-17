@@ -166,6 +166,7 @@ function createHq(service, opts) {
     extra: o.db ? extraFiles(o.appVersion) : null,
     shopPrint: o.shopPrint || null, printStatus: o.printStatus || null,
     copy: o.db ? createCopier(o.db, o.api.service, o.appVersion).copy : null,
+    staff: id => { const e = conf && conf.staff && conf.staff[id]; const u = e && service.userById(e.u); return e && u && u.active ? { id, key: unb64u(e.k), userId: u.id, name: u.name } : null; },
     ops: { load: () => (conf && conf.appOps) || {}, save: m => { if (conf) { conf.appOps = m; save(); } } } }) : null;
 
   function save() { o.store.save(conf); }
@@ -190,7 +191,7 @@ function createHq(service, opts) {
   function status() {
     if (!conf) return { linked: false };
     return { linked: true, relay: conf.relay, device: conf.device, deviceName: conf.deviceName, since: conf.since, linkedBy: (service.userById(conf.userId) || {}).name || '',
-      lastSentAt: st.lastSentAt, lastError: st.lastError, lastCheckAt: st.lastCheckAt, live, phonesWithAlerts: subs.length };
+      lastSentAt: st.lastSentAt, lastError: st.lastError, lastCheckAt: st.lastCheckAt, live, phonesWithAlerts: subs.length, staff: staffList() };
   }
 
   /* Start a new HQ for this business (the first computer). */
@@ -258,12 +259,50 @@ function createHq(service, opts) {
     service.auditNote(user, 'hq.phone-renew', null, null);
     return phoneLink();
   }
+  /* ---------- employees' phones ----------
+   * Each employee gets their own phone link (Settings, Staff, Phone link): its own key and token, made here and
+   * known to the relay only as a hash. That phone opens Liquid's till straight away, talks to this computer
+   * only, and only that person can sign in on it. It never sees HQ's live view, the activity feed, alerts or the
+   * copy of the data. Switching it off (or the person being switched off) shuts it out at once. */
+  function staffEntry(userId) { const m = (conf && conf.staff) || {}; const id = Object.keys(m).find(k => m[k].u === userId); return id ? { id, e: m[id] } : null; }
+  function staffUrl(id, e) {
+    const u = service.userById(e.u) || {};
+    let co = ''; try { co = service.publicSettings().company.name || ''; } catch (er) { co = ''; }
+    return conf.relay + '/#p=' + b64u(Buffer.from(JSON.stringify({ c: conf.company, k: e.k, t: e.t, s: id, d: conf.device, n: String(co).slice(0, 60), w: String(u.name || '').slice(0, 60) })));
+  }
+  async function staffLink(actor, input) {
+    if (!conf) throw userError('Start Liquid HQ first: Settings, HQ. Employee phones connect to this computer through it.');
+    const u = service.userById(String((input && input.userId) || ''));
+    if (!u || !u.active) throw userError('Choose a person who can sign in.');
+    if (u.role === 'owner' && actor.role !== 'owner') throw userError('Only the owner can make a phone link for an owner.');
+    let have = staffEntry(u.id);
+    if (have && !(input && input.renew)) return { url: staffUrl(have.id, have.e), name: u.name, at: have.e.at };
+    const id = crypto.randomBytes(8).toString('hex'), e = { u: u.id, k: b64u(crypto.randomBytes(32)), t: token(), at: new Date().toISOString(), by: actor.id };
+    await call('PUT', '/api/c/' + conf.company + '/staff/' + id, conf.computerToken, JSON.stringify({ hash: sha256(e.t), device: conf.device }));
+    if (have) { try { await call('DELETE', '/api/c/' + conf.company + '/staff/' + have.id, conf.computerToken); } catch (er) { /* replaced below anyway */ } if (app) app.forgetStaff(have.id); delete conf.staff[have.id]; }
+    conf.staff = conf.staff || {}; conf.staff[id] = e; save();
+    service.auditNote(actor, have ? 'staff.phone-renew' : 'staff.phone-link', u.id, { name: u.name });
+    return { url: staffUrl(id, e), name: u.name, at: e.at };
+  }
+  async function staffOff(actor, input) {
+    const have = conf && staffEntry(String((input && input.userId) || ''));
+    if (!have) return staffList();
+    await call('DELETE', '/api/c/' + conf.company + '/staff/' + have.id, conf.computerToken);
+    if (app) app.forgetStaff(have.id);
+    delete conf.staff[have.id]; save();
+    service.auditNote(actor, 'staff.phone-off', have.e.u, { name: (service.userById(have.e.u) || {}).name });
+    return staffList();
+  }
+  function staffList() { const m = (conf && conf.staff) || {}; return Object.keys(m).map(id => ({ userId: m[id].u, at: m[id].at })); }
+
   async function leave(user) {
     if (!conf) return status();
     try { await call('DELETE', '/api/c/' + conf.company + '/snap/' + conf.device, conf.computerToken); } catch (e) { /* offline: the relay keeps the last update */ }
     service.auditNote(user, 'hq.leave', null, { device: conf.device });
     disconnect();
     if (app) app.forget();
+    // Employee phones talked to this computer only: their links end with it.
+    for (const id of Object.keys((conf && conf.staff) || {})) { try { await call('DELETE', '/api/c/' + conf.company + '/staff/' + id, conf.computerToken); } catch (e) { /* offline: they cannot reach anything here anyway */ } }
     conf = null; save(); lastHash = null; lastMark = null; subs = [];
     return status();
   }
@@ -563,7 +602,7 @@ function createHq(service, opts) {
     if (conf) { tick().catch(() => {}); connect(); }
   }
   function stopLoop() { stopped = true; if (timer) clearInterval(timer); timer = null; if (soonT) timers.clear(soonT); soonT = null; disconnect(); }
-  return { status, create, join, computerCode, phoneLink, renewPhone, leave, tick, poke, startLoop, stopLoop, _subs: () => subs };
+  return { status, create, join, computerCode, phoneLink, renewPhone, leave, staffLink, staffOff, staffList, tick, poke, startLoop, stopLoop, _subs: () => subs };
 }
 
 module.exports = { createHq, seal, unseal, aadSnap, aadMsg, aadCat, aadFeed, aadAlert, aadPrefs, cleanRelay, buildUpdate, b64u, unb64u, sha256 };

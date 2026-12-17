@@ -53,8 +53,11 @@
     const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12), additionalData: enc.encode(aad) }, await getKey(), b.slice(12));
     return JSON.parse(dec.decode(plain));
   }
-  const aadAsk = (device, id) => 'lq-hq1|' + link.c + '|rpc|' + device + '|' + id;
-  const aadAnswer = (device, id) => 'lq-hq1|' + link.c + '|rpcr|' + device + '|' + id;
+  // An employee's own phone (link.s): its own key, and every question says which employee phone it is.
+  const tail = () => (link.s ? '|staff|' + link.s : '');
+  const aadAsk = (device, id) => 'lq-hq1|' + link.c + '|rpc|' + device + '|' + id + tail();
+  const aadAnswer = (device, id) => 'lq-hq1|' + link.c + '|rpcr|' + device + '|' + id + tail();
+  const isStaff = () => !!(getLink() && link.s);
 
   /* ---------- the connection ---------- */
   const T = { device: null, deviceName: '', online: null, open: false, tries: 0, listeners: [] };
@@ -99,7 +102,12 @@
       waiting.forEach((w, id) => send(id, w));
     } else if (x.t === 'online') { T.online = new Set(x.devices || []); emit(); }
     else if (x.t === 'rpcr') onAnswer(x);
-    else if (x.t === 'error' && x.code === 401) { T.replaced = true; emit(); fail(null, 'This phone\'s HQ link was replaced on the computer. Scan the new phone link: Liquid on the computer, Settings, HQ.'); }
+    else if (x.t === 'error' && x.code === 401 && isStaff() && inApp) {
+      // An employee's phone that was switched off on the shop computer: back to the start page, which says so plainly.
+      ['lqhq-app', 'lqhq-rc'].forEach(k => localStorage.removeItem(k));
+      location.replace('/');
+    }
+    else if (x.t === 'error' && x.code === 401) { T.replaced = true; emit(); fail(null, isStaff() ? 'This phone was switched off on the shop computer. Ask your admin for a new code: Settings, Staff, Phone link.' : 'This phone\'s HQ link was replaced on the computer. Scan the new phone link: Liquid on the computer, Settings, HQ.'); }
   }
   function send(id, w) {
     if (!ws || !T.open) return;
@@ -281,7 +289,7 @@
   }
   const modeFns = [];
   const copyMeta = () => { const c = load('lqhq-copy', null); return c && c.c === (getLink() || {}).c ? c : null; };
-  const hasCopy = () => !!copyMeta();
+  const hasCopy = () => !isStaff() && !!copyMeta(); // an employee's phone never keeps or uses a copy of the data
   function computerAway() { return (T.open && !isOnline()) || (!T.open && (T.tries >= 2 || navigator.onLine === false)); }
   function settle(ms) {
     return new Promise(res => {
@@ -386,7 +394,7 @@
   /* The copy: asked for while the computer is on and someone is signed in here, kept only when it changed. */
   let copying = false, copyT = null;
   async function refreshCopy() {
-    if (!inApp || copying || mode !== 'remote' || !T.open || !isOnline() || !rcUser || document.visibilityState === 'hidden') return;
+    if (!inApp || isStaff() || copying || mode !== 'remote' || !T.open || !isOnline() || !rcUser || document.visibilityState === 'hidden') return;
     copying = true;
     try {
       const meta = copyMeta();
@@ -542,7 +550,7 @@
     const q = load('lqhq-q', []).length, meta = copyMeta();
     const when = meta ? new Date(meta.at).toLocaleString([], Date.now() - Date.parse(meta.at) < 20 * 3600000 ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
     const waitingQ = q ? ' · ' + q + ' to send' : '';
-    const bad = T.replaced ? 'This phone\'s HQ link was replaced. Scan the new one.'
+    const bad = T.replaced ? (isStaff() ? 'This phone was switched off. Ask your admin for a new code.' : 'This phone\'s HQ link was replaced. Scan the new one.')
       : mode === 'local' ? 'Computer off · copy from ' + when + waitingQ
       : (!T.open && T.tries > 1) ? 'Reconnecting to the shop computer'
       : (T.open && !isOnline()) ? (T.deviceName || 'The shop computer') + ' is offline. Changes wait until it is back.'
@@ -580,6 +588,8 @@
     onChange: fn => { T.listeners.push(fn); },
     /* Back to Liquid HQ's own screens: every shop live, alerts, this phone. */
     toHq: () => { location.href = '/?hq=1'; },
+    /* An employee's own phone: the till only, no HQ screens. */
+    get staff() { return isStaff(); },
     /* Opened again within 3 minutes (the phone only reloaded the page): stay signed in. */
     recent: () => Date.now() - (+localStorage.getItem('lqhq-app-seen') || 0) < 3 * 60 * 1000,
     touch,

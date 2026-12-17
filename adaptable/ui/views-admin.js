@@ -143,12 +143,48 @@
       (u.prefs && u.prefs.mode && !locked ? '<button class="btn ghost small" data-my="">Use the company look</button>' : '') +
       '<div class="g-pref" style="max-width:760px;margin-top:8px;border-top:1px solid var(--line)"><div><b>Animations</b><div class="small muted">The moving water, sheens and sliding highlights. Off freezes everything; colours stay.</div></div>' +
       '<div class="seg" id="myMot"><button data-v="1" class="' + (eff.motion ? 'on' : '') + '">On</button><button data-v="0" class="' + (eff.motion ? '' : 'on') + '">Off</button></div></div></div>' +
-      (admin ? '<div id="coDesign"></div>' : '<p class="small muted">Company colours and the logo are set by your owner or admin, here on this same screen.</p>');
+      (admin && !window.lqTunnel ? '<div id="coDesign"></div>' : admin ? '<p class="small muted">The company design (colours, logo, the look for everyone) is changed on the main shop computer, so every phone matches it.</p>' : '<p class="small muted">Company colours and the logo are set by your owner or admin on the main shop computer.</p>');
     A.$$('[data-prev]', el).forEach(p => { p.innerHTML = A.miniLogo(p.dataset.prev); });
     A.$$('[data-my]').forEach(b => b.onclick = () => A.savePrefs({ mode: b.dataset.my || null }));
     A.$$('#myMot button').forEach(b => b.onclick = () => A.savePrefs({ motion: b.dataset.v === '1' }));
-    if (admin) SET.look(A.$('#coDesign'), s);
+    if (admin && A.$('#coDesign')) SET.look(A.$('#coDesign'), s);
   };
+  /* An employee's own phone: a code to scan once. That phone opens Liquid's till as this one person, talks to
+   * this computer only, and never shows the live view of every shop, reports they may not see, or the data copy. */
+  async function staffPhone(u, hqOn, has) {
+    if (!u) return;
+    if (!hqOn) {
+      if (await A.confirm('Start Liquid HQ first', 'Employee phones reach this computer through Liquid HQ, from anywhere. Start it once in Settings, HQ, then come back here.', 'Open HQ')) { setTab = 'hq'; A.go('settings'); }
+      return;
+    }
+    const x = await window.adaptable.hq('staffLink', { userId: u.id });
+    if (!x.ok) { A.toast(x.error, 'err'); return; }
+    const show = v => {
+      const qr = window.Receipt ? window.Receipt.qrSvg(v.url, 52) : '';
+      const m = A.modal('<div class="mh"><h2>' + A.esc(u.name) + '\'s phone</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+        '<div class="row" style="align-items:flex-start;gap:22px"><div class="ph-qr">' + qr + '</div><div style="flex:1;min-width:240px">' +
+        '<ol class="ph-steps"><li>On ' + A.esc(u.name) + '\'s phone, open the <b>Camera</b> and point it at this code. Tap the link.</li>' +
+        '<li>Put it on the home screen: <b>Share</b>, <b>Add to Home Screen</b> on iPhone; <b>Install app</b> on Android. Open it from there and scan once more if it asks.</li>' +
+        '<li>' + A.esc(u.name) + ' signs in with their own PIN and sells. Only they can sign in on that phone.</li></ol>' +
+        '<p class="small muted">Their phone gets what their role allows (' + A.esc(u.role) + '): selling, quotations and their own look. It never gets the live view of every shop, alerts or the copy of your data. Every sale shows their name, here and on your phone. It talks to this computer, so keep it on and online while they sell.</p></div></div>' +
+        '<div class="row end" style="margin-top:14px;gap:8px;flex-wrap:wrap"><button class="btn ghost" data-renew>New code (old one stops)</button><button class="btn danger" data-off>Switch this phone off</button><button class="btn primary" data-close>Done</button></div>', { wide: true });
+      A.$$('[data-close]', m).forEach(b => b.onclick = () => { A.closeModal(); A.go('settings'); });
+      m.querySelector('[data-off]').onclick = async () => {
+        if (!(await A.confirm('Switch off ' + u.name + '\'s phone?', 'It is signed out at once and cannot sell any more. You can make a new code any time.', 'Switch off'))) return;
+        const r = await window.adaptable.hq('staffOff', { userId: u.id });
+        if (!r.ok) { A.toast(r.error, 'err'); return; }
+        A.closeModal(); A.toast(u.name + '\'s phone is switched off.', 'ok'); A.go('settings');
+      };
+      m.querySelector('[data-renew]').onclick = async () => {
+        if (!(await A.confirm('Make a new code?', 'The phone that has the old code is signed out at once. ' + u.name + ' scans the new one.', 'New code'))) return;
+        const r = await window.adaptable.hq('staffLink', { userId: u.id, renew: true });
+        if (!r.ok) { A.toast(r.error, 'err'); return; }
+        A.closeModal(); show(r.value);
+      };
+    };
+    show(x.value);
+    if (!has) A.toast(u.name + '\'s phone link is ready. Scan it with their phone.', 'ok');
+  }
   async function saveSettings(patch, msg) {
     const r = await A.try('updateSettings', patch);
     if (r) { A.state.settings = r; A.applyLook(r.look); A.toast(msg || 'Saved.', 'ok'); }
@@ -512,6 +548,14 @@
     async users(el) {
       const users = await A.call('staffOverview');
       const me = A.state.user, sales = A.state.settings.sales || {};
+      // Employee phones are made here on the shop computer only (they connect to this computer through Liquid HQ).
+      const hqx = window.adaptable && window.adaptable.hq ? await window.adaptable.hq('status') : null;
+      const hqOn = !!(hqx && hqx.ok && hqx.value.linked), phones = hqOn ? hqx.value.staff || [] : [];
+      const phoneOf = id => phones.find(p => p.userId === id);
+      // The owner's own phone is the Liquid HQ phone (Settings, HQ); employee phones are for everyone else.
+      const phoneCell = u => !hqx || u.pending || !u.active || u.role === 'owner' ? '' : phoneOf(u.id)
+        ? '<span class="pill ok" data-tip="This person sells from their own phone. Only they can sign in on it.">Phone on</span> <button class="btn small ghost" data-phone="' + u.id + '">Show</button>'
+        : '<button class="btn small" data-phone="' + u.id + '">Phone link</button>';
       // What each role can do. Kept in step with the checks in core/service.js.
       const CAN = [
         ['Sell, hold sales, add customers, take customer payments', 1, 1, 1, 1],
@@ -529,17 +573,25 @@
       ];
       const yes = '<span class="good">' + A.icon('check', 18) + '</span>', no = '<span class="muted">-</span>';
       el.innerHTML = '<div class="row" style="margin-bottom:12px"><p class="muted grow" style="margin:0">Everyone who can sign in, what they did this month and what their role lets them do.</p><button class="btn primary" id="u-add">' + A.icon('plus') + ' Add staff</button></div>' +
-        '<div class="card" style="padding:6px 8px"><table class="t"><tr><th>Name</th><th>Role</th><th class="num">Sales this month</th><th class="num">Shifts</th><th>Last signed in</th><th>Status</th><th></th></tr>' +
+        '<div class="card" style="padding:6px 8px"><table class="t"><tr><th>Name</th><th>Role</th><th class="num">Sales this month</th><th class="num">Shifts</th><th>Last signed in</th><th>Status</th>' + (hqx ? '<th>Own phone</th>' : '') + '<th></th></tr>' +
         users.map(u => '<tr><td><span class="avatar" style="margin-right:8px">' + A.esc(A.initials(u.name)) + '</span>' + A.esc(u.name) + (u.email ? '<div class="small muted">' + A.esc(u.email) + '</div>' : '') + '</td><td style="text-transform:capitalize">' + A.esc(u.role) + '</td>' +
           '<td class="num">' + A.money(u.salesMonthCents) + '<div class="small muted">' + u.salesMonth + ' sale' + (u.salesMonth === 1 ? '' : 's') + '</div></td><td class="num">' + u.shiftsMonth + '</td>' +
           '<td class="small">' + (u.lastLogin ? A.time(u.lastLogin) : '<span class="muted">Never</span>') + '</td>' +
           '<td>' + (u.pending ? '<span class="pill low">Waiting</span>' : !u.active ? '<span class="pill">Off</span>' : u.openShift ? '<span class="pill ok">On shift</span>' : '<span class="pill ok">Active</span>') + '</td>' +
+          (hqx ? '<td style="white-space:nowrap">' + phoneCell(u) + '</td>' : '') +
           '<td class="right">' + ((u.role !== 'owner' || me.role === 'owner') ? '<button class="btn small" data-edit="' + u.id + '">Edit</button>' : '') + '</td></tr>').join('') + '</table></div>' +
-        '<div class="card" style="margin-top:14px"><h3>Shifts</h3><label class="switch"><input type="checkbox" id="u-shift"' + (sales.requireShift ? ' checked' : '') + '><i></i> Each person starts their own shift before selling</label>' +
-        '<p class="small muted" style="margin:6px 0 0">When on, every sale is recorded under the person whose shift is open. When someone new comes in, they take over: you count the drawer together, the old shift closes with a Z report and the new one starts with that cash.</p></div>' +
+        '<div class="card" style="margin-top:14px"><h3>Shifts</h3><label class="switch"><input type="checkbox" id="u-use"' + (sales.shiftsOn ? ' checked' : '') + '><i></i> Use shifts (for bars, clubs and restaurants)</label>' +
+        '<p class="small muted" style="margin:6px 0 0">A shop does not need shifts: every sale already shows who sold it, when and how it was paid, in each person\'s own account. Shifts are for places where one cash drawer changes hands during the day and is counted at each change.</p>' +
+        (sales.shiftsOn ? '<label class="switch" style="margin-top:10px"><input type="checkbox" id="u-shift"' + (sales.requireShift ? ' checked' : '') + '><i></i> Each person starts their own shift before selling</label>' +
+        '<p class="small muted" style="margin:6px 0 0">When on, every sale is recorded under the person whose shift is open. When someone new comes in, they take over: you count the drawer together, the old shift closes with a Z report and the new one starts with that cash.</p>' : '') + '</div>' +
         '<div class="card" style="margin-top:14px;padding:6px 8px"><h3 style="margin:10px 8px">What each role can do</h3><table class="t perm"><tr><th></th><th class="c">Cashier</th><th class="c">Accountant</th><th class="c">Admin</th><th class="c">Owner</th></tr>' +
         CAN.map(r => '<tr><td>' + r[0] + '</td>' + r.slice(1).map(v => '<td class="c">' + (v ? yes : no) + '</td>').join('') + '</tr>').join('') + '</table></div>';
-      A.$('#u-shift').onchange = async e => {
+      A.$('#u-use').onchange = async e => {
+        const r = await A.try('updateSettings', { sales: { useShifts: e.target.checked } });
+        if (r) { A.state.settings = r; A.toast(e.target.checked ? 'Shifts are on.' : 'Shifts are off. Staff just sign in and sell.', 'ok'); if (A.shiftChip) A.shiftChip(); A.go('settings'); }
+        else e.target.checked = !e.target.checked;
+      };
+      if (A.$('#u-shift')) A.$('#u-shift').onchange = async e => {
         const r = await A.try('updateSettings', { sales: { requireShift: e.target.checked } });
         if (r) { A.state.settings = r; A.toast(e.target.checked ? 'Staff now start a shift before selling.' : 'Selling no longer needs a shift.', 'ok'); }
         else e.target.checked = !e.target.checked;
@@ -561,6 +613,7 @@
         };
       };
       A.$('#u-add').onclick = () => form(null);
+      A.$$('[data-phone]').forEach(b => b.onclick = () => staffPhone(users.find(u => u.id === b.dataset.phone), hqOn, !!phoneOf(b.dataset.phone)));
       A.$$('[data-edit]').forEach(b => b.onclick = () => form(users.find(u => u.id === b.dataset.edit)));
     },
     branches(el) {

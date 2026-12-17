@@ -61,7 +61,7 @@
 
   /* ---------- sign-in ---------- */
   async function showLogin() {
-    const s = A.state.settings, tun = window.lqTunnel;
+    const s = A.state.settings, tun = window.lqTunnel, staffPhone = !!(tun && tun.staff);
     let users;
     // On a phone through HQ the names show at once (kept on the phone); a new person appears as soon as the shop answers.
     if (tun) {
@@ -80,10 +80,10 @@
       '<div class="who enter" style="animation-delay:120ms"><p class="eyebrow">Welcome</p><h2>Who is signing in?</h2><p class="muted" style="margin:0">Tap your name, then type your PIN.</p>' +
       '<div class="users">' + users.map((u, i) => '<button class="user-tile pop" style="animation-delay:' + (i * 50) + 'ms" data-user="' + u.id + '"><div class="avatar">' + A.esc(A.initials(u.name)) + '</div>' +
         '<div class="nm">' + A.esc(u.name) + '</div><div class="rl">' + A.esc(u.role) + '</div></button>').join('') + '</div>' +
-      '<p style="margin:0"><button class="btn ghost" id="newAcct">' + A.icon('user', 18) + ' New here? Create my account</button></p>' +
+      (staffPhone ? '' : '<p style="margin:0"><button class="btn ghost" id="newAcct">' + A.icon('user', 18) + ' New here? Create my account</button></p>') +
       '<div class="powered-by">' + A.liquid(22) + ' Powered by <b>Liquid</b></div></div></div></div>';
     if (A.motion) setTimeout(() => A.motion.pour(), 350);
-    A.$('#newAcct').onclick = createAccount;
+    if (A.$('#newAcct')) A.$('#newAcct').onclick = createAccount;
     A.$$('[data-user]').forEach(b => b.onclick = async () => {
       const u = users.find(x => x.id === b.dataset.user);
       // The PIN is tried while the keypad stays up: a wrong one shakes the dots, it does not close and reopen.
@@ -96,6 +96,8 @@
       if (pin === null || !user) return;
       A.state.user = user; if (A.motion) A.motion.success(); enterApp();
     });
+    // An employee's own phone has one person: their PIN pad opens straight away.
+    if (staffPhone && users.length === 1) setTimeout(() => { const b = A.$('[data-user]'); if (b && !A.$('.modal')) b.click(); }, 700);
   }
 
   /* A new member of staff asks for their own account. An owner or admin approves it and picks the role. */
@@ -267,7 +269,7 @@
     const m = A.modal('<div class="mh"><h2>Liquid</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
       '<div class="more-grid">' + items.map(n => '<button class="more-it' + (A.state.view === n.id ? ' on' : '') + '" data-go="' + n.id + '">' + A.icon(n.icon, 24) + '<span>' + (n.id === 'approvals' && !A.isApprover(u) ? 'My requests' : n.label) + '</span></button>').join('') + '</div>' +
       '<div class="more-chips" id="moreChips"></div>' +
-      (window.lqTunnel ? '<button class="btn wide more-hq" data-mm="hq">' + A.icon('reports', 18) + ' All shops, live<span class="muted small">Every branch now, alerts, this phone</span></button>' : '') +
+      (window.lqTunnel && !window.lqTunnel.staff ? '<button class="btn wide more-hq" data-mm="hq">' + A.icon('reports', 18) + ' All shops, live<span class="muted small">Every branch now, alerts, this phone</span></button>' : '') +
       '<div class="row" style="margin-top:14px"><button class="btn" data-mm="search">' + A.icon('search', 18) + ' Search</button><button class="btn" data-mm="guide">' + A.icon('help', 18) + ' Guide</button><span class="grow"></span><button class="btn danger" data-mm="out">' + A.icon('out', 18) + ' Sign out</button></div>', { sheet: true });
     A.$$('[data-close]', m).forEach(b => b.onclick = A.closeModal);
     // The chips from the top bar (branch, cloud, licence) live here on a phone.

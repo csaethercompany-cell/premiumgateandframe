@@ -98,7 +98,7 @@ test('shift: Z report counts payments by method, refunds and customer payments; 
 test('shift per person: with "start a shift to sell" on, sales need your own shift; handover passes the counted cash on', async () => {
   const { s, owner, cashier, br } = await fresh();
   const otis = s.userById(s.addUser(owner, { name: 'Otieno', role: 'cashier', pin: '7777' }));
-  s.updateSettings(owner, { sales: { requireShift: true } });
+  s.updateSettings(owner, { sales: { useShifts: true, requireShift: true } });
   const line = [{ code: 'HNG', qty: 1 }];
   assert.throws(() => s.completeSale(cashier, { branchId: br, lines: line, payment: 'cash' }), /Start your shift first/);
   const sh = s.openShift(cashier, { branchId: br, float: 500 });
