@@ -30,7 +30,7 @@ const aadAnswer = (company, device, id) => 'lq-hq1|' + company + '|rpcr|' + devi
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 
 /* Every file of the screens, with a short hash of each; version changes whenever any file does. */
-function uiManifest(uiDir, appVersion) {
+function uiManifest(uiDir, appVersion, extra) {
   const files = [];
   const walk = rel => fs.readdirSync(path.join(uiDir, rel), { withFileTypes: true }).forEach(d => {
     const r = rel ? rel + '/' + d.name : d.name;
@@ -40,24 +40,31 @@ function uiManifest(uiDir, appVersion) {
     files.push([r, sha(buf).slice(0, 16), buf.length]);
   });
   walk('');
+  // Liquid's own core and SQLite, so the phone can keep working on its copy of the data while this computer is off.
+  Object.keys(extra || {}).forEach(r => files.push([r, sha(extra[r]).slice(0, 16), extra[r].length]));
   files.sort((a, b) => (a[0] < b[0] ? -1 : 1));
   return { version: String(appVersion || '0') + '-' + sha(JSON.stringify(files)).slice(0, 10), files };
 }
 
 /* o: { api, uiDir, appVersion, seal, unseal, key(), company(), device(), deviceName(), send(value) -> bool,
- *      sessions: { load() -> {}, save(map) } } */
+ *      sessions: { load() -> {}, save(map) },
+ *      extra() -> { path: Buffer } (more files for the phone), copy(userId, have) -> Promise (core/offline-pack.js),
+ *      ops: { load() -> {}, save(map) } (actions made on the phone while this computer was off, already carried out) } */
 function createHqApp(o) {
   let manifest = null;
   const sessions = new Map();   // sid -> { s, seen, label }
   const done = new Map();       // id -> { at, parts|null }  (null while it is being worked on)
   let kept = (o.sessions && o.sessions.load()) || {}; // sha(sid) -> { u, seen }: sign-ins that outlive a restart
 
-  function ui() { if (!manifest) manifest = uiManifest(o.uiDir, o.appVersion); return manifest; }
+  let ops = (o.ops && o.ops.load()) || {}; // op id -> { at, r }
+  const extra = () => (o.extra ? o.extra() : {});
+  function ui() { if (!manifest) manifest = uiManifest(o.uiDir, o.appVersion, extra()); return manifest; }
   function files(list) {
-    const m = ui(), known = new Set(m.files.map(f => f[0]));
+    const m = ui(), known = new Set(m.files.map(f => f[0])), more = extra();
     const out = {}; let size = 0;
     (Array.isArray(list) ? list : []).slice(0, 400).forEach(p => {
       if (typeof p !== 'string' || !known.has(p)) return;
+      if (Object.prototype.hasOwnProperty.call(more, p)) { if (size > 12e6) return; size += more[p].length; out[p] = more[p].toString('base64'); return; }
       const full = path.join(o.uiDir, p);
       if (!full.startsWith(o.uiDir + path.sep)) return;
       if (size > 12e6) return;
@@ -100,12 +107,26 @@ function createHqApp(o) {
         if (m === '__ui') r = { ok: true, value: Object.assign({ device: o.device(), deviceName: o.deviceName() }, ui()) };
         else if (m === '__files') r = { ok: true, value: files(c.a && c.a.paths) };
         else if (m === '__ping') r = { ok: true, value: { at: Date.now(), signedIn: !!x.s.userId() } };
+        else if (m === '__db') r = o.copy ? { ok: true, value: await o.copy(x.s.userId(), String((c.a && c.a.have) || '')) } : { ok: false, error: 'This computer cannot send a copy.' };
+        else if (c && typeof c.op === 'string' && /^[A-Za-z0-9_-]{8,40}$/.test(c.op)) r = await once(x, c.op, m, c.a || {});
         else r = await x.s.call(m, (c && c.a) || {});
       } catch (e) { r = { ok: false, error: 'Something went wrong and nothing was saved. Details: ' + (e && e.message) }; }
       out.push(r);
     }
     remember(x);
     return out;
+  }
+  /* An action made on the phone while this computer was off, sent now. Its op id is kept for 60 days with the
+     answer, so however many times the phone sends it (a lost answer, a phone that reopens), it is done once. */
+  async function once(x, op, m, a) {
+    if (ops[op]) return ops[op].r;
+    ops[op] = { at: Date.now(), r: { ok: false, pending: true, error: 'Still being saved. Try again in a moment.' } };
+    const r = await x.s.call(m, a);
+    ops[op] = { at: Date.now(), r };
+    const now = Date.now(), ks = Object.keys(ops);
+    ks.forEach(k => { if (now - ops[k].at > 60 * 86400000) delete ops[k]; });
+    if (o.ops) { try { o.ops.save(ops); } catch (e) { /* kept in memory */ } }
+    return r;
   }
   function sendParts(to, id, parts) {
     parts.forEach((body, i) => o.send({ t: 'rpcr', to, id, i, n: parts.length, body }));
@@ -139,6 +160,7 @@ function createHqApp(o) {
   function split(text) { const parts = []; for (let i = 0; i < text.length; i += PART) parts.push(text.slice(i, i + PART)); return parts.length ? parts : ['']; }
   /* Signed out everywhere (the phone link was renewed or HQ was left). */
   function forget() { sessions.clear(); done.clear(); kept = {}; keep(); }
+  // (ops are kept: an action already carried out must never be carried out again, whatever the link.)
   return { onRpc, forget, manifest: ui, _sessions: () => sessions };
 }
 

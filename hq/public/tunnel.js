@@ -84,6 +84,8 @@
   // A phone that comes back from the background reconnects at once (iPhone closes sockets of apps in the background).
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !ws) { clearTimeout(retryT); connect(); } });
   window.addEventListener('online', () => { if (!ws) { clearTimeout(retryT); connect(); } });
+  // No internet at all (flight mode): the connection is let go at once, so Liquid works on its copy straight away.
+  window.addEventListener('offline', () => { if (ws) { try { ws.close(); } catch (e) { /* gone */ } } T.tries = Math.max(T.tries, 2); emit(); });
   function isOnline() { return !T.online || !T.device || T.online.has(T.device); }
   async function onSocket(text) {
     if (!text || text === 'pong') return;
@@ -107,7 +109,7 @@
   async function onAnswer(x) {
     const w = waiting.get(x.id);
     if (!w) return;
-    if (x.error === 'offline') { waiting.delete(x.id); return w.reject(offlineText()); }
+    if (x.error === 'offline') { waiting.delete(x.id); return w.reject(offlineText(), true); }
     if (!w.parts || w.parts.length !== x.n) w.parts = new Array(x.n);
     w.parts[x.i] = x.body;
     for (let i = 0; i < x.n; i++) if (typeof w.parts[i] !== 'string') return;
@@ -125,9 +127,11 @@
     const now = Date.now();
     waiting.forEach((w, id) => {
       if (!w.sentAt) {
-        if (now - w.made > 20000) { waiting.delete(id); w.reject(navigator.onLine === false ? 'This phone has no internet right now, so nothing was done.' : 'Liquid HQ cannot be reached right now, so nothing was done. Check the internet and try again.'); }
+        if (now - w.made > 20000) { waiting.delete(id); w.reject(navigator.onLine === false ? 'This phone has no internet right now, so nothing was done.' : 'Liquid HQ cannot be reached right now, so nothing was done. Check the internet and try again.', true); }
         return;
       }
+      // A question that only reads, unanswered for 5 seconds (a weak or dead connection): the copy on this phone answers.
+      if (w.safe && !w.slow && inApp && now - w.sentAt > 5000 && hasCopy()) { waiting.delete(id); return w.reject(offlineText(), true); }
       if (now - w.sentAt < (w.slow ? 90000 : 25000)) return;
       if (w.tries < 3 && T.open) return send(id, w);
       waiting.delete(id);
@@ -142,14 +146,14 @@
     const body = await seal(aadAsk(device, id), { sid, name: (load('lqhq-me', {}) || {}).name || '', ts: Date.now(), calls });
     if (body.length > 950000) throw new Error('That is too much to send from a phone at once.');
     return new Promise((resolve, reject) => {
-      const w = { device, body, resolve, reject: t => reject(new Error(t)), tries: 0, made: Date.now(), slow: !!(opts && opts.slow) };
+      const w = { device, body, resolve, reject: (t, off) => { const e = new Error(t); if (off) e.offline = true; reject(e); }, tries: 0, made: Date.now(), slow: !!(opts && opts.slow), safe: !!(opts && opts.safe) };
       waiting.set(id, w);
-      if (T.online && !T.online.has(device) && T.open) { waiting.delete(id); return w.reject(offlineText()); }
+      if (T.online && !T.online.has(device) && T.open) { waiting.delete(id); return w.reject(offlineText(), true); }
       connect();
       send(id, w);
     });
   }
-  function send1(method, args) {
+  function send1(method, args, op) {
     if (!T.device) return Promise.resolve({ ok: false, error: 'No shop computer chosen.' });
     return new Promise(resolve => {
       if (!batch) {
@@ -157,12 +161,12 @@
         stats.batches++;
         setTimeout(() => {
           batch = null;
-          ask(T.device, b.list.map(c => ({ m: c.m, a: c.a })), { slow: b.list.some(c => /^(syncNow|mpesa|salesBook|checkNumbers|importCsv)/.test(c.m)) })
+          ask(T.device, b.list.map(c => (c.op ? { m: c.m, a: c.a, op: c.op } : { m: c.m, a: c.a })), { slow: b.list.some(c => /^(syncNow|mpesa|salesBook|checkNumbers|importCsv|__db)/.test(c.m)), safe: b.list.every(c => safeOffline(c.m)) })
             .then(r => b.list.forEach((c, i) => c.done(r[i] || { ok: false, error: 'No answer for this step.' })))
-            .catch(e => b.list.forEach(c => c.done({ ok: false, error: e.message })));
+            .catch(e => b.list.forEach(c => c.done({ ok: false, error: e.message, offline: !!e.offline, transport: true })));
         }, 0);
       }
-      batch.list.push({ m: method, a: args || {}, done: resolve }); stats.calls++; if (stats.log) stats.log.push(method);
+      batch.list.push({ m: method, a: args || {}, op, done: resolve }); stats.calls++; if (stats.log) stats.log.push(method);
       touch();
     });
   }
@@ -199,14 +203,23 @@
     else if (method === 'me' && r.value) rcUser = r.value.id;
     else if (method === 'logout') rcUser = '';
   }
-  function call(method, args) {
+  async function call(method, args) {
+    if (inApp && mode === 'remote' && !T.open && hasCopy()) await settle(2500); // just opened: is the shop computer there?
+    if (mode === 'local') return localCall(method, args);
     const k = keyOf(method, args);
     if (paging && READS.test(method)) {
       const e = rc[k];
       if (used) used.push({ m: method, a: args || {}, k });
       if (e && (e.u === rcUser || SAME_FOR_ALL.test(method))) return Promise.resolve({ ok: true, value: JSON.parse(e.v) });
     }
-    return send1(method, args).then(r => { keep(method, k, r); follow(method, r); return r; });
+    const r = await send1(method, args);
+    // The shop computer went away while asking: anything that only reads is answered from the copy on this phone.
+    if (r && !r.ok && r.offline && hasCopy() && safeOffline(method)) return localCall(method, args);
+    const was = rcUser;
+    keep(method, k, r); follow(method, r);
+    if (rcUser && rcUser !== was && inApp) setTimeout(refreshCopy, 2500); // someone signed in: their copy for when the computer is off
+    if (r && r.ok && !READS.test(method) && !/^(me|login|logout|takeEvents|__)/.test(method)) copySoon();
+    return r;
   }
   function keep(method, k, r) {
     if (!READS.test(method) || !r || !r.ok) return false;
@@ -222,6 +235,7 @@
   }
   /* Ask the shop computer the same questions again, in one trip. Resolves to true if any answer changed. */
   async function fresh(list) {
+    if (mode === 'local') return false;
     const seen = {}, todo = (list || []).filter(x => !seen[x.k] && (seen[x.k] = 1));
     if (!todo.length) return false;
     const rs = await Promise.all(todo.map(x => send1(x.m, x.a)));
@@ -230,15 +244,179 @@
     return changed;
   }
 
+  /* ---------- while the shop computer is off: Liquid on its copy, on this phone ----------
+   * While the shop computer is on, this phone keeps a copy of the shop's data (refreshed whenever something
+   * changed), sealed with the company key in this phone's storage. With the computer off or out of reach, Liquid
+   * keeps working on that copy with the computer's own core (offline/core.js, sent with the screens): every page,
+   * report and search shows exactly what the computer showed when the copy was taken. Only the person who was
+   * signed in on this phone can sign in while it is off (the copy has no one else's PIN). Nothing is changed in
+   * the books offline except quotations (and the person's own look), which are kept in a queue and sent to the
+   * shop computer when it is back, each once (an id that the computer remembers). */
+  const QUEUE_OK = /^(saveQuote|setMyPrefs|markTourDone)$/;
+  const LOCAL_FREE = /^(login|logout|me|takeEvents|syncStatus)$/;
+  const safeOffline = m => READS.test(m) || LOCAL_FREE.test(m);
+  let mode = 'remote', eng = null;
+  const modeFns = [];
+  const copyMeta = () => { const c = load('lqhq-copy', null); return c && c.c === (getLink() || {}).c ? c : null; };
+  const hasCopy = () => !!copyMeta();
+  function computerAway() { return (T.open && !isOnline()) || (!T.open && (T.tries >= 2 || navigator.onLine === false)); }
+  function settle(ms) {
+    return new Promise(res => {
+      const t0 = Date.now();
+      const tick = () => { if (T.open || mode === 'local' || Date.now() - t0 > ms) return res(); setTimeout(tick, 100); };
+      tick();
+    });
+  }
+  function review() {
+    if (!inApp) return;
+    const want = hasCopy() && computerAway() ? 'local' : (T.open && isOnline() ? 'remote' : mode);
+    if (want === mode) return;
+    mode = want;
+    if (mode === 'local') {
+      // Questions that only read and are still waiting are answered from the copy instead.
+      waiting.forEach((w, id) => { if (!w.sentAt || w.safe) { waiting.delete(id); w.reject(offlineText(), true); } });
+    } else backOnline();
+    modeFns.forEach(fn => { try { fn(mode); } catch (e) { /* the screen's own problem */ } });
+    banner();
+  }
+  setInterval(() => { review(); if (mode === 'local' || document.getElementById('lqt-banner')) banner(); }, 1500);
+  T.listeners.push(review);
+
+  function idb(store, fn) {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('lq-copy', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onerror = () => rej(r.error);
+      r.onsuccess = () => {
+        const db = r.result, tx = db.transaction('kv', store ? 'readwrite' : 'readonly'), q = fn(tx.objectStore('kv'));
+        tx.oncomplete = () => { db.close(); res(q && q.result); };
+        tx.onerror = tx.onabort = () => { db.close(); rej(tx.error); };
+      };
+    });
+  }
+  const aadCopy = () => 'lq-hq1|' + link.c + '|copy';
+  async function sealBytes(bytes) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(aadCopy()) }, await getKey(), bytes));
+    const all = new Uint8Array(12 + ct.length); all.set(iv); all.set(ct, 12);
+    return all.buffer;
+  }
+  async function unsealBytes(buf) {
+    const b = new Uint8Array(buf);
+    return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12), additionalData: enc.encode(aadCopy()) }, await getKey(), b.slice(12)));
+  }
+  const gunzip = bytes => new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer().then(b => new Uint8Array(b));
+  function script(src) {
+    return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load ' + src)); document.head.appendChild(s); });
+  }
+  const appDir = () => location.pathname.replace(/[^/]*$/, '');
+  /* Liquid's core opened on the copy: the same rules and maths as the shop computer. */
+  function engine() {
+    if (eng) return eng;
+    eng = (async () => {
+      const meta = copyMeta();
+      const rec = await idb(false, s => s.get('copy'));
+      if (!meta || !rec || rec.c !== link.c) throw new Error('none');
+      const raw = await gunzip(await unsealBytes(rec.data));
+      if (!window.initSqlJs) await script(appDir() + 'offline/sql-wasm.js');
+      if (!window.lqCore) await script(appDir() + 'offline/core.js');
+      const SQL = await window.initSqlJs({ locateFile: f => appDir() + 'offline/' + f });
+      const db = window.lqCore.open(SQL, raw);
+      const api = window.lqCore.createApi(db, {});
+      // The person signed in on this phone stays signed in; nobody else can sign in (no PIN of theirs in the copy).
+      const sess = api.phoneSession('Liquid HQ phone, shop computer off', rec.u && rec.u === rcUser ? rec.u : null);
+      return { db, api, sess, u: rec.u, at: rec.at };
+    })();
+    eng.catch(() => { eng = null; });
+    return eng;
+  }
+  function offlineChange() {
+    return (T.deviceName || 'The shop computer') + ' is off, so this cannot be done on the phone now. Everything can be looked at; quotations can be saved and are sent when it is back.';
+  }
+  async function localCall(method, args) {
+    let e;
+    try { e = await engine(); } catch (x) { return { ok: false, error: offlineText() }; }
+    const a = args || {};
+    if (method === 'login' && a.userId !== e.u) {
+      const u = e.u && e.api.service.userById(e.u);
+      return { ok: true, value: { ok: false, message: u ? 'While the shop computer is off, only ' + u.name + ' can sign in on this phone (the last person signed in here).' : 'Signing in needs the shop computer on.' } };
+    }
+    if (safeOffline(method)) return e.sess.call(method, a);
+    if (!QUEUE_OK.test(method) || (method === 'saveQuote' && (a.layby || a.deposit))) return { ok: false, error: offlineChange() };
+    const r = e.sess.call(method, a);
+    if (!r.ok) return r;
+    const op = rid(), item = { op, m: method, a, u: e.sess.userId(), at: Date.now() };
+    if (method === 'saveQuote' && r.value && r.value.id) {
+      // Its number is given by the shop computer when it is sent; until then it says so on the paper too.
+      const number = 'NOT SENT ' + op.replace(/[^A-Za-z0-9]/g, '').slice(0, 5).toUpperCase();
+      e.db.run('UPDATE quotes SET number=? WHERE id=?', [number, r.value.id]);
+      r.value.number = number;
+      item.what = 'Quotation for ' + (r.value.customer || 'a customer');
+    }
+    const q = load('lqhq-q', []); q.push(item); store('lqhq-q', q);
+    banner();
+    return r;
+  }
+
+  /* The copy: asked for while the computer is on and someone is signed in here, kept only when it changed. */
+  let copying = false, copyT = null;
+  async function refreshCopy() {
+    if (!inApp || copying || mode !== 'remote' || !T.open || !isOnline() || !rcUser || document.visibilityState === 'hidden') return;
+    copying = true;
+    try {
+      const meta = copyMeta();
+      const r = await send1('__db', { have: meta && meta.u === rcUser ? meta.mark : '' });
+      if (!r || !r.ok || !r.value || r.value.same || !r.value.gz || r.value.u !== rcUser) return;
+      const data = await sealBytes(b64uBytes(r.value.gz));
+      await idb(true, s => s.put({ c: link.c, mark: r.value.mark, at: r.value.at, u: r.value.u, data }, 'copy'));
+      store('lqhq-copy', { c: link.c, mark: r.value.mark, at: r.value.at, u: r.value.u, size: r.value.size });
+      eng = null; // the next time the computer is off, this copy is used
+    } catch (e) { /* tried again later */ } finally { copying = false; }
+  }
+  function copySoon() { clearTimeout(copyT); copyT = setTimeout(refreshCopy, 15000); }
+  setInterval(refreshCopy, 3 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(refreshCopy, 3000); });
+
+  /* Back online: what was saved on the phone goes to the shop computer, as the person who saved it. */
+  let replaying = false;
+  async function replay() {
+    if (replaying || mode !== 'remote') return;
+    let q = load('lqhq-q', []);
+    if (!q.length) return;
+    replaying = true;
+    try {
+      const me = await send1('me');
+      const uid = me && me.ok && me.value && me.value.id;
+      for (const item of q.slice()) {
+        if (!uid || item.u !== uid) continue; // waits until that person is signed in here
+        const r = await send1(item.m, item.a, item.op);
+        if (!r || r.transport || r.pending) break; // not reached: sent again later (the same id, so never twice)
+        q = load('lqhq-q', []).filter(x => x.op !== item.op); store('lqhq-q', q);
+        if (item.what && window.A && window.A.toast) {
+          window.A.toast(r.ok ? item.what + ' sent to the shop computer: ' + ((r.value && r.value.number) || 'saved') + '.' : item.what + ' could not be saved on the shop computer: ' + r.error, r.ok ? 'ok' : 'err');
+        }
+      }
+    } finally { replaying = false; banner(); }
+  }
+  function backOnline() {
+    eng = null;
+    setTimeout(async () => {
+      await replay();
+      copySoon();
+    }, 500);
+  }
+  T.listeners.push(() => { if (inApp && mode === 'remote' && T.open && isOnline()) { replay(); if (!copyMeta()) setTimeout(refreshCopy, 3000); } });
+
   /* ---------- fetching the screens and opening them (Liquid HQ's own page) ---------- */
   const CACHE = 'lq-app';
   const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', png: 'image/png', jpg: 'image/jpeg', svg: 'image/svg+xml', json: 'application/json',
-    woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', txt: 'text/plain; charset=utf-8', ico: 'image/x-icon', webmanifest: 'application/manifest+json' };
+    woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', txt: 'text/plain; charset=utf-8', ico: 'image/x-icon', wasm: 'application/wasm', webmanifest: 'application/manifest+json' };
   /* index.html of the screens, as the computer has it, with three additions for the phone: this file first (so
      the screens talk through HQ), the home-screen manifest, and the HQ socket allowed by its own security rule. */
   function forPhone(html) {
     return html
       .replace(/connect-src 'self'/, "connect-src 'self' wss: " + (NATIVE ? base() : ''))
+      .replace(/script-src 'self'/, "script-src 'self' 'wasm-unsafe-eval'")
       .replace('<script src="lib.js"></script>', '<script src="/tunnel.js"></script>\n<script src="lib.js"></script>')
       .replace('</head>', '<link rel="manifest" href="/manifest.webmanifest">\n<meta name="theme-color" content="#0b0c0f">\n</head>');
   }
@@ -334,14 +512,31 @@
   function banner() {
     if (!inApp) return;
     let el = document.getElementById('lqt-banner');
-    const bad = T.replaced ? 'This phone\'s HQ link was replaced. Scan the new one.' : (!T.open && T.tries > 1) ? 'Reconnecting to the shop computer' : (T.open && !isOnline()) ? (T.deviceName || 'The shop computer') + ' is offline. Changes wait until it is back.' : '';
-    if (!bad) { if (el) el.remove(); return; }
+    const q = load('lqhq-q', []).length, meta = copyMeta();
+    const when = meta ? new Date(meta.at).toLocaleString([], Date.now() - Date.parse(meta.at) < 20 * 3600000 ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+    const waitingQ = q ? ' · ' + q + ' to send' : '';
+    const bad = T.replaced ? 'This phone\'s HQ link was replaced. Scan the new one.'
+      : mode === 'local' ? 'Computer off · copy from ' + when + waitingQ
+      : (!T.open && T.tries > 1) ? 'Reconnecting to the shop computer'
+      : (T.open && !isOnline()) ? (T.deviceName || 'The shop computer') + ' is offline. Changes wait until it is back.'
+      : q ? q + ' saved offline, sending to the shop computer' : '';
+    // Never over a dialog (the PIN pad, a sheet): it shows again when the dialog closes.
+    if (!bad || (window.A && window.A.modalOpen && window.A.modalOpen())) { if (el) el.remove(); return; }
     if (!el) {
       el = document.createElement('div'); el.id = 'lqt-banner'; el.setAttribute('role', 'status');
-      el.style.cssText = 'position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 8px);transform:translateX(-50%);z-index:99999;max-width:92vw;padding:8px 14px;border-radius:999px;background:#17181c;color:#fff;font:600 13px/1.3 -apple-system,system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.25);pointer-events:none;text-align:center';
+      el.style.cssText = 'position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 92px);transform:translateX(-50%);z-index:99999;max-width:92vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:7px 13px;border-radius:999px;background:#17181c;color:#fff;font:600 13px/1.3 -apple-system,system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.25);pointer-events:none;text-align:center';
       document.body.appendChild(el);
     }
     el.textContent = bad;
+    // Just above whatever sits at the bottom of the screen (the tab bar, the sale bar on Sell).
+    let top = innerHeight;
+    ['.tabbar', '#chCount'].forEach(sel => {
+      const e = document.querySelector(sel); if (!e) return;
+      let x = e; while (x && x !== document.body && getComputedStyle(x).position !== 'fixed') x = x.parentElement;
+      const r = (x && x !== document.body ? x : e).getBoundingClientRect();
+      if (r.height && r.top > innerHeight * 0.5 && r.top < top) top = r.top;
+    });
+    el.style.bottom = (top < innerHeight ? innerHeight - top + 10 : 24) + 'px';
   }
   T.listeners.push(() => { if (document.body) banner(); });
 
@@ -360,6 +555,11 @@
     toHq: () => { location.href = '/?hq=1'; },
     /* Opened again within 3 minutes (the phone only reloaded the page): stay signed in. */
     recent: () => Date.now() - (+localStorage.getItem('lqhq-app-seen') || 0) < 3 * 60 * 1000,
-    touch
+    touch,
+    /* 'local' while working on the copy on this phone (the shop computer off), else 'remote'. */
+    get mode() { return mode; },
+    onMode: fn => { modeFns.push(fn); },
+    copyInfo: () => copyMeta(),
+    _refreshCopy: () => refreshCopy()
   };
 })();

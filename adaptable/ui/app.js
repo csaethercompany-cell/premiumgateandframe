@@ -479,6 +479,16 @@
     if (read && read.length) checkPage(view, token, read);
   };
   let goToken = 0, touchedAt = 0;
+  /* Liquid HQ on a phone: the shop computer went off (the phone now works on its own copy) or came back. The page
+     on screen is drawn again from the right place; back online, a phone whose sign-in the computer no longer has
+     signs in again. Never while someone is typing or a dialog is open. */
+  if (window.lqTunnel && window.lqTunnel.onMode) window.lqTunnel.onMode(async m => {
+    if (!A.state.user) return;
+    if (m === 'remote') { try { const me = await A.call('me'); if (!me || me.id !== A.state.user.id) return A.logout(); } catch (e) { if (/sign in/i.test(e.message)) return A.logout(); } }
+    const a = document.activeElement;
+    if (!A.state.view || A.modalOpen() || (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName))) return;
+    A.go(A.state.view);
+  });
   const SKELETON = '<div class="skel" aria-hidden="true"><i></i><i></i><i></i><i></i></div>';
   document.addEventListener('pointerdown', () => { touchedAt = Date.now(); }, true);
   /* The page was drawn from kept answers: ask again, and if anything changed draw it again in place, without moving

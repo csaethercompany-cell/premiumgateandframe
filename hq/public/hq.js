@@ -869,6 +869,9 @@
       const url = await window.lqTunnel.prepare(u.device, u.deviceName, openingScreen);
       location.replace(url);
     } catch (e) {
+      // The shop computer is off: Liquid as kept on this phone opens, and works on its copy of the data.
+      const kept = await window.lqTunnel.quickOpen().catch(() => null);
+      if (kept) { location.replace(kept); return; }
       opening = false;
       const el = $('.opening'); if (el) el.remove();
       S.fullNote = e.message;

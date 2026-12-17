@@ -51,6 +51,8 @@ class Db {
     // If the computer lost power between the two renames in persist(), the last good copy is .prev.
     if (this.file && !fs.existsSync(this.file) && fs.existsSync(this.file + '.prev')) fs.copyFileSync(this.file + '.prev', this.file);
     if (this.file && fs.existsSync(this.file)) bytes = fs.readFileSync(this.file);
+    // A database handed over whole (the copy of the shop's data kept on the owner's phone): never a file here.
+    if (!this.file && opts && opts.bytes) bytes = opts.bytes;
     if (bytes && isEncrypted(bytes)) {
       if (!this.key) throw new Error('This data file is locked to the computer it was made on, and its key is missing.');
       try { bytes = unseal(this.key, bytes); } catch (e) { throw new Error('The data file could not be unlocked: it was changed or belongs to another computer.'); }
@@ -194,4 +196,4 @@ async function openDb(file, schema, opts) {
   return new Db(SQL, file, schema, opts);
 }
 
-module.exports = { openDb, isEncrypted, seal, unseal };
+module.exports = { openDb, isEncrypted, seal, unseal, Db };

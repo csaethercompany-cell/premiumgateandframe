@@ -23,6 +23,7 @@
 const crypto = require('crypto');
 const { describe, wants } = require('./hq-events');
 const { createHqApp } = require('./hq-app');
+const { extraFiles, createCopier } = require('./offline-pack');
 
 const VERSION = 2;
 const TICK_MS = 60 * 1000;          // without a live socket: look for phone orders and changes once a minute
@@ -160,7 +161,11 @@ function createHq(service, opts) {
   // The whole of Liquid on the phone (core/hq-app.js), when this computer was given its screens and its api.
   const app = o.api && o.uiDir ? createHqApp({ api: o.api, uiDir: o.uiDir, appVersion: o.appVersion, seal, unseal,
     key: () => key(), company: () => conf.company, device: () => conf.device, deviceName: () => conf.deviceName || 'Computer',
-    send: v => wsSend(v), sessions: { load: () => (conf && conf.appSessions) || {}, save: m => { if (conf) { conf.appSessions = m; save(); } } } }) : null;
+    send: v => wsSend(v), sessions: { load: () => (conf && conf.appSessions) || {}, save: m => { if (conf) { conf.appSessions = m; save(); } } },
+    // The phone keeps Liquid's core and a copy of the data, so it keeps working while this computer is off (core/offline-pack.js).
+    extra: o.db ? extraFiles(o.appVersion) : null,
+    copy: o.db ? createCopier(o.db, o.api.service, o.appVersion).copy : null,
+    ops: { load: () => (conf && conf.appOps) || {}, save: m => { if (conf) { conf.appOps = m; save(); } } } }) : null;
 
   function save() { o.store.save(conf); }
   function key() { return unb64u(conf.key); }
