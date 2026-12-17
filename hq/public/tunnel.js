@@ -204,19 +204,26 @@
     else if (method === 'logout') rcUser = '';
   }
   async function call(method, args) {
-    if (inApp && mode === 'remote' && !T.open && hasCopy()) await settle(2500); // just opened: is the shop computer there?
     if (mode === 'local') return localCall(method, args);
     const k = keyOf(method, args);
     if (paging && READS.test(method)) {
-      const e = rc[k];
-      if (used) used.push({ m: method, a: args || {}, k });
-      if (e && (e.u === rcUser || SAME_FOR_ALL.test(method))) return Promise.resolve({ ok: true, value: JSON.parse(e.v) });
+      // A page being drawn never waits for the shop computer: it shows the last answer kept here, or else works it
+      // out from the copy of the data on this phone (the computer's own core), in a few milliseconds. The same
+      // questions then go to the shop computer (fresh) and the page is quietly drawn again if anything differs.
+      const e = rc[k], x = { m: method, a: args || {}, k };
+      if (used) used.push(x);
+      if (e && (e.u === rcUser || SAME_FOR_ALL.test(method))) { x.v = e.v; return { ok: true, value: JSON.parse(e.v) }; }
+      const here = nearby(method, args);
+      if (here && here.ok) { x.v = JSON.stringify(here.value); return here; }
     }
+    if (inApp && mode === 'remote' && !T.open && hasCopy()) await settle(2500); // just opened: is the shop computer there?
+    if (mode === 'local') return localCall(method, args);
     const r = await send1(method, args);
     // The shop computer went away while asking: anything that only reads is answered from the copy on this phone.
     if (r && !r.ok && r.offline && hasCopy() && safeOffline(method)) return localCall(method, args);
     const was = rcUser;
     keep(method, k, r); follow(method, r);
+    if (rcUser !== was) sameUser();
     if (rcUser && rcUser !== was && inApp) setTimeout(refreshCopy, 2500); // someone signed in: their copy for when the computer is off
     if (r && r.ok && !READS.test(method) && !/^(me|login|logout|takeEvents|__)/.test(method)) copySoon();
     return r;
@@ -240,7 +247,11 @@
     if (!todo.length) return false;
     const rs = await Promise.all(todo.map(x => send1(x.m, x.a)));
     let changed = false;
-    rs.forEach((r, i) => { if (keep(todo[i].m, todo[i].k, r)) changed = true; });
+    rs.forEach((r, i) => {
+      const x = todo[i], kept = keep(x.m, x.k, r);
+      // Compared with what the page actually showed (a kept answer, or one worked out from the copy here).
+      if (r && r.ok && x.v !== undefined ? JSON.stringify(r.value) !== x.v : kept) changed = true;
+    });
     return changed;
   }
 
@@ -255,7 +266,19 @@
   const QUEUE_OK = /^(saveQuote|setMyPrefs|markTourDone)$/;
   const LOCAL_FREE = /^(login|logout|me|takeEvents|syncStatus)$/;
   const safeOffline = m => READS.test(m) || LOCAL_FREE.test(m);
-  let mode = 'remote', eng = null;
+  let mode = 'remote', eng = null, engVal = null;
+  /* While the shop computer is on, the copy's core answers as the person the computer says is signed in here (that
+     person already signed in with their PIN through the computer). */
+  function sameUser() {
+    if (!engVal || mode === 'local') return;
+    if ((engVal.sess.userId() || '') !== (rcUser || '')) engVal.sess = engVal.api.phoneSession('Liquid HQ phone, from its copy', rcUser || null);
+  }
+  /* A reading answer from the copy on this phone, at once (null when the copy is not open yet, or is from another
+     version of Liquid than these screens, or the question is not a plain read). */
+  function nearby(method, args) {
+    if (!engVal || !inApp || !READS.test(method) || !rcUser && !SAME_FOR_ALL.test(method)) return null;
+    try { const r = engVal.sess.call(method, args || {}); return r && typeof r.then !== 'function' ? r : null; } catch (e) { return null; }
+  }
   const modeFns = [];
   const copyMeta = () => { const c = load('lqhq-copy', null); return c && c.c === (getLink() || {}).c ? c : null; };
   const hasCopy = () => !!copyMeta();
@@ -325,9 +348,11 @@
       const api = window.lqCore.createApi(db, {});
       // The person signed in on this phone stays signed in; nobody else can sign in (no PIN of theirs in the copy).
       const sess = api.phoneSession('Liquid HQ phone, shop computer off', rec.u && rec.u === rcUser ? rec.u : null);
-      return { db, api, sess, u: rec.u, at: rec.at };
+      engVal = { db, api, sess, u: rec.u, at: rec.at };
+      sameUser();
+      return engVal;
     })();
-    eng.catch(() => { eng = null; });
+    eng.catch(() => { eng = null; engVal = null; });
     return eng;
   }
   function offlineChange() {
@@ -370,7 +395,7 @@
       const data = await sealBytes(b64uBytes(r.value.gz));
       await idb(true, s => s.put({ c: link.c, mark: r.value.mark, at: r.value.at, u: r.value.u, data }, 'copy'));
       store('lqhq-copy', { c: link.c, mark: r.value.mark, at: r.value.at, u: r.value.u, size: r.value.size });
-      eng = null; // the next time the computer is off, this copy is used
+      eng = null; engVal = null; setTimeout(() => engine().catch(() => {}), 500); // the new copy answers from now on
     } catch (e) { /* tried again later */ } finally { copying = false; }
   }
   function copySoon() { clearTimeout(copyT); copyT = setTimeout(refreshCopy, 15000); }
@@ -399,12 +424,14 @@
     } finally { replaying = false; banner(); }
   }
   function backOnline() {
-    eng = null;
+    eng = null; engVal = null; setTimeout(() => engine().catch(() => {}), 1500);
     setTimeout(async () => {
       await replay();
       copySoon();
     }, 500);
   }
+  // The copy is opened as soon as Liquid is, so the first page drawn can already be answered from it.
+  setTimeout(() => { if (inApp && hasCopy()) engine().catch(() => {}); }, 0);
   T.listeners.push(() => { if (inApp && mode === 'remote' && T.open && isOnline()) { replay(); if (!copyMeta()) setTimeout(refreshCopy, 3000); } });
 
   /* ---------- fetching the screens and opening them (Liquid HQ's own page) ---------- */

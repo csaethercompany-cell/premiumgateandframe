@@ -98,7 +98,7 @@ function editMenu(wc) {
 function createWindow() {
   win = new BrowserWindow({
     width: 1366, height: 820, minWidth: 1024, minHeight: 640, show: false, backgroundColor: '#f6f7f9',
-    title: 'Liquid' + (profile ? ' - ' + profile : ''), icon: path.join(__dirname, 'ui', 'brand', 'hairline', 'icon-512.png'),
+    title: 'Liquid' + (profile ? ' - ' + profile : ''), icon: path.join(__dirname, 'ui', 'brand', 'fall', 'icon-512.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false }
   });
   win.removeMenu();
@@ -415,7 +415,7 @@ ipcMain.handle('save-file', async (e, name, base64, opts) => {
 function notify(events) {
   if (hq) hq.poke(); // changes from the cloud (other branches' approvals) also reach HQ at once
   if (!Notification.isSupported()) return;
-  events.slice(0, 3).forEach(e => new Notification({ title: e.title, body: e.body, icon: path.join(__dirname, 'ui', 'brand', 'hairline', 'icon-512.png') }).show());
+  events.slice(0, 3).forEach(e => new Notification({ title: e.title, body: e.body, icon: path.join(__dirname, 'ui', 'brand', 'fall', 'icon-512.png') }).show());
 }
 
 async function startCloud() {
@@ -426,7 +426,7 @@ async function startCloud() {
     dialog.showErrorBox('Liquid Cloud', 'Could not start on port 8787. Is Liquid Cloud already running?\n\n' + e.message);
     app.quit(); return;
   }
-  win = new BrowserWindow({ width: 1100, height: 800, title: 'Liquid Cloud', icon: path.join(__dirname, 'ui', 'brand', 'hairline', 'icon-512.png'),
+  win = new BrowserWindow({ width: 1100, height: 800, title: 'Liquid Cloud', icon: path.join(__dirname, 'ui', 'brand', 'fall', 'icon-512.png'),
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
   win.removeMenu();
   editMenu(win.webContents);
