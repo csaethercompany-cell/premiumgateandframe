@@ -82,6 +82,21 @@
     setTimeout(() => t.remove(), kind === 'err' ? 6000 : 3200);
   };
   A.touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  /* On a phone or tablet Liquid behaves like an app, not a web page:
+     - hover effects are taken out (a finger has no hover: a tap left a card lifted, or needed a second tap);
+     - presses show at once and ease back (iPhone shows :active only when the page listens for touches);
+     - html.touch lets style.css give buttons the soft press and stop double-tap zoom and text picking. */
+  if (A.touch) {
+    document.documentElement.classList.add('touch');
+    document.addEventListener('touchstart', () => {}, { passive: true });
+    const parts = sel => { const out = []; let d = 0, cur = ''; for (const ch of sel) { if (ch === '(') d++; if (ch === ')') d--; if (ch === ',' && !d) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out; };
+    const strip = list => { for (let i = list.length - 1; i >= 0; i--) { const r = list[i];
+      if (r.cssRules && !r.selectorText) { strip(r.cssRules); continue; }
+      if (!r.selectorText || r.selectorText.indexOf(':hover') < 0) continue;
+      const keep = parts(r.selectorText).filter(x => x.indexOf(':hover') < 0);
+      if (keep.length) r.selectorText = keep.join(','); else (r.parentRule || r.parentStyleSheet).deleteRule(i); } };
+    Array.from(document.styleSheets).forEach(sh => { try { strip(sh.cssRules); } catch (e) { /* not ours */ } });
+  }
   A.modal = function (html, opts) {
     A.closeModal();
     const o = document.createElement('div'); o.className = 'overlay'; o.id = 'overlay';
@@ -92,8 +107,33 @@
     // On a phone, focusing a box pops up the keyboard over the form, so only buttons get focus there.
     if (f && !(A.touch && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName))) setTimeout(() => f.focus(), 30);
     A.$$('[data-close]', o).forEach(b => b.addEventListener('click', A.closeModal));
+    if (A.touch && innerWidth <= 760) sheetDrag(o, o.firstChild, !(opts && opts.sticky));
     return o.firstChild;
   };
+  /* On a phone a dialog is a sheet from the bottom: a grabber on top, and pulled down from its top it follows the
+     finger and closes past a short distance (or springs back). A sheet that must be answered (PIN) springs back. */
+  function sheetDrag(o, m, canClose) {
+    const g = document.createElement('div'); g.className = 'grabber'; g.setAttribute('aria-hidden', 'true'); m.prepend(g);
+    let y0 = null, dy = 0, t0 = 0;
+    m.addEventListener('touchstart', e => {
+      const t = e.touches[0], r = m.getBoundingClientRect();
+      if (m.scrollTop > 0 || t.clientY - r.top > 72 || e.target.closest('input, select, textarea, button')) { y0 = null; return; }
+      y0 = t.clientY; dy = 0; t0 = Date.now(); m.style.transition = 'none';
+    }, { passive: true });
+    m.addEventListener('touchmove', e => {
+      if (y0 === null) return;
+      dy = Math.max(0, e.touches[0].clientY - y0);
+      m.style.transform = 'translateY(' + (canClose ? dy : Math.sqrt(dy) * 4) + 'px)';
+    }, { passive: true });
+    m.addEventListener('touchend', () => {
+      if (y0 === null) return;
+      y0 = null;
+      m.style.transition = 'transform .32s cubic-bezier(.2,.9,.25,1)';
+      const fast = dy / Math.max(1, Date.now() - t0) > 0.6;
+      if (canClose && (dy > 110 || (fast && dy > 30))) { m.style.transform = 'translateY(110%)'; o.style.transition = 'opacity .28s'; o.style.opacity = '0'; setTimeout(() => { if (o.isConnected) { o.remove(); } }, 260); }
+      else m.style.transform = '';
+    });
+  }
   A.closeModal = function () { const o = A.$('#overlay'); if (o) o.remove(); };
   A.modalOpen = () => !!A.$('#overlay');
   /* Kenyan date, YYYY-MM-DD, same rule as the business rules use. */
@@ -121,8 +161,11 @@
 
   /* Asks for a PIN and resolves with it, or null if cancelled. On a computer it is a normal sign-in box:
    * type the PIN and press Enter. A keypad is there for touch screens (shown at once on a phone or tablet). */
-  A.pinPad = function (title, subtitle) {
+  A.pinPad = function (title, subtitle, opts) {
+    // On a phone: a sheet like the iPhone's own passcode screen (dots, round keys, the arrow key signs in).
+    if (A.touch && innerWidth <= 760) return phonePin(title, subtitle, opts || {});
     return new Promise(resolve => {
+      const check = (opts || {}).check;
       const m = A.modal('<form class="pin-form" autocomplete="off"><div class="pin-head"><span class="avatar big">' + A.esc(A.initials(String(title).replace(/^Hi\s+/, ''))) + '</span>' +
         '<div><h2>' + A.esc(title) + '</h2><p class="muted">' + A.esc(subtitle || '') + '</p></div></div>' +
         '<label class="field"><span>PIN</span><input id="pinIn" type="password" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="4 to 8 numbers" autofocus></label>' +
@@ -133,15 +176,22 @@
         '<button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">Sign in</button></div></form>', { sticky: true });
       const inp = m.querySelector('#pinIn'), pad = m.querySelector('.pad'), form = m.querySelector('form');
       if (m.querySelector('h2').textContent.indexOf('Hi ') !== 0) m.querySelector('[type=submit]').textContent = 'Approve';
-      if (A.touch && inp) inp.readOnly = true;   // on a phone the keypad types, so the phone keyboard does not cover it
+      if (A.touch && inp) inp.readOnly = true;   // on a tablet the keypad types, so the keyboard does not cover it
       const clean = () => { inp.value = inp.value.replace(/\D/g, '').slice(0, 8); };
       inp.addEventListener('input', clean);
       const done = v => { document.removeEventListener('keydown', esc); A.closeModal(); resolve(v); };
       const esc = e => { if (e.key === 'Escape') { e.preventDefault(); done(null); } };
-      form.onsubmit = e => {
+      const shake = () => { form.classList.remove('shake'); void form.offsetWidth; form.classList.add('shake'); };
+      let busy = false;
+      form.onsubmit = async e => {
         e.preventDefault(); clean();
-        if (inp.value.length < 4) { form.classList.remove('shake'); void form.offsetWidth; form.classList.add('shake'); inp.focus(); return; }
-        done(inp.value);
+        if (busy) return;
+        if (inp.value.length < 4) { shake(); inp.focus(); return; }
+        if (!check) return done(inp.value);
+        busy = true; const r = await check(inp.value); busy = false;
+        if (r === true) return done(inp.value);
+        if (r === null) return done(null);
+        shake(); inp.value = ''; if (r) A.toast(r, 'err'); if (!A.touch) inp.focus();
       };
       m.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { if (inp.value.length < 8) inp.value += b.dataset.d; });
       m.querySelector('[data-back]').onclick = () => { inp.value = inp.value.slice(0, -1); };
@@ -151,6 +201,51 @@
       if (!A.touch) setTimeout(() => inp.focus(), 40);
     });
   };
+  /* The PIN on a phone. Each key only lights one more dot (nothing else on the screen moves). With opts.check the
+     PIN is tried here: a wrong one shakes the dots and empties them, the sheet stays (no closing and opening again). */
+  function phonePin(title, subtitle, opts) {
+    return new Promise(resolve => {
+      const name = String(title).replace(/^Hi\s+/, '');
+      const m = A.modal('<div class="ppin"><button type="button" class="ppin-x" data-cancel>Cancel</button>' +
+        '<span class="avatar big">' + A.esc(A.initials(name)) + '</span><h2>' + A.esc(title) + '</h2><p class="muted ppin-sub">' + A.esc(subtitle || '') + '</p>' +
+        '<div class="ppin-dots" aria-live="polite">' + '<i></i>'.repeat(4) + '</div>' +
+        '<div class="ppin-pad">' + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => '<button type="button" data-d="' + n + '">' + n + '</button>').join('') +
+        '<button type="button" class="ppin-fn" data-back aria-label="Delete">' + A.icon('backspace', 24) + '</button><button type="button" data-d="0">0</button>' +
+        '<button type="button" class="ppin-go" data-go aria-label="' + (/^Hi /.test(title) ? 'Sign in' : 'Approve') + '">' + A.icon('arrowRight', 26) + '</button></div></div>', { sticky: true });
+      const dots = m.querySelector('.ppin-dots'), sub = m.querySelector('.ppin-sub'), go = m.querySelector('[data-go]');
+      let pin = '', busy = false;
+      const paint = () => {
+        // 4 dots to start; a fifth to eighth appears as a longer PIN is typed.
+        const want = Math.max(4, pin.length);
+        while (dots.children.length < want) dots.appendChild(document.createElement('i'));
+        while (dots.children.length > want) dots.lastChild.remove();
+        Array.from(dots.children).forEach((d, i) => d.classList.toggle('on', i < pin.length));
+        go.classList.toggle('ready', pin.length >= 4);
+      };
+      const done = v => { A.closeModal(); resolve(v); };
+      const wrong = text => {
+        dots.classList.remove('shake'); void dots.offsetWidth; dots.classList.add('shake');
+        setTimeout(() => { pin = ''; paint(); }, 360);
+        sub.textContent = text || 'That PIN is not right. Try again.'; sub.classList.add('bad');
+      };
+      const submit = async () => {
+        if (busy) return;
+        if (pin.length < 4) return wrong('Type at least 4 numbers.');
+        if (!opts.check) return done(pin);
+        busy = true; dots.classList.add('busy');
+        let r; try { r = await opts.check(pin); } catch (e) { r = e.message; }
+        busy = false; dots.classList.remove('busy');
+        if (r === true) return done(pin);
+        if (r === null) return done(null);
+        wrong(r);
+      };
+      m.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { if (busy || pin.length >= 8) return; pin += b.dataset.d; paint(); });
+      m.querySelector('[data-back]').onclick = () => { if (busy) return; pin = pin.slice(0, -1); paint(); };
+      go.onclick = submit;
+      m.querySelector('[data-cancel]').onclick = () => { if (!busy) done(null); };
+      paint();
+    });
+  }
 
   /* ---------- dropdowns ----------
    * The Windows list that a plain <select> opens looks decades old, so on a computer every select opens
@@ -261,6 +356,7 @@
     pill: 'M10.5 20.5a5 5 0 0 1-7-7l10-10a5 5 0 0 1 7 7zM8.5 8.5l7 7',
     scissors: 'M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12',
     backspace: 'M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM18 9l-6 6M12 9l6 6',
+    arrowRight: 'M5 12h14M13 6l6 6-6 6',
     user: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
     users: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
     split: 'M16 3h5v5M8 3H3v5M21 3l-7 7M3 3l7 7M12 22v-8',

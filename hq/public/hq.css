@@ -223,3 +223,9 @@ h3 { font-size: 15px; margin: 0; font-weight: 650; }
 .openfull .m { flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .openfull .m b { font-size: 17px; }
 .openfull .m span { font-size: 13px; color: var(--muted, #9a9ca3); }
+
+/* Like an app, not a web page: no double-tap zoom, no text picked up by a long press on buttons, presses ease back. */
+button, a, .card, .mrow, .pr { touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.pad button { transition: transform .28s cubic-bezier(.2,.8,.2,1), background .28s; }
+.pad button:active { transition-duration: .05s; }
+.pins i.on { transform: scale(1.05); }

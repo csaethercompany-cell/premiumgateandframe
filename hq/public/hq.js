@@ -12,6 +12,7 @@
   'use strict';
   const $ = s => document.querySelector(s);
   const app = $('#app');
+  document.addEventListener('touchstart', () => {}, { passive: true }); // iPhone shows a press (:active) only with this
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const svg = d => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
   const I = {
@@ -791,6 +792,14 @@
     const k = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
     return bytesB64u(new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: b64uBytes(salt), iterations: 150000 }, k, 256)));
   }
+  /* The next step of the PIN (choose, again): the words change in place, the screen stays still. */
+  function lockStep() {
+    const h = $('.lock h1'), m = $('.lock .pinmsg');
+    if (!h || !$('.pins')) return lockScreen();
+    h.textContent = pinStage === 'new' ? 'Choose a 4-digit PIN' : pinStage === 'again' ? 'Type it again' : 'Enter your PIN';
+    document.querySelectorAll('.pins i').forEach(d => d.classList.remove('on'));
+    if (m) m.textContent = pinStage === 'again' ? 'The same 4 numbers once more.' : 'You type it when you open Liquid HQ.';
+  }
   function lockScreen() {
     const setup = pinStage === 'new' || pinStage === 'again';
     const title = pinStage === 'name' ? '' : setup ? (pinStage === 'new' ? 'Choose a 4-digit PIN' : 'Type it again') : 'Enter your PIN';
@@ -809,12 +818,14 @@
   async function pinKey(k) {
     if (pinWait > Date.now()) return;
     if (k === 'del') pinBuf = pinBuf.slice(0, -1); else if (pinBuf.length < 4) pinBuf += k;
-    lockScreen();
+    // Only the dots change: redrawing the whole screen made it jump on every key.
+    document.querySelectorAll('.pins i').forEach((d, i) => d.classList.toggle('on', pinBuf.length > i));
     if (pinBuf.length < 4) return;
+    await new Promise(r => setTimeout(r, 120)); // the fourth dot shows before the screen moves on
     const pin = pinBuf; pinBuf = '';
-    if (pinStage === 'new') { pinFirst = pin; pinStage = 'again'; return lockScreen(); }
+    if (pinStage === 'new') { pinFirst = pin; pinStage = 'again'; return lockStep(); }
     if (pinStage === 'again') {
-      if (pin !== pinFirst) { pinStage = 'new'; toast('The two PINs were different. Choose again.', 'bad'); return lockScreen(); }
+      if (pin !== pinFirst) { pinStage = 'new'; toast('The two PINs were different. Choose again.', 'bad'); return lockStep(); }
       const salt = bytesB64u(crypto.getRandomValues(new Uint8Array(16)));
       store('lqhq-pin', { salt, hash: await pinHash(pin, salt) });
       return unlock();
@@ -824,7 +835,7 @@
     pinFails++; sessionStorage.setItem('lqhq-fails', pinFails);
     if (pinFails >= 5) { pinWait = Date.now() + 30000 * (pinFails - 4); setTimeout(lockScreen, pinWait - Date.now() + 50); }
     const box = $('.pins'); if (box) { box.classList.remove('shake'); void box.offsetWidth; box.classList.add('shake'); }
-    buzz(60);
+    setTimeout(() => document.querySelectorAll('.pins i').forEach(d => d.classList.remove('on')), 380);
   }
   function lock() { const tt = $('.toast'); if (tt) tt.remove(); S.locked = true; pinStage = hasPin() ? 'check' : (S.me.name ? 'new' : 'name'); pinBuf = ''; lockScreen(); }
   function unlock() { S.locked = false; pinStage = null; localStorage.setItem('lqhq-seen', String(Date.now())); render(); }
@@ -1069,7 +1080,9 @@
 
   if (!NATIVE && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   if (!link) { welcome(); return; }
-  fromCache().then(() => {
+  // Opening again: Liquid as kept on this phone opens at once (it checks for a newer version by itself).
+  const quick = !wantHq && !NATIVE && window.lqTunnel ? window.lqTunnel.quickOpen() : Promise.resolve(null);
+  quick.then(url => { if (url) { location.replace(url); return new Promise(() => {}); } }).catch(() => {}).then(() => fromCache()).then(() => {
     // The whole of Liquid opens first, with its own sign-in; HQ's PIN lock guards only HQ's own screens.
     if (decideStart(false)) { if (!opening) openingScreen('Opening Liquid', 0.03); }
     else if (needsLock()) lock(); else render();

@@ -149,7 +149,7 @@
       send(id, w);
     });
   }
-  function call(method, args) {
+  function send1(method, args) {
     if (!T.device) return Promise.resolve({ ok: false, error: 'No shop computer chosen.' });
     return new Promise(resolve => {
       if (!batch) {
@@ -167,6 +167,68 @@
     });
   }
   function touch() { try { localStorage.setItem('lqhq-app-seen', String(Date.now())); } catch (e) { /* */ } }
+
+  /* ---------- answers kept on the phone, so a page shows at once ----------
+   * While Liquid draws a page (A.go -> lqTunnel.page), what the page reads is taken from the last answer kept here,
+   * if there is one, so it appears in the same instant; the same questions then go to the shop computer, and the page
+   * is drawn again quietly if anything changed. Only reading questions are kept, each for the person who was signed
+   * in when it was answered (a cashier never sees what was kept for the owner). Anything that changes data, prints a
+   * total or moves money always goes to the shop computer. */
+  const READS = /^(list[A-Z]\w*|get[A-Z]\w*|publicSettings|deviceInfo|stockValuation|profitAndLoss|expensesWaiting|mpesaReady|mpesaUnused|commissionReport|daySheet|productDetail|productHistory|customerStatement|supplierBalances|supplierStatement|inTransit|expiryReport|whatToOrder|shiftStatus|staffOverview|customerPoints|expenseSummary|auditLog)$/;
+  const RC_KEY = 'lqhq-rc', RC_MAX = 3e6;
+  const SAME_FOR_ALL = /^(publicSettings|deviceInfo|listUsersForLogin|listBranches)$/; // the same answer whoever asks
+  let rc = {}, rcUser = '', paging = 0, used = null, rcT = null;
+  try { const x = JSON.parse(localStorage.getItem(RC_KEY) || 'null'); if (x && x.c === (getLink() || {}).c) { rc = x.e || {}; rcUser = x.u || ''; } } catch (e) { rc = {}; }
+  function rcSave() {
+    clearTimeout(rcT);
+    rcT = setTimeout(() => {
+      let text = JSON.stringify({ c: (getLink() || {}).c, u: rcUser, e: rc });
+      if (text.length > RC_MAX) { // too much: keep the newest answers
+        const ks = Object.keys(rc).sort((a, b) => rc[b].t - rc[a].t); const keep = {}; let n = 0;
+        for (const k of ks) { n += JSON.stringify(rc[k]).length; if (n > RC_MAX * 0.7) break; keep[k] = rc[k]; }
+        rc = keep; text = JSON.stringify({ c: (getLink() || {}).c, u: rcUser, e: rc });
+      }
+      try { localStorage.setItem(RC_KEY, text); } catch (e) { /* full: kept in memory */ }
+    }, 400);
+  }
+  const keyOf = (m, a) => m + '|' + JSON.stringify(a || {});
+  // Who is signed in on this phone, as the shop computer answered it.
+  function follow(method, r) {
+    if (!r || !r.ok) { if (r && /sign in/i.test(r.error || '')) rcUser = ''; return; }
+    if (method === 'login' && r.value && r.value.ok) rcUser = r.value.user.id;
+    else if (method === 'me' && r.value) rcUser = r.value.id;
+    else if (method === 'logout') rcUser = '';
+  }
+  function call(method, args) {
+    const k = keyOf(method, args);
+    if (paging && READS.test(method)) {
+      const e = rc[k];
+      if (used) used.push({ m: method, a: args || {}, k });
+      if (e && (e.u === rcUser || SAME_FOR_ALL.test(method))) return Promise.resolve({ ok: true, value: JSON.parse(e.v) });
+    }
+    return send1(method, args).then(r => { keep(method, k, r); follow(method, r); return r; });
+  }
+  function keep(method, k, r) {
+    if (!READS.test(method) || !r || !r.ok) return false;
+    const v = JSON.stringify(r.value), was = rc[k];
+    rc[k] = { v, u: rcUser, t: Date.now() }; rcSave();
+    return !(was && was.v === v && was.u === rcUser);
+  }
+  /* Draw a page: fn() runs with kept answers. Resolves to the questions it read, for fresh(). */
+  async function page(fn) {
+    const mine = []; const outer = used; used = mine; paging++;
+    try { await fn(); } finally { paging--; used = outer; if (outer) outer.push.apply(outer, mine); }
+    return mine;
+  }
+  /* Ask the shop computer the same questions again, in one trip. Resolves to true if any answer changed. */
+  async function fresh(list) {
+    const seen = {}, todo = (list || []).filter(x => !seen[x.k] && (seen[x.k] = 1));
+    if (!todo.length) return false;
+    const rs = await Promise.all(todo.map(x => send1(x.m, x.a)));
+    let changed = false;
+    rs.forEach((r, i) => { if (keep(todo[i].m, todo[i].k, r)) changed = true; });
+    return changed;
+  }
 
   /* ---------- fetching the screens and opening them (Liquid HQ's own page) ---------- */
   const CACHE = 'lq-app';
@@ -197,10 +259,23 @@
     connect();
     const one = async (m, a, slow) => { const r = (await ask(device, [{ m, a }], { slow }))[0]; if (!r || !r.ok) throw new Error((r && r.error) || 'No answer'); return r.value; };
     const man = await one('__ui', {});
+    await download(device, man, say, one);
+    // Older versions are let go.
+    const cache = await caches.open(CACHE), base = '/app/' + man.version + '/';
+    (await cache.keys()).forEach(r => { const p = new URL(r.url).pathname; if (p.startsWith('/app/') && !p.startsWith(base)) cache.delete(r); });
+    store('lqhq-app', { device, name: deviceName || man.deviceName || '', version: man.version, at: Date.now() });
+    say('Opening Liquid', 1);
+    return base + 'index.html';
+  }
+  /* The files of one version that this phone does not have yet, a few at a time. */
+  async function download(device, man, say, one) {
+    say = say || (() => {});
     const cache = await caches.open(CACHE);
     const base = '/app/' + man.version + '/';
     const missing = [];
     for (const f of man.files) { if (!(await cache.match(base + f[0]))) missing.push(f); }
+    // index.html last: a version only counts as on this phone once every file of it is.
+    missing.sort((a, b) => (a[0] === 'index.html') - (b[0] === 'index.html'));
     if (missing.length) {
       // Several files per question, about half a megabyte each time, so progress shows and nothing is too big.
       const total = missing.reduce((s, f) => s + f[2], 0) || 1;
@@ -222,11 +297,18 @@
         say('Getting Liquid ' + man.version.split('-')[0] + ' from the shop computer (first time only)', 0.1 + 0.85 * got / total);
       }
     }
-    // Older versions are let go.
-    (await cache.keys()).forEach(r => { const p = new URL(r.url).pathname; if (p.startsWith('/app/') && !p.startsWith(base)) cache.delete(r); });
-    store('lqhq-app', { device, name: deviceName || man.deviceName || '', version: man.version, at: Date.now() });
-    say('Opening Liquid', 1);
-    return base + 'index.html';
+  }
+  /* Opening again: the version kept on this phone opens at once, without asking the shop computer first.
+     Resolves to its address, or null when this phone has none yet. */
+  async function quickOpen() {
+    const pick = load('lqhq-app', null);
+    if (!getLink() || !pick || !pick.device || !pick.version || !('caches' in window) || !navigator.serviceWorker || !navigator.serviceWorker.controller) return null;
+    try {
+      const cache = await caches.open(CACHE), base = '/app/' + pick.version + '/';
+      if (!(await cache.match(base + 'index.html'))) return null;
+      cache.keys().then(ks => ks.forEach(r => { const p = new URL(r.url).pathname; if (p.startsWith('/app/') && !p.startsWith(base)) cache.delete(r); })).catch(() => {});
+      return base + 'index.html';
+    } catch (e) { return null; }
   }
 
   /* Inside the screens: which computer they talk to comes from what Liquid HQ's page chose. */
@@ -236,6 +318,16 @@
     if (!getLink() || !pick || !pick.device) { location.replace('/'); return; }
     T.device = pick.device; T.deviceName = pick.name || '';
     connect();
+    // A newer Liquid on the shop computer: its files come down quietly now and open next time.
+    setTimeout(async () => {
+      try {
+        const r = await send1('__ui', {});
+        if (!r || !r.ok || r.value.version === pick.version) return;
+        const one = async (m, a) => { const x = await send1(m, a); if (!x || !x.ok) throw new Error((x && x.error) || 'No answer'); return x.value; };
+        await download(pick.device, r.value, null, one);
+        store('lqhq-app', Object.assign({}, pick, { version: r.value.version, at: Date.now() }));
+      } catch (e) { /* tried again next time */ }
+    }, 4000);
   }
 
   /* A small line at the top while the shop computer cannot be reached; it never covers the till. */
@@ -255,7 +347,10 @@
 
   window.lqTunnel = {
     call,
+    page,
+    fresh,
     prepare,
+    quickOpen,
     stats,
     get device() { return T.device; },
     get deviceName() { return T.deviceName; },

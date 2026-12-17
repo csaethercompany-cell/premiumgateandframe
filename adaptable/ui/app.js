@@ -33,18 +33,22 @@
   A.branchName = id => (A.state.branches.find(b => b.id === (id || A.branchId())) || {}).name || '';
 
   async function start() {
-    [A.state.settings, A.state.device] = await Promise.all([A.call('publicSettings'), A.call('deviceInfo')]);
+    const tun = window.lqTunnel;
+    // Liquid HQ on a phone: the phone only reloaded the page or came back to it (in use under 3 minutes ago), so
+    // whoever was signed in stays signed in and Liquid opens straight on their screen, without the intro.
+    // Opened afresh, the intro plays and everyone signs in again with their PIN, as at the computer.
+    const recent = tun && tun.recent();
+    const ask = () => Promise.all([A.call('publicSettings'), A.call('deviceInfo'), recent ? A.call('me').catch(() => null) : null]);
+    const read = tun ? [] : null;
+    let me;
+    if (tun) read.push.apply(read, await tun.page(async () => { [A.state.settings, A.state.device, me] = await ask(); }));
+    else [A.state.settings, A.state.device, me] = await ask();
+    if (read && read.length) tun.fresh(read).catch(() => {}); // kept answers are checked for next time
     A.applyLook(A.state.settings.look);
     if (!A.state.settings.setUp) { A.startSetup(A.state.settings, afterSetup); return; }
+    if (tun && me) { A.state.user = me; enterApp(); return; }
+    if (tun && !recent) A.call('logout').catch(() => {});
     const opening = A.entrance ? A.entrance(A.state.settings) : null;
-    // Liquid HQ on a phone: the phone only reloaded the page (it was in use under 3 minutes ago), so whoever was
-    // signed in stays signed in. Opened afresh, everyone signs in again with their PIN, as at the computer.
-    if (window.lqTunnel) {
-      let me = null;
-      if (window.lqTunnel.recent()) { try { me = await A.call('me'); } catch (e) { me = null; } }
-      else A.call('logout').catch(() => {});
-      if (me) { A.state.user = me; if (opening) await opening; enterApp(); return; }
-    }
     await showLogin();
     if (opening) await opening;
   }
@@ -57,7 +61,13 @@
 
   /* ---------- sign-in ---------- */
   async function showLogin() {
-    const s = A.state.settings, users = await A.call('listUsersForLogin');
+    const s = A.state.settings, tun = window.lqTunnel;
+    let users;
+    // On a phone through HQ the names show at once (kept on the phone); a new person appears as soon as the shop answers.
+    if (tun) {
+      const read = await tun.page(async () => { users = await A.call('listUsersForLogin'); });
+      tun.fresh(read).then(changed => { if (changed && !A.state.user && A.$('.login') && !A.modalOpen()) showLogin(); }).catch(() => {});
+    } else users = await A.call('listUsersForLogin');
     A.applyLook(s.look);
     const words = String(s.company.name || 'Liquid').trim().split(/\s+/);
     // The dark sign-in stage belongs to the dark looks and to Aesthetic (a boutique at night).
@@ -76,14 +86,15 @@
     A.$('#newAcct').onclick = createAccount;
     A.$$('[data-user]').forEach(b => b.onclick = async () => {
       const u = users.find(x => x.id === b.dataset.user);
-      for (;;) {
-        const pin = await A.pinPad('Hi ' + u.name, 'Enter your PIN');
-        if (pin === null) return;
-        const r = await A.try('login', { userId: u.id, pin });
-        if (!r) return;
-        if (r.ok) { A.state.user = r.user; if (A.motion) A.motion.success(); enterApp(); return; }
-        A.toast(r.message, 'err');
-      }
+      // The PIN is tried while the keypad stays up: a wrong one shakes the dots, it does not close and reopen.
+      let user = null;
+      const pin = await A.pinPad('Hi ' + u.name, 'Enter your PIN', { check: async p => {
+        let r; try { r = await A.call('login', { userId: u.id, pin: p }); } catch (e) { return e.message; }
+        if (r.ok) { user = r.user; return true; }
+        return r.message || 'That PIN is not right.';
+      } });
+      if (pin === null || !user) return;
+      A.state.user = user; if (A.motion) A.motion.success(); enterApp();
     });
   }
 
@@ -150,7 +161,9 @@
 
   /* ---------- the app ---------- */
   async function enterApp() {
-    [A.state.branches, A.state.device] = await Promise.all([A.call('listBranches'), A.call('deviceInfo')]);
+    const both = () => Promise.all([A.call('listBranches'), A.call('deviceInfo')]);
+    if (window.lqTunnel) { const read = await window.lqTunnel.page(async () => { [A.state.branches, A.state.device] = await both(); }); window.lqTunnel.fresh(read).catch(() => {}); }
+    else [A.state.branches, A.state.device] = await both();
     A.applyLook(A.state.settings.look);
     A.state.view = 'sell';
     shellAsked = false;
@@ -445,13 +458,47 @@
     if (A.depthNavigate && from !== to) A.depthNavigate();
     A.$('#subtitle').textContent = (A.SCREEN_HINTS || {})[view] || '';
     if (A.guideViewChanged) A.guideViewChanged();
-    const el = A.$('#view');
-    const mainEl = A.$('.main'); if (mainEl) mainEl.scrollTop = 0;
-    el.innerHTML = '';
+    // Each visit draws into a fresh page. A slower earlier page (two taps in a row) then finishes into a page that
+    // is no longer on screen, instead of over the one just chosen.
+    const old = A.$('#view'), el = old.cloneNode(false);
+    old.replaceWith(el);
+    const token = ++goToken, mainEl = A.$('.main'); if (mainEl) mainEl.scrollTop = 0;
     el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter');
-    try { await A.views[view](el); if (A.state.view === view) A.reveal(el); } catch (e) { el.innerHTML = '<div class="card bad">' + A.esc(e.message) + '</div>'; if (/sign in/i.test(e.message)) A.logout(); }
+    const tun = window.lqTunnel;
+    // On a phone through HQ: the page is drawn at once from the answers kept on the phone, then checked with the
+    // shop computer and drawn again quietly if anything changed. With nothing kept yet, a calm placeholder shows.
+    const sk = tun ? setTimeout(() => { if (token === goToken && !el.childElementCount) el.innerHTML = SKELETON; }, 90) : null;
+    let read = null;
+    try {
+      if (tun) read = await tun.page(() => A.views[view](el)); else await A.views[view](el);
+      if (A.state.view === view && token === goToken) A.reveal(el);
+    } catch (e) { if (token === goToken) el.innerHTML = '<div class="card bad">' + A.esc(e.message) + '</div>'; if (/sign in/i.test(e.message)) A.logout(); }
+    clearTimeout(sk);
+    const left = el.querySelector(':scope > .skel'); if (left) left.remove();
     A.refreshBadge();
+    if (read && read.length) checkPage(view, token, read);
   };
+  let goToken = 0, touchedAt = 0;
+  const SKELETON = '<div class="skel" aria-hidden="true"><i></i><i></i><i></i><i></i></div>';
+  document.addEventListener('pointerdown', () => { touchedAt = Date.now(); }, true);
+  /* The page was drawn from kept answers: ask again, and if anything changed draw it again in place, without moving
+     and without its entrance, unless the person has started using it (a tap, a box being typed in, a dialog). */
+  async function checkPage(view, token, read) {
+    const since = Date.now();
+    let changed = false;
+    try { changed = await window.lqTunnel.fresh(read); } catch (e) { return; }
+    if (!changed || token !== goToken || A.state.view !== view || touchedAt > since || A.modalOpen()) return;
+    const a = document.activeElement; if (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) return;
+    const old = A.$('#view'), el = old.cloneNode(false), mainEl = A.$('.main'), y = mainEl ? mainEl.scrollTop : 0;
+    el.classList.remove('enter');
+    // Drawn hidden in front of the old page (so the page's own look-ups find the new one), then swapped in.
+    el.style.cssText = 'position:absolute;visibility:hidden;left:0;right:0;top:0;';
+    old.before(el);
+    try { await window.lqTunnel.page(() => A.views[view](el)); } catch (e) { el.remove(); return; }
+    if (token !== goToken || touchedAt > since) { el.remove(); return; }
+    el.style.cssText = ''; old.remove();
+    if (mainEl) mainEl.scrollTop = y;
+  }
 
   A.refreshBadge = async function () {
     const b = A.$('#pendingBadge'); if (!b) return;
