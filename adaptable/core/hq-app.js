@@ -49,7 +49,8 @@ function uiManifest(uiDir, appVersion, extra) {
 /* o: { api, uiDir, appVersion, seal, unseal, key(), company(), device(), deviceName(), send(value) -> bool,
  *      sessions: { load() -> {}, save(map) },
  *      extra() -> { path: Buffer } (more files for the phone), copy(userId, have) -> Promise (core/offline-pack.js),
- *      ops: { load() -> {}, save(map) } (actions made on the phone while this computer was off, already carried out) } */
+ *      ops: { load() -> {}, save(map) } (actions made on the phone while this computer was off, already carried out),
+ *      shopPrint(saleId, { auto, manual, copy }) -> { state }, printStatus(saleId) -> { state, reason } (receipts printed here) } */
 function createHqApp(o) {
   let manifest = null;
   const sessions = new Map();   // sid -> { s, seen, label }
@@ -107,9 +108,14 @@ function createHqApp(o) {
         if (m === '__ui') r = { ok: true, value: Object.assign({ device: o.device(), deviceName: o.deviceName() }, ui()) };
         else if (m === '__files') r = { ok: true, value: files(c.a && c.a.paths) };
         else if (m === '__ping') r = { ok: true, value: { at: Date.now(), signedIn: !!x.s.userId() } };
+        // A receipt printed at the shop computer's receipt printer (core/hq-app.js o.shopPrint, main.js).
+        else if (m === '__shopPrint') r = !x.s.userId() ? { ok: false, error: 'Please sign in.' } : o.shopPrint ? { ok: true, value: await o.shopPrint(String((c.a && c.a.saleId) || ''), { copy: !!(c.a && c.a.copy), manual: true }) } : { ok: false, error: 'This computer cannot print for phones.' };
+        else if (m === '__printStatus') r = !x.s.userId() ? { ok: false, error: 'Please sign in.' } : { ok: true, value: o.printStatus ? o.printStatus(String((c.a && c.a.saleId) || '')) : { state: 'none' } };
         else if (m === '__db') r = o.copy ? { ok: true, value: await o.copy(x.s.userId(), String((c.a && c.a.have) || '')) } : { ok: false, error: 'This computer cannot send a copy.' };
         else if (c && typeof c.op === 'string' && /^[A-Za-z0-9_-]{8,40}$/.test(c.op)) r = await once(x, c.op, m, c.a || {});
         else r = await x.s.call(m, (c && c.a) || {});
+        // A sale made on the phone: the shop computer prints its receipt, if it is set to (main.js decides).
+        if (m === 'completeSale' && r && r.ok && r.value && r.value.id && o.shopPrint) { try { await o.shopPrint(r.value.id, { auto: true }); } catch (e) { /* the sale stands; printing is reported on its own */ } }
       } catch (e) { r = { ok: false, error: 'Something went wrong and nothing was saved. Details: ' + (e && e.message) }; }
       out.push(r);
     }

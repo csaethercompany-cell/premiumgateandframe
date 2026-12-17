@@ -16,5 +16,8 @@ contextBridge.exposeInMainWorld('adaptable', {
   phone: action => ipcRenderer.invoke('phone', action),
   anywhere: (action, arg) => ipcRenderer.invoke('anywhere', action, arg),
   hq: (action, arg) => ipcRenderer.invoke('hq', action, arg),
+  // A sale made on a phone through Liquid HQ, to print here (main.js shopPrint); the screen says how it went.
+  onPhonePrint: fn => ipcRenderer.on('phone-print', (e, job) => fn(job)),
+  phonePrintDone: (saleId, result) => ipcRenderer.send('phone-print-done', saleId, result),
   isDesktop: true
 });

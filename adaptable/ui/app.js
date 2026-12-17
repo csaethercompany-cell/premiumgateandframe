@@ -565,6 +565,51 @@
     f.contentDocument.open(); f.contentDocument.write(html); f.contentDocument.close();
     setTimeout(() => { f.contentWindow.print(); setTimeout(() => f.remove(), 1000); }, 250);
   };
+  /* Shop computer: a sale made on a phone through Liquid HQ arrives here to print (main.js shopPrint). Printed
+     automatically only when this computer's switch is on (Settings, Receipt) and the sale is for this computer's shop;
+     asked from the phone by hand ("Print at the shop"), it prints whatever the switch. Never opens a dialog here:
+     nobody may be at the computer, so the result goes back to the phone instead. */
+  if (window.adaptable && window.adaptable.onPhonePrint) window.adaptable.onPhonePrint(async job => {
+    const done = r => window.adaptable.phonePrintDone(job.saleId, r);
+    try {
+      if (job.auto && localStorage.getItem('adaptable.phonePrint') !== '1') return done({ skipped: 'off' });
+      const s = A.state.settings || await A.call('publicSettings');
+      const dev = A.state.device && A.state.device.linked ? A.state.device.branchId : null;
+      if (job.auto && dev && job.sale.branch_id !== dev) return done({ skipped: 'other', branch: job.sale.branch });
+      if (!s.receipt.printer) return done({ ok: false, reason: 'No receipt printer is chosen on the shop computer (Settings, Receipt, Printer).' });
+      const r = await window.adaptable.print(window.Receipt.render(job.sale, s, job.copy ? { copy: true } : null), { printer: s.receipt.printer, widthMm: s.receipt.width });
+      done(r.ok ? { ok: true } : { ok: false, reason: r.reason === 'not-found' ? 'The receipt printer ' + s.receipt.printer + ' is not connected to the shop computer.' : 'The printer said: ' + (r.reason || 'unknown problem') + '.' });
+    } catch (e) { done({ ok: false, reason: e.message }); }
+  });
+
+  /* The receipt as a short message, for WhatsApp or SMS to the customer. */
+  A.receiptText = function (sale, settings) {
+    const s = settings || A.state.settings, M = c => A.money(c);
+    const lines = (sale.lines || []).map(l => A.qty(l.qty) + ' x ' + l.name + (l.pack ? ' (' + l.pack + ')' : '') + '  ' + M(l.total_cents));
+    const paid = (sale.payments || []).map(p => ({ cash: 'Cash', mpesa: 'M-Pesa', card: 'Card', bank: 'Bank', credit: 'On account' }[p.method] || p.method) + ' ' + M(p.amount_cents) + (p.ref ? ' (' + p.ref + ')' : ''));
+    return [s.company.name + (sale.branch ? ', ' + sale.branch : ''), 'Receipt ' + sale.number + ' · ' + new Date(sale.at).toLocaleString('en-KE', { dateStyle: 'medium', timeStyle: 'short' }), '']
+      .concat(lines, ['', 'Total ' + M(sale.total_cents)], paid.length ? ['Paid: ' + paid.join(', ')] : [], sale.change_cents ? ['Change ' + M(sale.change_cents)] : [],
+        s.receipt && s.receipt.footer ? ['', s.receipt.footer] : []).join('\n');
+  };
+  /* Kenyan numbers as WhatsApp wants them: 0712 345678 -> 254712345678. */
+  A.intlPhone = function (p) {
+    let d = String(p || '').replace(/[^0-9+]/g, '').replace(/^\+/, '');
+    if (/^0[17]\d{8}$/.test(d)) d = '254' + d.slice(1);
+    else if (/^[17]\d{8}$/.test(d)) d = '254' + d;
+    return /^\d{9,15}$/.test(d) ? d : '';
+  };
+  /* Send the receipt to the customer: WhatsApp (anywhere) or SMS (on a phone). */
+  A.sendReceipt = function (sale) {
+    const ph = (sale.customer_info && sale.customer_info.phone) || sale.phone || '';
+    const m = A.modal('<div class="mh"><h2>Send receipt ' + A.esc(sale.number) + '</h2><button class="icon-btn" data-close aria-label="Close">' + A.icon('close') + '</button></div>' +
+      '<label class="field"><span>Customer\'s phone number</span><input id="sr-ph" type="tel" inputmode="tel" value="' + A.esc(ph) + '" placeholder="e.g. 0712 345678"></label>' +
+      '<p class="small muted" id="sr-bad"></p>' +
+      '<div class="row end"><button class="btn" data-close>Cancel</button>' + (A.touch ? '<button class="btn" id="sr-sms">SMS</button>' : '') + '<button class="btn primary" id="sr-wa">WhatsApp</button></div>');
+    const text = A.receiptText(sale);
+    const num = () => { const n = A.intlPhone(A.$('#sr-ph', m).value); A.$('#sr-bad', m).textContent = n ? '' : 'Type the customer\'s phone number, for example 0712 345678.'; return n; };
+    A.$('#sr-wa', m).onclick = () => { const n = num(); if (!n) return; window.open('https://wa.me/' + n + '?text=' + encodeURIComponent(text), '_blank'); A.closeModal(); };
+    const sms = A.$('#sr-sms', m); if (sms) sms.onclick = () => { const n = num(); if (!n) return; location.href = 'sms:+' + n + '?&body=' + encodeURIComponent(text); A.closeModal(); };
+  };
   A.receiptFrame = function (sale, settings, opts) {
     const s = settings || A.state.settings;
     const w = Number(s.receipt.width) === 58 ? 58 : 80;

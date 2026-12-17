@@ -312,7 +312,9 @@
         group('Paper and text', 'Match the paper roll in your receipt printer.',
           '<div class="row"><div><div class="eyebrow">Paper width</div>' + seg('rw', r.width, [[58, '58 mm'], [80, '80 mm']]) + '</div>' +
           '<div><div class="eyebrow">Text size</div>' + seg('rfs', r.fontSize || 'normal', [['small', 'Small'], ['normal', 'Normal'], ['large', 'Large']]) + '</div></div>' +
-          '<label class="field"><span>Printer</span><select id="rp"><option value="">Ask each time</option></select></label><p class="small" id="rpState"></p>') +
+          '<label class="field"><span>Printer</span><select id="rp"><option value="">Ask each time</option></select></label><p class="small" id="rpState"></p>' +
+          // This computer's own switch (kept on this computer, not for the whole business): only the shop's own computer prints.
+          (window.adaptable && window.adaptable.onPhonePrint ? '<label class="switch" style="margin-top:8px"><input type="checkbox" id="rphone"' + (localStorage.getItem('adaptable.phonePrint') === '1' ? ' checked' : '') + '><i></i> Print sales made on phones here</label><p class="small muted" style="margin:4px 0 0">A sale made on the Liquid phone app (from anywhere) prints its receipt on this printer at once. Only on this computer, and only for this shop\'s sales. Needs a printer chosen above.</p>' : '')) +
         group('Layout', 'Move parts up or down, and switch off the ones you do not want. The sale itself always prints.', '<div id="rorder" class="rd-order"></div>') +
         group('Logo', 'Printed at the top of every receipt. Thermal printers print in black only.',
           sw('rl-show', r.logo.show, 'Print the logo') +
@@ -442,6 +444,7 @@
         if (r.printer && !list.some(p => p.name === r.printer)) { const o = document.createElement('option'); o.value = r.printer; o.textContent = r.printer + ' (not connected)'; o.selected = true; sel.appendChild(o); }
         rpState(); });
       A.$('#rp').onchange = e => { r.printer = e.target.value; rpState(); };
+      const rph = A.$('#rphone'); if (rph) rph.onchange = () => { localStorage.setItem('adaptable.phonePrint', rph.checked ? '1' : '0'); A.toast(rph.checked ? 'Sales made on phones now print here.' : 'Sales made on phones no longer print here.', 'ok'); };
       const clean = () => Object.assign({}, out(), { socials: r.socials.filter(x => x.handle.trim()), qrs: r.qrs.filter(x => x.content.trim()) });
       A.$('#r-save').onclick = async () => { const saved = await saveSettings({ receipt: clean() }, 'Receipt saved. Every receipt prints like this now.'); if (saved) { s = saved; } };
       A.$('#r-test').onclick = () => A.printReceipt(sample, Object.assign({}, s, { receipt: clean() }));

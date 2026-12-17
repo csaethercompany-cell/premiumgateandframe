@@ -146,3 +146,30 @@ test('offline: an action sent again from the phone (op id) is carried out once',
   assert.equal((await ask([{ m: '__db', a: { have: cp.value.mark } }]))[0].value.same, true);
 });
 function J(v) { return JSON.parse(JSON.stringify(v)); }
+
+test('phone sale: the shop computer is asked to print it; status and printing by hand need a sign-in', async () => {
+  const t = await shop();
+  t.api.call('logout');
+  const key = crypto.randomBytes(32), company = 'c'.repeat(32), device = 'd'.repeat(16);
+  const sent = [], printed = [];
+  const app = createHqApp({ api: t.api, uiDir: path.join(__dirname, '..', 'ui'), appVersion: '9.9.9', seal: H.seal, unseal: H.unseal, key: () => key, company: () => company, device: () => device,
+    deviceName: () => 'Kamakis till', send: v => { sent.push(v); return true; }, sessions: { load: () => ({}), save: () => {} },
+    shopPrint: (id, how) => { printed.push([id, how]); return { state: 'waiting' }; }, printStatus: id => ({ state: printed.some(p => p[0] === id) ? 'printed' : 'none' }) });
+  const sid = crypto.randomBytes(16).toString('hex'); let n = 0;
+  async function ask(calls) {
+    const id = 'p' + (++n) + 'abcdefgh', from = sent.length;
+    await app.onRpc({ t: 'rpc', from: 'p1', id, body: H.seal(key, aadAsk(company, device, id), { sid, name: 'phone', ts: Date.now(), calls }) });
+    return H.unseal(key, aadAnswer(company, device, id), sent.slice(from).filter(m => m.id === id).sort((a, b) => a.i - b.i).map(m => m.body).join('')).r;
+  }
+  assert.equal((await ask([{ m: '__printStatus', a: { saleId: 'x' } }]))[0].ok, false); // not signed in
+  await ask([{ m: 'login', a: { userId: t.charles, pin: '1234' } }]);
+  const sale = (await ask([{ m: 'completeSale', a: { branchId: t.kam, lines: [{ code: 'ROL', qty: 1 }], payments: [{ method: 'cash', amount: 1300 }] } }]))[0];
+  assert.equal(sale.ok, true, sale.error);
+  assert.deepEqual(printed, [[sale.value.id, { auto: true }]]);
+  assert.equal((await ask([{ m: '__printStatus', a: { saleId: sale.value.id } }]))[0].value.state, 'printed');
+  await ask([{ m: '__shopPrint', a: { saleId: sale.value.id, copy: true } }]);
+  assert.deepEqual(printed[1], [sale.value.id, { copy: true, manual: true }]);
+  // A failed sale asks nothing to print.
+  await ask([{ m: 'completeSale', a: { branchId: t.kam, lines: [{ code: 'ROL', qty: 1 }], payments: [{ method: 'cash', amount: 1 }] } }]);
+  assert.equal(printed.length, 2);
+});

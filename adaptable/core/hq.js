@@ -164,6 +164,7 @@ function createHq(service, opts) {
     send: v => wsSend(v), sessions: { load: () => (conf && conf.appSessions) || {}, save: m => { if (conf) { conf.appSessions = m; save(); } } },
     // The phone keeps Liquid's core and a copy of the data, so it keeps working while this computer is off (core/offline-pack.js).
     extra: o.db ? extraFiles(o.appVersion) : null,
+    shopPrint: o.shopPrint || null, printStatus: o.printStatus || null,
     copy: o.db ? createCopier(o.db, o.api.service, o.appVersion).copy : null,
     ops: { load: () => (conf && conf.appOps) || {}, save: m => { if (conf) { conf.appOps = m; save(); } } } }) : null;
 

@@ -272,9 +272,29 @@ function hqStore() {
     }
   };
 }
+/* Receipts for sales made on a phone, printed here on the receipt printer. The window (ui/app.js) renders the receipt
+   exactly as for a sale made here, and checks this computer's own switch (Settings, Receipt) for automatic printing;
+   asked by hand from the phone ("Print at the shop") it always prints. The phone asks how it went (printStatus). */
+const printJobs = new Map(); // saleId -> { state: waiting|printed|failed|off|other, reason, at }
+function shopPrint(saleId, how) {
+  const h = how || {};
+  const set = (state, reason) => { printJobs.set(saleId, { state, reason: reason || null, at: Date.now() }); if (printJobs.size > 200) printJobs.delete(printJobs.keys().next().value); return printJobs.get(saleId); };
+  if (!win || win.isDestroyed()) return set('failed', 'Liquid is not open on the shop computer.');
+  let sale;
+  try { sale = api.service.getSale(saleId); } catch (e) { return set('failed', 'That sale was not found on the shop computer.'); }
+  const job = set('waiting');
+  win.webContents.send('phone-print', { saleId: sale.id, sale, auto: !!h.auto, copy: !!h.copy });
+  setTimeout(() => { const j = printJobs.get(sale.id); if (j === job && j.state === 'waiting') set('failed', 'The shop computer did not finish printing in time. Check the receipt printer.'); }, 60000);
+  return job;
+}
+function printStatus(saleId) { return printJobs.get(saleId) || { state: 'none' }; }
+ipcMain.on('phone-print-done', (e, saleId, r) => {
+  const x = r || {};
+  printJobs.set(String(saleId), { state: x.skipped === 'off' ? 'off' : x.skipped === 'other' ? 'other' : x.ok ? 'printed' : 'failed', reason: x.reason || x.branch || null, at: Date.now() });
+});
 function startHq() {
   if (!hq && api) {
-    hq = createHq(api.service, { store: hqStore(), appVersion: app.getVersion(), mpesa: api.mpesa, api, uiDir: path.join(__dirname, 'ui'), db: { exportBytes: () => db.exportBytes() } });
+    hq = createHq(api.service, { store: hqStore(), appVersion: app.getVersion(), mpesa: api.mpesa, api, uiDir: path.join(__dirname, 'ui'), db: { exportBytes: () => db.exportBytes() }, shopPrint, printStatus });
     // Every sale or change made here reaches the owner's phone within a moment.
     api.setOnChange(() => hq.poke());
     hq.startLoop();

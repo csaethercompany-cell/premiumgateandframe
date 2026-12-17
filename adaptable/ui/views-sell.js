@@ -589,15 +589,44 @@
       (sale.commissions && sale.commissions.length ? '<p class="small muted" style="margin-top:8px">Commission: ' + sale.commissions.map(c => A.esc(c.agent) + ' ' + A.money(c.amount_cents) + ' (' + A.esc(c.status) + ')').join(', ') + '</p>' : '') +
       '<div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><button class="btn small" data-a4inv data-tip="A full-page invoice with your details and the customer\'s, to print or save as PDF.">' + A.icon('quote', 16) + ' A4 invoice</button>' +
         '<button class="btn small" data-dnote data-tip="A delivery note without prices, with space for the customer to sign.">' + A.icon('box', 16) + ' Delivery note</button>' +
+        '<button class="btn small" data-send data-tip="Send this receipt to the customer by WhatsApp' + (A.touch ? ' or SMS' : '') + '.">' + A.icon('arrowRight', 16) + ' Send to customer</button>' +
+        (window.lqTunnel ? '<button class="btn small" data-shop data-tip="Print this receipt on the receipt printer at the shop.">' + A.icon('print', 16) + ' Print at the shop</button>' : '') +
         (sale.status !== 'voided' ? '<button class="btn small" data-addcom data-tip="Write down commission for whoever brought this customer.">' + A.icon('percent', 16) + ' Commission</button>' : '') + '</div>' +
+      (window.lqTunnel ? '<p class="small muted shop-print" style="margin:8px 0 0"></p>' : '') +
       '<div class="row end" style="margin-top:14px">' + (!fresh && sale.status !== 'voided' ? '<button class="btn danger" data-void>Ask to void</button><button class="btn" data-return>Return items</button><span class="grow"></span>' : '') +
       '<button class="btn" data-close>' + (fresh ? 'New sale' : 'Close') + '</button><button class="btn primary" data-print>' + A.icon('print') + ' Print</button></div>');
     m.querySelector('[data-print]').onclick = () => A.printReceipt(sale, null, fresh ? null : { copy: true });
     m.querySelector('[data-a4inv]').onclick = () => A.showPaper(sale, 'invoice');
+    m.querySelector('[data-send]').onclick = () => A.sendReceipt(sale);
+    const sp = m.querySelector('[data-shop]');
+    if (sp) {
+      sp.onclick = () => shopPrint(m, sale, true);
+      // A sale just made on the phone: the shop computer prints it by itself if it is set to; say how it went.
+      if (fresh) shopPrint(m, sale, false);
+    }
     m.querySelector('[data-dnote]').onclick = () => A.showPaper(sale, 'delivery');
     const ac = m.querySelector('[data-addcom]'); if (ac) ac.onclick = () => A.addCommissionTo(sale, async () => { const s2 = await A.try('getSale', { id: sale.id }); if (s2) showReceipt(s2, false); });
     const v = m.querySelector('[data-void]'); if (v) v.onclick = () => askVoid(sale);
     const rt = m.querySelector('[data-return]'); if (rt) rt.onclick = () => askReturn(sale);
+  }
+
+  /* Liquid on a phone: the receipt printed at the shop computer. ask=true sends it to print now (by hand); otherwise
+     only how the automatic print went is followed. The line under the buttons says what happened, plainly. */
+  async function shopPrint(m, sale, ask) {
+    const line = m.querySelector('.shop-print'); if (!line) return;
+    const say = (t, cls) => { if (line.isConnected) { line.textContent = t; line.className = 'small shop-print ' + (cls || 'muted'); } };
+    const shop = sale.branch || 'the shop';
+    if (ask) { const was = line.textContent; say('Sending to the printer at ' + shop + '…'); try { await A.call('__shopPrint', { saleId: sale.id, copy: /^Printed/.test(was) }); } catch (e) { return say(e.message, 'bad'); } }
+    for (let i = 0; i < 40 && line.isConnected; i++) {
+      let st; try { st = await A.call('__printStatus', { saleId: sale.id }); } catch (e) { return say(e.message, 'bad'); }
+      if (st.state === 'printed') return say('Printed at ' + shop + '.', 'good');
+      if (st.state === 'failed') return say('Not printed at ' + shop + ': ' + (st.reason || 'the printer did not answer') + ' Press Print at the shop to try again.', 'bad');
+      if (st.state === 'off') return say('Printing phone sales at the shop is off. Press Print at the shop, or turn it on at the shop computer: Settings, Receipt.');
+      if (st.state === 'other') return say('This sale is for ' + shop + '; this shop computer prints only its own shop\'s sales. Press Print at the shop to print it here anyway.');
+      if (st.state === 'none' && !ask) return say('');
+      if (st.state === 'waiting') say('Printing at ' + shop + '…');
+      await new Promise(r => setTimeout(r, 1500));
+    }
   }
 
   /* Items coming back: an admin approves, then the stock goes back and the money is refunded. */
