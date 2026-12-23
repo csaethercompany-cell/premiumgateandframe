@@ -1,0 +1,30 @@
+:root { color-scheme: dark light; --bg: #0A0A0A; --card: #151618; --fg: #F2F2F3; --muted: #9A9DA3; --line: rgba(255,255,255,.12); --btn: linear-gradient(135deg, #8a8d93, #eceded 32%, #a3a6ac 56%, #f4f4f5 80%, #8e9197); --on: #0A0A0A; }
+@media (prefers-color-scheme: light) { :root { --bg: #F2F2F3; --card: #fff; --fg: #0A0A0A; --muted: #5C5F65; --line: rgba(10,10,10,.12); --btn: linear-gradient(135deg, #1a1b1d, #3a3c40 45%, #121314); --on: #F4F4F5; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 60px; }
+nav { color: var(--muted); font-size: 14px; }
+a { color: inherit; }
+nav a { display: inline-block; padding: 8px 0; }
+.top { display: grid; gap: 24px; margin-top: 12px; }
+@media (min-width: 760px) { .top { grid-template-columns: 1fr 1fr; gap: 36px; align-items: center; } }
+img { display: block; width: 100%; height: auto; border-radius: 18px; background: #E7E7E8; }
+h1 { font-size: clamp(28px, 6vw, 42px); line-height: 1.1; margin: 4px 0 12px; font-weight: 500; text-wrap: balance; }
+h2 { font-size: 22px; font-weight: 500; margin: 36px 0 14px; }
+.cat, .call, .sizes small { color: var(--muted); font-size: 14px; }
+.cat { margin: 0; }
+.live b { font-size: 24px; margin-right: 8px; }
+.live:not(:has(:not(:empty))) { display: none; }
+.liquid-in { color: #2E9E63; }
+.liquid-low { color: #C47F1A; }
+.liquid-out, .liquid-ask { color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.btn { background: var(--btn); color: var(--on); font-weight: 700; text-decoration: none; padding: 14px 18px; border-radius: 14px; }
+.call a { white-space: nowrap; }
+.sizes { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.sizes li { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 10px 10px 14px; display: flex; flex-direction: column; gap: 3px; }
+.sizes img { border-radius: 12px; margin-bottom: 6px; }
+.sizes :empty:not(img) { display: none; }
+.sizes small:not(:empty)::before { content: "at "; }
+.all { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.all a { display: block; padding: 10px 0; }
